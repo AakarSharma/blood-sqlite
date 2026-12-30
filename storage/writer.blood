@@ -67,34 +67,26 @@ priv fn spill(mut file: Pages, bytes: [u8]) -> u64 fails { bloodsql.SqlError } {
     first
 }
 
-priv struct Encoder {
-    priv payload: std.bytes.Bytes,
-    priv cell: std.bytes.Bytes,
-}
-
-priv fn Encoder.new() -> Encoder {
-    Encoder { payload: std.bytes.Bytes.new(), cell: std.bytes.Bytes.new() }
-}
-
-priv fn payload_width(usable: u64, size: RecordSize, index: bool) -> u64 {
+priv fn payload_width(usable: u64, size: RecordLayout, index: bool) -> u64 {
     let local = local_size(usable, size.payload, index)
     local + varint_size(size.payload) + (if local < size.payload { 4 } else { 0 })
 }
 
-priv fn Encoder.pack(
-    mut enc: Encoder, mut file: Pages, values: [bloodsql.Value],
-    size: RecordSize, rowid: Option<i64>, child: u64, alias: u64 = std.u64.MAX,
+priv fn pack_cell(
+    mut cell: std.bytes.Bytes, mut file: Pages, values: [bloodsql.Value],
+    size: RecordLayout, rowid: Option<i64>, child: u64, alias: u64 = std.u64.MAX,
 ) fails { bloodsql.SqlError } {
-    write_record(mut enc.payload, values, size, alias)
-    enc.cell.clear()
-    if child != 0 { enc.cell.push_u32_be(child.to_u32()) }
-    push_varint(mut enc.cell, size.payload)
-    if rowid is .Some(key) { push_varint(mut enc.cell, key.to_u64()) }
+    cell.clear()
+    if child != 0 { cell.push_u32_be(child.to_u32()) }
+    push_varint(mut cell, size.payload)
+    if rowid is .Some(key) { push_varint(mut cell, key.to_u64()) }
     let local = local_size(file.usable, size.payload, rowid.is_none())
-    enc.cell.push_bytes(enc.payload.view_range(0, local))
+    let start = cell.len()
+    append_record(mut cell, values, size, alias)
     if local < size.payload {
-        let overflow = spill(mut file, enc.payload.view_range(local, size.payload))?
-        enc.cell.push_u32_be(overflow.to_u32())
+        let overflow = spill(mut file, cell.view_range(start + local, cell.len()))?
+        cell.truncate(start + local)
+        cell.push_u32_be(overflow.to_u32())
     }
 }
 
@@ -143,21 +135,21 @@ priv fn write_table(mut file: Pages, rows: [Row], schema: bool, alias: u64 = std
     let root_leaf = schema && schema_fits(rows, file.usable)?
     let first = if root_leaf { 1 } else { allocate(mut file)? }
     let page = begin_page(mut file, first, TABLE_LEAF)
-    let enc = Encoder.new()
+    let cell = std.bytes.Bytes.new()
     let children: Vec<Child> = []
     let previous: i64 = 0
     for row in rows {
         if page.count > 0 && row.rowid <= previous {
             fail bloodsql.error("SQLite rowids must be strictly increasing")
         }
-        enc.pack(mut file, row.values, measure(row.values, alias)?, .Some(row.rowid), 0, alias)?
-        if enc.cell.len() + 2 > available(page) {
+        pack_cell(mut cell, mut file, row.values, measure(row.values, alias)?, .Some(row.rowid), 0, alias)?
+        if cell.len() + 2 > available(page) {
             finish_page(mut file, page, 0)
             children.push(Child { page: page.number, maximum: previous })
             let next = allocate(mut file)?
             page = begin_page(mut file, next, TABLE_LEAF)
         }
-        append_cell(mut file, mut page, enc.cell)
+        append_cell(mut file, mut page, cell)
         previous = row.rowid
     }
     finish_page(mut file, page, 0)
@@ -172,58 +164,61 @@ priv fn write_table(mut file: Pages, rows: [Row], schema: bool, alias: u64 = std
 @derive(Copy)
 priv struct Key {
     priv record: u64,
-    priv size: RecordSize,
+    priv size: RecordLayout,
     priv left: u64 = 0,
 }
 
-priv fn split_index(keys: [Key], start: u64, leaf: bool, usable: u64) -> u64 {
-    let used: u64 = if leaf { 8 } else { 12 }
-    for i in start..keys.len() {
-        let width = payload_width(usable, keys[i].size, true) + (if leaf { 0 } else { 4 })
-        used += 2 + std.num.max(width, 4)
-        if used > usable {
-            // Promote one record, leaving at least two entries in the right sibling.
-            return std.num.min(i, keys.len() - 3)
-        }
-    }
-    keys.len()
+priv fn index_key(
+    records: [Vec<bloodsql.Value>], level: [Key], at: u64,
+) -> Key fails { bloodsql.SqlError } {
+    if !level.is_empty() { return level[at] }
+    check_key(records[at])?
+    Key { record: at, size: measure(records[at])? }
+}
+
+priv fn index_cell_width(usable: u64, key: Key) -> u64 {
+    let width = payload_width(usable, key.size, true) + (if key.left == 0 { 0 } else { 4 })
+    2 + std.num.max(width, 4)
+}
+
+priv fn new_index_page(mut file: Pages, leaf: bool) -> Page fails { bloodsql.SqlError } {
+    let number = allocate(mut file)?
+    begin_page(mut file, number, if leaf { INDEX_LEAF } else { INDEX_INTERIOR })
 }
 
 priv fn write_index(
     mut file: Pages, records: [Vec<bloodsql.Value>],
 ) -> u64 fails { bloodsql.SqlError } {
-    let keys = Vec.with_capacity<Key>(records.len())
-    for i in 0..records.len() {
-        check_key(records[i])?
-        keys.push(Key { record: i, size: measure(records[i])? })
-    }
+    let level: Vec<Key> = []
     let last_child: u64 = 0
-    let enc = Encoder.new()
+    let cell = std.bytes.Bytes.new()
     loop {
-        let leaf = last_child == 0
+        let leaf = level.is_empty()
+        let count = if leaf { records.len() } else { level.len() }
         let parents: Vec<Key> = []
-        let start: u64 = 0
-        loop {
-            let stop = split_index(keys, start, leaf, file.usable)
-            let number = allocate(mut file)?
-            let page = begin_page(mut file, number, if leaf { INDEX_LEAF } else { INDEX_INTERIOR })
-            for i in start..stop {
-                let key = keys[i]
-                enc.pack(mut file, records[key.record], key.size, .None, key.left)?
-                if enc.cell.len() < 4 { enc.cell.resize(4, 0) }
-                append_cell(mut file, mut page, enc.cell)
+        let page = new_index_page(mut file, leaf)?
+        for i in 0..count {
+            let key = index_key(records, level, i)?
+            let width = index_cell_width(file.usable, key)
+            if count - i == 3 {
+                // Promote now if a later split would leave fewer than two keys on the right.
+                width += index_cell_width(file.usable, index_key(records, level, i + 1)?)
+                width += index_cell_width(file.usable, index_key(records, level, i + 2)?)
             }
-            if stop == keys.len() {
-                finish_page(mut file, page, last_child)
-                if parents.is_empty() { return number }
-                last_child = number
-                break
+            if width > available(page) {
+                finish_page(mut file, page, key.left)
+                parents.push(Key { left: page.number, ..key })
+                page = new_index_page(mut file, leaf)?
+            } else {
+                pack_cell(mut cell, mut file, records[key.record], key.size, .None, key.left)?
+                if cell.len() < 4 { cell.resize(4, 0) }
+                append_cell(mut file, mut page, cell)
             }
-            finish_page(mut file, page, keys[stop].left)
-            parents.push(Key { left: number, ..keys[stop] })
-            start = stop + 1
         }
-        keys = move parents
+        finish_page(mut file, page, last_child)
+        if parents.is_empty() { return page.number }
+        last_child = page.number
+        level = move parents
     }
 }
 
@@ -273,6 +268,8 @@ pub fn Writer.new(format: Format = Format {}) -> Writer fails { bloodsql.SqlErro
 
 pub fn Writer.table(mut w: Writer, move table: TableView) fails { bloodsql.SqlError } {
     if table.sql.is_empty() { fail bloodsql.error("Missing SQLite table definition") }
+    let start = w.file.bytes.len()
+    errdefer { w.file.bytes.truncate(start) }
     let root = write_table(mut w.file, table.rows, false, table.alias)?
     w.schema.push(schema_entry(Schema {
         kind: "table", name: table.name.to_owned(), table: table.name.to_owned(), sql: move table.sql, root,
@@ -280,6 +277,8 @@ pub fn Writer.table(mut w: Writer, move table: TableView) fails { bloodsql.SqlEr
 }
 
 pub fn Writer.index(mut w: Writer, move index: IndexView) fails { bloodsql.SqlError } {
+    let start = w.file.bytes.len()
+    errdefer { w.file.bytes.truncate(start) }
     let root = write_index(mut w.file, index.records)?
     w.schema.push(schema_entry(Schema {
         kind: "index", name: index.name.to_owned(), table: index.table.to_owned(), sql: move index.sql, root,

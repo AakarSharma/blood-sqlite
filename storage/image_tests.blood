@@ -141,3 +141,46 @@ test "persistent cache size survives rewriting and unrecognized header data prev
         bytes[i] = 0
     }
 }
+
+test "index splits keep two entries on the last leaf when the last keys barely overflow" {
+    for count in 63..=67 {
+        let table = Table { name: "t", sql: "CREATE TABLE t(k)", rows: [] }
+        let index = Index { name: "i", table: "t", sql: "CREATE INDEX i ON t(k)", records: [] }
+        for n in 1..=count {
+            let key = n.to_i64()
+            table.rows.push(Row { rowid: key, values: [.Int(key)] })
+            index.records.push([.Int(key), .Int(key)])
+        }
+        let bytes = encode(Image { tables: [table], indexes: [index], format: Format { page_size: 512 } })?
+        let restored = decode(bytes)?
+        assert restored.indexes[0].records.len() == count
+        let root = (restored.indexes[0].rootpage - 1) * 512
+        if count == 63 {
+            assert bytes[root] == INDEX_LEAF
+        } else {
+            assert bytes[root] == INDEX_INTERIOR
+            let right = std.bytes.load_u32_be(bytes, root + 8).to_u64()
+            let entries = std.bytes.load_u16_be(bytes, (right - 1) * 512 + 3)
+            assert entries == (if count == 67 { 3 } else { 2 })
+        }
+    }
+}
+
+test "failed table and index appends discard pages allocated before a malformed record" {
+    let writer = Writer.new()?
+    writer.table(TableView { name: "kept", sql: "CREATE TABLE kept(x)", rows: [] })?
+    let rows = [
+        Row { rowid: 9, values: [.Blob(Vec.filled<u8>(20000, 7))] },
+        Row { rowid: 8, values: [.Int(0)] },
+    ]
+    let bad_table = TableView { name: "t", sql: "CREATE TABLE t(n)", rows }
+    assert (try writer.table(move bad_table)).is_err()
+    let records: Vec<Vec<bloodsql.Value>> = [
+        [.Blob(Vec.filled<u8>(20000, 5)), .Int(1)], [.Int(2), .Null],
+    ]
+    let bad_index = IndexView { name: "idx", table: "kept", sql: "CREATE INDEX idx ON kept(x)", records }
+    assert (try writer.index(move bad_index)).is_err()
+    let image = writer.finish(0, 0)?
+    assert image.len() == 8192
+    assert decode(image)?.tables[0].name == "kept"
+}

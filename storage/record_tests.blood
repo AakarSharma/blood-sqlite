@@ -23,7 +23,7 @@ test "SQLite signed integer serial types at size boundaries" {
     for n in cases { values.push(.Int(n)) }
     let out = std.bytes.Bytes.new()
     let size = measure(values)?
-    write_record(mut out, values, size)
+    append_record(mut out, values, size)
     assert out.len() == size.payload
     let decoded = read_record(out)?
     assert decoded.len() == values.len()
@@ -44,7 +44,7 @@ test "SQLite record length includes multibyte header and handles wide rows" {
         let values = Vec.filled<bloodsql.Value>(count, .Null)
         let out = std.bytes.Bytes.new()
         let size = measure(values)?
-        write_record(mut out, values, size)
+        append_record(mut out, values, size)
         assert out.len() == count + (if count == 126 { 1 } else { 2 })
         assert read_record(out)?.len() == count
     }
@@ -65,4 +65,34 @@ test "SQLite varint round trips arbitrary bit patterns" (seed: u64, mut tape: st
     let r = std.bytes.Reader.new(out)
     assert varint(mut r)? == n
     assert r.is_empty()
+}
+
+test "short serial type headers preserve a cell prefix and the rowid alias" {
+    let values: Vec<bloodsql.Value> = [
+        .Int(0), .Int(1), .Int(-128), .Int(256), .Int(1000), .Blob([4, 5]), .Real(1.25), .Text("x"),
+    ]
+    let size = measure(values, 4)?
+    let out = std.bytes.Bytes.new()
+    out.push_u16_be(0x1234)
+    append_record(mut out, values, size, 4)
+    assert out.len() == size.payload + 2
+    assert out.view_of() == [
+        0x12, 0x34, 9, 8, 9, 1, 2, 0, 16, 7, 15,
+        128, 1, 0, 4, 5, 0x3f, 0xf4, 0, 0, 0, 0, 0, 0, 120,
+    ]
+}
+
+test "record serialization handles the eighth tag growing past a byte and a ninth column" {
+    for width in 8..=9 {
+        for length in 57..=58 {
+            let values = Vec.filled<bloodsql.Value>(width, .Int(-3))
+            values[7] = .Blob(Vec.filled<u8>(length, 255))
+            let size = measure(values)?
+            let out = std.bytes.Bytes.new()
+            append_record(mut out, values, size)
+            assert size.header == width + (if length == 57 { 1 } else { 2 })
+            assert out.len() == size.payload
+            assert read_record(out)? == values
+        }
+    }
 }
