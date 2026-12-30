@@ -1,7 +1,7 @@
 Package {
     ffi: Ffi {}
     name: "bloodsql"
-    version: "0.3.0"
+    version: "0.3.1"
     entry: "bloodsql.main"
     toolchain: "0.0.28"
 }
