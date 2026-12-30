@@ -159,6 +159,7 @@ priv fn parse_query(mut p: Parser) -> Select fails { SqlError } {
     query.offset = offset
     p.cte_names.truncate(enclosing)
     p.query_active = outer
+    resolve_named_windows(mut p, mut query)
     query.subqueries = std.mem.take(mut p.subqueries)
     query
 }

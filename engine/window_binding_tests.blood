@@ -1,0 +1,68 @@
+namespace bloodsql
+
+test "unused named windows do not introduce aggregates errors or hidden subquery work" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(x INTEGER PRIMARY KEY); INSERT INTO t VALUES(1),(2),(3)")?
+    let rows = batch(mut db, "SELECT x FROM t
+        WINDOW a AS (ORDER BY sum(x)),
+               b AS (PARTITION BY (SELECT abs(-9223372036854775808))),
+               c AS (ORDER BY missing), d AS (ORDER BY no_such_function(x))
+        ORDER BY x")?
+    assert rows.data == [[.Int(1)], [.Int(2)], [.Int(3)]]
+    let mixed = batch(mut db, "SELECT x, row_number() OVER chosen FROM t
+        WINDOW unused AS (ORDER BY rank() OVER hidden),
+               chosen AS (ORDER BY x DESC),
+               hidden AS (ORDER BY sum(x))
+        ORDER BY x")?
+    assert mixed.data == [[.Int(1),.Int(3)], [.Int(2),.Int(2)], [.Int(3),.Int(1)]]
+    let compound = batch(mut db, "SELECT x FROM t WINDOW a AS (ORDER BY sum(x))
+        UNION ALL SELECT x FROM t WINDOW b AS (ORDER BY missing) ORDER BY 1")?
+    assert compound.data.len() == 6
+    assert (try batch(mut db, "SELECT rank() OVER w FROM t WINDOW w AS (ORDER BY missing)")).is_err()
+}
+
+test "named and inline window definitions use aliases only when referenced by outer ordering" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(x INT); INSERT INTO t VALUES(1),(2),(3)")?
+    let invalid: Vec<str> = [
+        "SELECT x AS n, row_number() OVER (ORDER BY n) FROM t",
+        "SELECT x AS n, row_number() OVER w FROM t WINDOW w AS (ORDER BY n)",
+        "SELECT x AS n, rank() OVER w FROM t WINDOW w AS (PARTITION BY n+1)",
+        "SELECT x AS n, rank() OVER w FROM t WINDOW w AS (ORDER BY n) ORDER BY rank() OVER w",
+    ]
+    for sql in invalid { assert (try batch(mut db, sql)).is_err() }
+    let direct = batch(mut db, "SELECT x AS n FROM t ORDER BY row_number() OVER (ORDER BY n) DESC")?
+    let named = batch(mut db, "SELECT x AS n FROM t WINDOW w AS (ORDER BY n) ORDER BY row_number() OVER W DESC")?
+    assert named.data == [[.Int(3)], [.Int(2)], [.Int(1)]]
+    assert direct.data == named.data
+    let mixed = batch(mut db, "SELECT x AS n, rank() OVER a FROM t
+        WINDOW a AS (ORDER BY x), b AS (ORDER BY n)
+        ORDER BY row_number() OVER b DESC")?
+    assert mixed.data[0] == [.Int(3), .Int(3)]
+}
+
+test "zero offsets retain their PRECEDING and FOLLOWING frame categories" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(x INT); INSERT INTO t VALUES(1),(2)")?
+    let valid = batch(mut db, "SELECT count(*) OVER (ORDER BY x ROWS BETWEEN 0 PRECEDING AND 1 PRECEDING),
+        count(*) OVER (ORDER BY x ROWS BETWEEN 1 FOLLOWING AND 0 FOLLOWING),
+        sum(x) OVER (ORDER BY x ROWS BETWEEN 0 PRECEDING AND 0 FOLLOWING),
+        sum(x) OVER (ORDER BY x ROWS 0 PRECEDING) FROM t ORDER BY x")?
+    assert valid.data == [[.Int(0), .Int(0), .Int(1), .Int(1)], [.Int(0), .Int(0), .Int(2), .Int(2)]]
+    for frame in ["0 FOLLOWING", "BETWEEN CURRENT ROW AND 0 PRECEDING",
+                  "BETWEEN 0 FOLLOWING AND CURRENT ROW", "BETWEEN 0 FOLLOWING AND 0 PRECEDING"] {
+        assert invalid_sql("SELECT count(*) OVER (ORDER BY x ROWS $frame) FROM t")
+    }
+}
+
+test "unused window parameters preserve later bind slots inside a view or subquery" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(x INT); INSERT INTO t VALUES(1),(2),(3);
+        CREATE VIEW v AS SELECT x FROM t WINDOW w AS (ORDER BY sum(x))")?
+    let cursor: u64 = 0
+    let .Some(q) = prepare_next("SELECT x FROM (SELECT x FROM v WINDOW w AS (ORDER BY (SELECT ?)))
+        WHERE x > ? ORDER BY x", mut cursor)? else { fail error("expected a SELECT") }
+    assert db.execute(q, [.Int(99), .Int(1)])?.data == [[.Int(2)], [.Int(3)]]
+    let info = batch(mut db, "PRAGMA table_info(v)")?
+    assert info.data.len() == 1 && info.data[0][1] == .Text("x")
+}

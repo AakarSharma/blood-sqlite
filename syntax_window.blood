@@ -8,9 +8,15 @@ pub struct SqlCall {
     pub over: Option<Box<WindowSpec>> = .None,
 }
 
+@derive(Copy, Eq)
+pub enum WindowUse { Unused, Projection, Ordering }
+
 pub struct NamedWindow {
     pub name: str,
     pub spec: WindowSpec,
+    pub first_expr: u64,
+    pub end_expr: u64,
+    pub usage: WindowUse = .Unused,
 }
 
 pub struct WindowSpec {
@@ -39,14 +45,24 @@ priv fn call_height(heights: Vec<u8>, call: SqlCall) -> u8 {
     height
 }
 
-priv fn frame_boundary(mut p: Parser, start: bool) -> i64 fails { SqlError } {
+@derive(Copy, Eq)
+priv enum FrameDirection { Preceding, Current, Following }
+
+@derive(Copy)
+priv struct FrameBoundary {
+    priv direction: FrameDirection,
+    priv offset: i64,
+}
+
+priv fn frame_boundary(mut p: Parser, start: bool) -> FrameBoundary fails { SqlError } {
     if eat(mut p, "unbounded")? {
         expect(mut p, if start { "preceding" } else { "following" })?
-        return if start { std.i64.MIN } else { std.i64.MAX }
+        if start { return FrameBoundary { direction: .Preceding, offset: std.i64.MIN } }
+        return FrameBoundary { direction: .Following, offset: std.i64.MAX }
     }
     if eat(mut p, "current")? {
         expect(mut p, "row")?
-        return 0
+        return FrameBoundary { direction: .Current, offset: 0 }
     }
     if p.token.kind != .Number { fail unexpected(p, "a non-negative integer frame offset") }
     let n = std.num.parse_i64(p.sql[p.token.start..p.token.end]) catch {
@@ -54,26 +70,29 @@ priv fn frame_boundary(mut p: Parser, start: bool) -> i64 fails { SqlError } {
     }
     if n == std.i64.MAX { fail error("window frame offset is too large") }
     advance(mut p)?
-    if eat(mut p, "preceding")? { return -n }
+    if eat(mut p, "preceding")? { return FrameBoundary { direction: .Preceding, offset: -n } }
     expect(mut p, "following")?
-    n
+    FrameBoundary { direction: .Following, offset: n }
 }
 
 priv fn window_frame(mut p: Parser, range: bool) -> WindowFrame fails { SqlError } {
     let between = eat(mut p, "between")?
     let first = frame_boundary(mut p, true)?
-    let last: i64 = 0
+    let last = FrameBoundary { direction: .Current, offset: 0 }
     if between {
         expect(mut p, "and")?
         last = frame_boundary(mut p, false)?
     }
-    if (first >= 0 && last < 0) || (first > 0 && last <= 0) { fail error("invalid window frame") }
-    if first == std.i64.MIN {
-        if last == std.i64.MAX { return .Full }
-        if last == 0 { return if range { .Peers } else { .Prefix } }
+    if (first.direction != .Preceding && last.direction == .Preceding) ||
+        (first.direction == .Following && last.direction != .Following) {
+        fail error("invalid window frame")
+    }
+    if first.offset == std.i64.MIN {
+        if last.offset == std.i64.MAX { return .Full }
+        if last.direction == .Current { return if range { .Peers } else { .Prefix } }
     }
     if range { fail error("RANGE requires unbounded preceding and current row or unbounded following") }
-    .Rows(first, last)
+    .Rows(first.offset, last.offset)
 }
 
 priv fn parse_window(mut p: Parser) -> WindowSpec fails { SqlError } {
@@ -100,8 +119,36 @@ priv fn parse_named_windows(mut p: Parser) -> Vec<NamedWindow> fails { SqlError 
         let name = identifier(mut p)?
         if definitions.any({ def => same_name(def.name, name) }) { fail error("duplicate window $name") }
         expect(mut p, "as")?
-        definitions.push(NamedWindow { name, spec: parse_window(mut p)? })
+        let first_expr = p.exprs.len()
+        let spec = parse_window(mut p)?
+        definitions.push(NamedWindow { name, spec, first_expr, end_expr: p.exprs.len() })
         if !eat(mut p, ",")? { break }
     }
     definitions
+}
+
+// Each named definition owns a contiguous part of its SELECT's expression arena.
+// Only uses outside that block determine which definitions participate in binding.
+priv fn resolve_named_windows(mut p: Parser, mut q: Select) {
+    if q.windows.is_empty() { return }
+    let first = q.windows[0].first_expr
+    let end = q.windows[q.windows.len() - 1].end_expr
+    let usage: Map<str, WindowUse> = Map.new()
+    for i in 0..p.exprs.len() {
+        if i >= first && i < end { continue }
+        let .Call(call) = p.exprs[i] else { continue }
+        let .Some(boxed) = call.over else { continue }
+        let spec = boxed.get()
+        if spec.reference.is_empty() { continue }
+        let name = std.text.ascii_lower_str(spec.reference)
+        if usage.get_cloned_str(name).is_none() {
+            usage.insert(move name, if i < first { WindowUse.Projection } else { WindowUse.Ordering })
+        }
+    }
+    for named in mut q.windows {
+        named.usage = usage.get_cloned_str(std.text.ascii_lower_str(named.name)) ?? WindowUse.Unused
+    }
+    p.subqueries.retain { sub =>
+        !q.windows.any({ w => w.usage == .Unused && sub.target >= w.first_expr && sub.target < w.end_expr })
+    }
 }

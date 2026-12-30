@@ -32,6 +32,8 @@ ORDER BY id;
 
 An ordered window defaults to `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. All rows equal on the window ordering terms are peers and share the same frame end. With no ordering, all rows in the partition are peers. `ROWS` uses individual row positions. It accepts non-negative integer literal offsets, CURRENT ROW and unbounded endpoints, including `ROWS BETWEEN 2 PRECEDING AND 1 FOLLOWING`. RANGE supports an unbounded start with CURRENT ROW or UNBOUNDED FOLLOWING as its end. GROUPS, EXCLUDE, window chaining and numeric RANGE offsets are outside this subset.
 
+Blood discards unused named windows before binding their expressions and subqueries. SQLite can still report a missing table inside an unused window subquery.
+
 ## Execution costs and tests
 
 The [window evaluator](../engine/window.blood) materializes input rows in memory. It reuses a sort for adjacent calls over the same named window. Moving sums, averages and counts maintain the current aggregate as rows enter and leave. A monotone queue tracks candidates for moving minima and maxima. Moving string concatenation still rebuilds the text when the start of a frame changes. Producing a long concatenated string per row can take quadratic time and space.

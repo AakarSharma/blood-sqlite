@@ -46,6 +46,7 @@ priv fn compound_op(key: str) -> bool {
 }
 
 priv fn take_arm(mut p: Parser, move op: str, move arm: Select) -> Compound {
+    resolve_named_windows(mut p, mut arm)
     arm.subqueries = std.mem.take(mut p.subqueries)
     let body = NestedQuery { query: move arm, exprs: std.mem.take(mut p.exprs) }
     p.heights.clear()

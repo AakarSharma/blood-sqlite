@@ -38,7 +38,7 @@ priv struct Request {
 
 priv fn request_range(tables: [Relation], stmt: Statement, mut requests: Vec<Request>) -> bool fails { SqlError } {
     let .Select(q) = stmt.kind else { return false }
-    let p = bind_program(tables, stmt.exprs, [], Counters {}, q.sources, q.items, true)?
+    let p = bind_program(tables, stmt.exprs, [], Counters {}, q.sources, q.items, true, q.windows)?
     let scan = plan_scan(p, 0, q.filter, q.sources[0].on, q.sources[0].left)
     if scan.bounds.is_empty() { return false }
     let id = p.sources[0]

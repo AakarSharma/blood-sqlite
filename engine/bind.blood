@@ -178,7 +178,8 @@ priv fn resolve(p: Program, sources: [Source], items: [Item], expr: Expr, allow_
 }
 
 priv fn bind_program(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters,
-                     sources: [Source], items: [Item], allow_groups: bool) -> Program fails { SqlError } {
+                     sources: [Source], items: [Item], allow_groups: bool,
+                     windows: [NamedWindow] = []) -> Program fails { SqlError } {
     if sources.len() > 64 { fail error("at most 64 tables in a join") }
     let p = Program { tables, exprs, params, counters, slots: Vec.with_capacity(exprs.len()) }
     for source in sources {
@@ -187,8 +188,23 @@ priv fn bind_program(tables: [Relation], exprs: [Expr], params: [Value], counter
             bind_join(mut p, source, p.sources.len() - 1)?
         }
     }
+    let next: u64 = 0
     for i in 0..exprs.len() {
-        let slot = resolve(p, sources, items, exprs[i], allow_groups)?
+        while next < windows.len() && i >= windows[next].end_expr { next += 1 }
+        let usage = if next < windows.len() && i >= windows[next].first_expr {
+            windows[next].usage
+        } else {
+            WindowUse.Ordering
+        }
+        if usage == .Unused {
+            p.slots.push(Slot {})
+            continue
+        }
+        let slot = if usage == .Projection {
+            resolve(p, sources, [], exprs[i], allow_groups)?
+        } else {
+            resolve(p, sources, items, exprs[i], allow_groups)?
+        }
         if slot.aggregate != NONE { p.aggregates.push(i) }
         if slot.window != NONE { p.windows.push(i) }
         p.slots.push(slot)
