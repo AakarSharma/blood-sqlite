@@ -20,6 +20,7 @@ priv struct Plan {
     priv scans: Vec<Scan> = [],
     priv grouped: bool = false,
     priv reverse: bool = false,
+    priv direct_order: bool = false,
     priv offset: u64 = 0,
     priv stop: u64 = NONE,
 }
@@ -134,6 +135,9 @@ priv fn make_plan(p: Program, q: Select) -> Plan fails { SqlError } {
         let limit = limit_integer(p, q.limit)?
         if limit >= 0 { plan.stop = plan.offset + limit.to_u64() }
     }
+    plan.direct_order = !q.distinct && !plan.grouped && !plan.orders.is_empty() &&
+        plan.stop <= 128 && plan.projections.all({ v => v.source != NONE }) &&
+        plan.orders.all({ term => term.output != NONE || p.slots[term.expr].source != NONE })
     plan
 }
 
@@ -148,7 +152,26 @@ priv fn result_order(a: ResultRow, b: ResultRow, orders: [SortTerm]) -> Ordering
     .Equal
 }
 
+// A full, stable top-k can reject a simple column projection before copying
+// any output strings or blobs. Computed expressions take the normal path.
+priv fn beats_cutoff(p: Program, frame: Frame, plan: Plan, last: ResultRow) -> bool {
+    for i in 0..plan.orders.len() {
+        let term = plan.orders[i]
+        let cmp = if term.output == NONE {
+            let slot = p.slots[term.expr]
+            compare(read_column(p, frame, slot.source, slot.column), last.keys[i])
+        } else {
+            let col = plan.projections[term.output]
+            compare(read_column(p, frame, col.source, col.column), last.data[term.output])
+        }
+        if cmp != .Equal { return if term.desc { cmp == .Greater } else { cmp == .Less } }
+    }
+    false
+}
+
 priv fn emit_row(p: Program, q: Select, plan: Plan, frame: Frame, mut state: Pipeline) fails { SqlError } {
+    if plan.direct_order && state.rows.len() == plan.stop &&
+        !beats_cutoff(p, frame, plan, state.rows[plan.stop - 1]) { return }
     let data: Vec<Value> = Vec.with_capacity(plan.projections.len())
     for col in plan.projections {
         if col.expr == NONE {

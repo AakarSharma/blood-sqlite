@@ -104,8 +104,30 @@ priv fn evaluate(p: Program, frame: Frame, id: u64) -> Value fails { SqlError } 
     }
 }
 
+priv fn operand(p: Program, frame: Frame, id: u64) -> Option<view Value> {
+    let slot = p.slots[id]
+    if slot.source != NONE && slot.column != NONE {
+        let pos = frame.positions[slot.source]
+        if pos < CHECK_ROW { return .Some(p.tables[p.sources[slot.source]].rows[pos].values[slot.column]) }
+    }
+    if p.exprs[id] is .Literal(value) { return .Some(value) }
+    if p.exprs[id] is .Param(n) && n < p.params.len() { return .Some(p.params[n]) }
+    .None
+}
+
 priv fn passes(p: Program, frame: Frame, filter: u64) -> bool fails { SqlError } {
-    filter == NONE || truth(evaluate(p, frame, filter)?)
+    if filter == NONE { return true }
+    if p.exprs[filter] is .Binary(op, a, b) {
+        if op == "and" { return passes(p, frame, a)? && passes(p, frame, b)? }
+        if op == "or" { return passes(p, frame, a)? || passes(p, frame, b)? }
+        if operand(p, frame, a) is .Some(x) && operand(p, frame, b) is .Some(y) {
+            if (op == "like" || op == "glob") && x is .Text(s) && y is .Text(pattern) {
+                return matches_pattern(pattern, s, op == "glob")?
+            }
+            return truth(binary(op, x, p.slots[a].affinity, y, p.slots[b].affinity)?)
+        }
+    }
+    truth(evaluate(p, frame, filter)?)
 }
 
 priv fn constant(p: Program, id: u64) -> Value fails { SqlError } {

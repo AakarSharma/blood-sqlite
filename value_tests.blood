@@ -1,5 +1,12 @@
 namespace bloodsql
 
+test "integer affinity distinguishes the exact minimum from a rounded REAL" {
+    assert apply_affinity(.Text("-9223372036854775808"), .Integer) == .Int(std.i64.MIN)
+    assert apply_affinity(.Text("-9223372036854775809"), .Integer) is .Real(_)
+    assert apply_affinity(.Real(std.i64.MIN.to_f64()), .Numeric) is .Real(_)
+    assert normalize_number(.Real(std.i64.MIN.to_f64())) == .Int(std.i64.MIN)
+}
+
 test "numeric affinity converts only well-formed numbers and preserves 64-bit keys" {
     assert apply_affinity(.Text("  +123.50e2 "), .Numeric) == .Int(12350)
     assert apply_affinity(.Text("1.5 kg"), .Numeric) == .Text("1.5 kg")

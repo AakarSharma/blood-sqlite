@@ -168,6 +168,8 @@ priv fn apply_affinity(move v: Value, a: Affinity) -> Value {
         if v is .Int(i) { return .Real(i.to_f64()) }
         return move v
     }
+    // SQLite excludes both i64 endpoints when converting a REAL for storage.
+    if v is .Real(x) && x == -9223372036854775808.0 { return move v }
     normalize_number(move v)
 }
 
