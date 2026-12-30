@@ -12,31 +12,35 @@ GitHub's language chart currently omits `.blood` files. The [CLI](main.blood), [
 
 ## Benchmarks against native SQLite
 
-The same Blood executable ran **125 cases against each of two SQLite builds** on an Apple M4 Pro. At 100,000 events, Blood had a lower median on **3 of 14 in-memory workloads** in both runs. Grouped aggregation and bounded sorting showed the clearest gains. Primary-key probes were close against Homebrew. SQLite was faster on the other 11 workloads, including joins, filters, indexed updates and rollback.
+At **100,000 events**, upstream **SQLite 3.55.0** had a lower median in **15 of 18 in-memory workloads** and **18 of 21 CLI workloads** on an Apple M4 Pro. Blood was faster on grouped counts and sums, filtered grouping and top-32 sorting in memory. SQLite led on writes, joins, window ranking, date bucketing and JSON extraction.
 
-| Reference | All timings | Raw samples | In-memory chart |
+The same Blood executable ran **157 cases per SQLite build** across four dataset sizes. Each time is a **median per batch** over ten alternating pairs after two warm-up pairs. The reports include the median absolute deviation, every sample and the SQL and result digests.
+
+| Native SQLite build | All timings | Raw samples | In-memory chart |
 | --- | --- | --- | --- |
-| Apple SQLite 3.51.0 | [125 cases](bench/results/apple-m4-pro.md) | [JSON](bench/results/apple-m4-pro.json) | [SVG](bench/results/apple-m4-pro.svg) |
-| Homebrew SQLite 3.53.4 | [125 cases](bench/results/homebrew-m4-pro.md) | [JSON](bench/results/homebrew-m4-pro.json) | [SVG](bench/results/homebrew-m4-pro.svg) |
+| [Upstream 3.55.0](https://www.sqlite.org/releaselog/3_55_0.html) | [157 cases](bench/results/upstream-m4-pro.md) | [JSON](bench/results/upstream-m4-pro.json) | [SVG](bench/results/upstream-m4-pro.svg) |
+| Apple 3.51.0 | [157 cases](bench/results/apple-m4-pro.md) | [JSON](bench/results/apple-m4-pro.json) | [SVG](bench/results/apple-m4-pro.svg) |
+| Homebrew 3.53.4 | [157 cases](bench/results/homebrew-m4-pro.md) | [JSON](bench/results/homebrew-m4-pro.json) | [SVG](bench/results/homebrew-m4-pro.svg) |
 
-![Median times for all 14 in-memory workloads at 100,000 events against Apple SQLite. Blood leads on bounded sorting, grouping and primary-key probes.](bench/results/apple-m4-pro.svg)
+![All 18 in-memory workloads on 100,000 events against SQLite 3.55.0. Blood had lower median times for grouped and filtered aggregation and bounded sorting.](bench/results/upstream-m4-pro.svg)
 
 ### What changes with file access
 
-Eight top-32 sorts took 10.36 ms in Blood and 17.75 ms in Apple SQLite in memory. With the file-based CLI, SQLite finished the same batch sooner. Blood reads the file into memory and rewrites the entire image on a dirty commit. **The engines have different locking and recovery guarantees.**
+Blood took **13.09 ms** for eight in-memory top-32 sorts against **17.01 ms** for upstream SQLite. In the file-based CLI the order reversed. The CLI clock includes process startup, loading the file, SQL execution, output and exit. The in-memory clock includes SQL parsing, execution and result formatting after loading the data.
 
-| Selected file batches at 100,000 events | Apple 3.51.0 | Blood, first run | Homebrew 3.53.4 | Blood, second run |
-| --- | ---: | ---: | ---: | ---: |
-| 200 key hits and 200 misses | 5.897 ms | 3.340 ms | 5.587 ms | 3.472 ms |
-| 8 grouped sums and counts | 92.379 ms | 77.269 ms | 110.893 ms | 82.620 ms |
-| 8 top-32 sorts | 22.915 ms | 35.311 ms | 26.569 ms | 38.748 ms |
-| 12 text filters | 47.490 ms | 115.398 ms | 50.060 ms | 127.069 ms |
-| Create, populate and index | 65.651 ms | 91.024 ms | 74.074 ms | 102.408 ms |
-| 4 small write transactions | 5.536 ms | 92.643 ms | 6.457 ms | 103.587 ms |
+| Selected file batches at 100,000 events | SQLite 3.55.0 | Blood SQLite |
+| --- | ---: | ---: |
+| 200 key hits and 200 misses | 5.158 ms | 3.621 ms |
+| 32 secondary-index lookups | 17.245 ms | 13.526 ms |
+| 8 grouped sums and counts | 101.068 ms | 58.593 ms |
+| 8 top-32 sorts | 21.488 ms | 31.715 ms |
+| 12 text filters | 42.714 ms | 111.016 ms |
+| Create, populate and index | 57.335 ms | 91.734 ms |
+| 4 small write transactions | 4.727 ms | 77.062 ms |
 
-Each time is a **median per batch**. In-memory timings include SQL parsing, execution and result formatting. CLI timings also include startup, file I/O, output and exit. Each case had two warm-up pairs and ten measured pairs in alternating order. The two runs used the same SQL and matched native SQLite's outputs and final database states.
+**The engines have different locking and recovery guarantees.** Blood replaces the whole file on each dirty commit. The harness checks outputs, reopens written files in native SQLite, runs `PRAGMA integrity_check` and compares ordered rows. The timed workloads agree on results. The wider SQL suite documents a [filtered window difference with SQLite 3.55.0](docs/windows.md#a-difference-in-sqlite-3550).
 
-See [results by dataset size and reproduction steps](bench/results/README.md), [workload definitions](bench/README.md) and the [exact source revision](https://github.com/AakarSharma/blood-sqlite/commit/1a2363ad1717fa1786b4d09cce587f53f2e02e3d). The reports include median absolute deviations at 1,000, 5,000, 20,000 and 100,000 events.
+See [results by dataset size and reproduction steps](bench/results/README.md), [workload definitions](bench/README.md) and the [exact measured revision](https://github.com/AakarSharma/blood-sqlite/commit/fb1f45d9a2fd9f26d9f2ee8c9688ad8038c0c92a).
 
 ## Build and run
 
@@ -97,7 +101,7 @@ SQLite should print `ok` and `7`. Blood should then read the updated total of `8
 | --- | --- |
 | Queries | Filters, inner and left joins with ON, USING or NATURAL, [window functions and filtered aggregates](docs/windows.md), grouping, DISTINCT, sorting, limits, set operations, uncorrelated subqueries and bounded recursive CTEs |
 | Functions | [JSON text and path operators](docs/json.md), [date and time with explicit inputs](docs/datetime.md), numeric, text and binary functions |
-| Schema and writes | Rowid tables, CREATE TABLE AS, ADD COLUMN, primary and secondary indexes, UNIQUE, NOT NULL, CHECK, STRICT, [immediate foreign keys](docs/foreign-keys.md), defaults, AUTOINCREMENT, INSERT, UPDATE, DELETE, UPSERT and RETURNING |
+| Schema and writes | Rowid tables, [stored views](docs/grammar.md#stored-views), CREATE TABLE AS, ADD COLUMN, primary and secondary indexes, UNIQUE, NOT NULL, CHECK, STRICT, [immediate foreign keys](docs/foreign-keys.md), defaults, AUTOINCREMENT, INSERT, UPDATE, DELETE, UPSERT and RETURNING |
 | Transactions | Statement rollback, BEGIN, COMMIT, ROLLBACK, nested savepoints and transactional schema changes |
 | Files | UTF-8 SQLite 3 rowid tables, B-trees, overflow pages, 512–65,536 byte pages, supported indexes and metadata |
 

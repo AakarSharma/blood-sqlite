@@ -13,10 +13,18 @@ from verify import read_report, verify_report
 class PublishedReportTests(unittest.TestCase):
     def test_m4_reports_use_identical_candidates_and_logical_inputs(self):
         root = Path(__file__).with_name("results")
-        reports = [read_report(filename) for filename in sorted(root.glob("*-m4-pro.json"))]
-        self.assertGreaterEqual(len(reports), 2)
-        for report in reports:
+        builds = {"upstream": "3.55.0", "apple": "3.51.0", "homebrew": "3.53.4"}
+        reports = []
+        for name, version in builds.items():
+            report = read_report(root / f"{name}-m4-pro.json")
+            reports.append(report)
             cli, steady = report["sections"]
+            self.assertEqual(cli["engines"][0]["version"], version)
+            self.assertEqual(report["config"]["row_counts"], [1000, 5000, 20000, 100000])
+            self.assertEqual(report["config"]["measurement_pairs"], 10)
+            self.assertEqual(report["config"]["warmup_pairs"], 2)
+            self.assertEqual(len(cli["cases"]), 85)
+            self.assertEqual(len(steady["cases"]), 72)
             self.assertEqual(
                 cli["engines"][0]["source_id"], steady["engines"][0]["source_id"]
             )
