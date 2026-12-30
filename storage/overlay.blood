@@ -8,6 +8,8 @@ pub struct EditPlan {
     pub index: u64 = 0,
     pub column: u64 = std.u64.MAX,
     pub ranges: Vec<RowRange> = [],
+    /// Additional integer matches on column for decode_overlay only.
+    pub edit_keys: Vec<i64> = [],
 }
 
 @derive(Copy)
@@ -143,6 +145,17 @@ priv fn gather_cell(
     action
 }
 
+priv fn matches_key(keys: [i64], key: i64) -> bool {
+    let lo: u64 = 0
+    let hi = keys.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if keys[mid] == key { return true }
+        if keys[mid] < key { lo = mid + 1 } else { hi = mid }
+    }
+    false
+}
+
 priv fn gather_payload(mut g: Gather, payload: [u8], rowid: i64) -> Capture {
     let .Some(plan) = g.plan else { return .Unsupported }
     if !g.columns.integers.is_empty() {
@@ -151,7 +164,8 @@ priv fn gather_payload(mut g: Gather, payload: [u8], rowid: i64) -> Capture {
     }
     let .Some(key) = checked_key(plan, payload, mut g.layouts) else { return .Unsupported }
     while g.interval < plan.ranges.len() && rowid > plan.ranges[g.interval].last { g.interval += 1 }
-    let keep = g.interval == plan.ranges.len() || rowid < plan.ranges[g.interval].first
+    let keep = (g.interval == plan.ranges.len() || rowid < plan.ranges[g.interval].first) &&
+        (plan.edit_keys.is_empty() || !matches_key(plan.edit_keys, key))
     if plan.index != 0 && !consume_key(mut g.original, mut g.cursors, key, rowid, keep) {
         return .Unsupported
     }
@@ -189,7 +203,7 @@ priv fn finish_keys(mut g: Gather, mut index: Index) -> bool {
 priv fn valid_plan(plan: EditPlan) -> bool {
     plan.fields > 0 && plan.fields <= 126 &&
         (plan.alias == std.u64.MAX || plan.alias < plan.fields) &&
-        (plan.index == 0 || (plan.column < plan.fields && plan.column != plan.alias)) &&
+        ((plan.index == 0 && plan.edit_keys.is_empty()) || (plan.column < plan.fields && plan.column != plan.alias)) &&
         valid_ranges(plan.ranges)
 }
 
@@ -207,6 +221,10 @@ priv fn valid_plans(plans: [EditPlan]) -> bool {
 pub fn decode_overlay(data: [u8], move plans: Vec<EditPlan>) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
     if data.len() > std.u32.MAX.to_u64() || !valid_plans(plans) {
         return .None
+    }
+    for plan in mut plans {
+        if plan.edit_keys.len() > MAX_EDIT_ROWS { return .None }
+        std.slice.sort_i64(mut plan.edit_keys)
     }
     plans.reverse()
     read_image(data, true, move plans)?

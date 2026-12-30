@@ -621,7 +621,8 @@ priv fn read_image_from(
             if columnar { columns.push(move tree.gather.columns) }
             base.push(Backing {
                 source: data, usable: file.usable, cells: move tree.gather.cells,
-                root: plan.index, column: plan.column, postings: move tree.gather.original,
+                root: plan.index, column: if plan.index == 0 { std.u64.MAX } else { plan.column },
+                postings: move tree.gather.original,
             })
         }
     }

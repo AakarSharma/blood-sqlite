@@ -1,0 +1,100 @@
+namespace bloodsql
+
+priv fn integer_edit_fixture(indexed: bool) -> Vec<u8> fails { SqlError } {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE jobs(id INTEGER PRIMARY KEY, lane INTEGER, units INTEGER);
+        INSERT INTO jobs VALUES
+        (-9223372036854775808,5,3),(-21,65,4),(-7,4,5),(1,65,6),(2,17,7),(8,4,8),(9,15,9),(12,6,10);")?
+    if indexed { let _ = batch(mut db, "CREATE INDEX jobs_lane ON jobs(lane)")? }
+    db.to_image()?
+}
+
+test "nonunique integer equality edits only materialize the matching rows and validate the entire index" {
+    let data = dense_index_fixture(false)?
+    let sql = "DELETE FROM t WHERE x=1"
+    let .Some(edit) = prepare_edits(data, sql)? else { fail error("expected an integer key edit") }
+    let rows = edit.db.catalog.tables[0].rows
+    assert rows.len() == 100 && rows.all({ row => row.values[1] == .Int(1) })
+    let full = Database.from_image(data)?
+    let _ = batch(mut full, sql)?
+    let _ = batch(mut edit.db, sql)?
+    assert export_catalog(edit.db.catalog, edit.base)? == full.to_image()?
+    assert prepare_edits(dense_index_fixture(true)?, "DELETE FROM t WHERE x=-1")?.is_none()
+    assert transient_fixture(data, "BEGIN; DELETE FROM t WHERE x=1; ROLLBACK")?.is_none()
+}
+
+test "edit batches retain rows entering or leaving later integer filters" {
+    for indexed in [false, true] {
+        let bytes = integer_edit_fixture(indexed)?
+        let sql = "UPDATE jobs SET units=units+7 WHERE lane=65;
+            BEGIN;
+            UPDATE jobs SET lane=-3 WHERE id=-7;
+            INSERT INTO jobs(id,lane,units) VALUES(-45,-3,4);
+            INSERT OR REPLACE INTO jobs VALUES(-21,-3,9);
+            UPDATE jobs SET lane=5 WHERE +65=lane;
+            SAVEPOINT s;
+            DELETE FROM jobs WHERE lane=-3;
+            ROLLBACK TO s; RELEASE s;
+            UPDATE jobs SET units=units*2 WHERE -3 IS lane;
+            SELECT id,units,changes() FROM jobs WHERE id BETWEEN -45 AND +1 ORDER BY id;
+            COMMIT;
+            DELETE FROM jobs WHERE lane=+5;
+            UPDATE jobs SET lane='other' WHERE id=-9223372036854775808;
+            DELETE FROM jobs WHERE lane=-3;"
+        compare_edits(bytes, sql)?
+        let .Some(edit) = prepare_edits(bytes, "UPDATE jobs SET units=units+7 WHERE 65=lane")? else {
+            fail error("expected a bounded update")
+        }
+        let rows = edit.db.catalog.tables[0].rows
+        assert rows.len() == 2 && rows[0].rowid == -21 && rows[1].rowid == 1
+    }
+}
+
+test "signed literal rowids are exact even at the integer boundaries" {
+    let bytes = integer_edit_fixture(true)?
+    compare_edits(bytes, "UPDATE jobs SET units=1 WHERE -(-21)=id;
+        DELETE FROM jobs WHERE rowid BETWEEN -(-(-21)) AND -7;
+        INSERT INTO jobs VALUES (-42,65,1+2);
+        UPDATE jobs SET units=2 WHERE _rowid_=-9223372036854775808;
+        SELECT id FROM jobs WHERE id<=-42 ORDER BY id;")?
+    assert prepare_edits(bytes, "DELETE FROM jobs WHERE id=-(-9223372036854775808)")?.is_none()
+}
+
+test "integer edit planning falls back for mixed data and expressions with different semantics" {
+    let bytes = integer_edit_fixture(true)?
+    for sql in [
+        "DELETE FROM jobs WHERE lane=65.0", "DELETE FROM jobs WHERE lane='65'",
+        "DELETE FROM jobs WHERE lane IS TRUE", "DELETE FROM jobs WHERE lane>3",
+        "DELETE FROM jobs WHERE lane=abs(-3)", "DELETE FROM jobs WHERE lane=1 OR lane=2",
+        "UPDATE jobs SET lane=1 WHERE units=4", "DELETE FROM jobs WHERE lane=changes()",
+        "UPDATE jobs SET id=9 WHERE lane=65", "UPDATE jobs SET units=0 WHERE lane=65; SELECT * FROM jobs WHERE lane=65",
+    ] { assert prepare_edits(bytes, sql)?.is_none() }
+    let plain = integer_edit_fixture(false)?
+    assert prepare_edits(plain, "DELETE FROM jobs WHERE lane=3; DELETE FROM jobs WHERE units=3")?.is_none()
+    assert prepare_edits(plain, "DELETE FROM jobs WHERE abs(-9223372036854775808) AND lane=65")?.is_none()
+    for literal in ["NULL", "'mixed'", "x'10'", "65.25"] {
+        let db = Database.from_image(plain)?
+        let _ = batch(mut db, "INSERT INTO jobs VALUES(100,$literal,9)")?
+        assert prepare_edits(db.to_image()?, "DELETE FROM jobs WHERE lane=65")?.is_none()
+    }
+    for declared in ["TEXT", "NUMERIC", "REAL", "BLOB"] {
+        let db = Database.new()
+        let _ = batch(mut db, "CREATE TABLE jobs(lane $declared); INSERT INTO jobs VALUES(65)")?
+        assert prepare_edits(db.to_image()?, "DELETE FROM jobs WHERE lane=65")?.is_none()
+    }
+}
+
+test "a failed bounded insert keeps the preceding integer update and rolls back all its tuples" {
+    let bytes = integer_edit_fixture(true)?
+    let sql = "UPDATE jobs SET units=units+1 WHERE lane=65;
+        INSERT INTO jobs VALUES(-24,65,3),(-7,4,0);"
+    let .Some(edit) = prepare_edits(bytes, sql)? else { fail error("expected a bounded update") }
+    let full = Database.from_image(bytes)?
+    let _ = full.execute(edit.statements[0], [])?
+    let _ = edit.db.execute(edit.statements[0], [])?
+    let expected = full.to_image()?
+    assert export_catalog(edit.db.catalog, edit.base)? == expected
+    assert (try edit.db.execute(edit.statements[1], [])).is_err()
+    assert edit.db.counters.changed == 0 && edit.db.counters.total == 2
+    assert export_catalog(edit.db.catalog, edit.base)? == expected
+}

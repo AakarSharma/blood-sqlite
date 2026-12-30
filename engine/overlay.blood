@@ -1,14 +1,42 @@
 namespace bloodsql
 
-// Only literal rowids can be planned before any SQL runs. Changes to counters,
-// parameters, schema, or the data itself cannot change this batch's key ranges.
-priv fn plan_edit_range(p: Program, filter: u64, mut plans: Vec<storage.EditPlan>) -> bool {
+priv fn edit_integer(exprs: [Expr], id: u64) -> Option<i64> {
+    match exprs[id] {
+        .Literal(.Int(key)) => .Some(key),
+        .Unary("+", child) => edit_integer(exprs, child),
+        .Unary("-", child) => {
+            let .Some(key) = edit_integer(exprs, child) else { return .None }
+            if key == std.i64.MIN { .None } else { .Some(-key) }
+        },
+        _ => .None,
+    }
+}
+
+// Only direct comparisons can omit unindexed rows without suppressing
+// errors from evaluating another predicate on those rows.
+priv fn plan_edit_key(p: Program, filter: u64, mut plan: storage.EditPlan) -> bool {
+    if filter == NONE { return false }
+    let .Binary(op, a, b) = p.exprs[filter] else { return false }
+    if op != "=" && op != "is" { return false }
+    let (lhs, rhs) = if p.slots[a].source == 0 { (a, b) } else { (b, a) }
+    let slot = p.slots[lhs]
+    if slot.source != 0 || slot.affinity != .Integer || slot.column == NONE || slot.column == plan.alias ||
+        (plan.column != NONE && plan.column != slot.column) { return false }
+    let .Some(key) = edit_integer(p.exprs, rhs) else { return false }
+    plan.column = slot.column
+    plan.edit_keys.push(key)
+    true
+}
+
+priv fn plan_edit_range(p: Program, filter: u64, mut plans: Vec<storage.EditPlan>, allow_keys: bool = false) -> bool {
     let scan = plan_scan(p, 0, filter, NONE, false)
-    if scan.index != NONE || scan.bounds.is_empty() { return false }
+    if scan.index != NONE || scan.bounds.is_empty() {
+        return allow_keys && plan_edit_key(p, filter, mut plans[p.sources[0]])
+    }
     let range = storage.RowRange {}
     for bound in scan.bounds {
         let .Expr(id) = bound.rhs else { return false }
-        let .Literal(.Int(key)) = p.exprs[id] else { return false }
+        let .Some(key) = edit_integer(p.exprs, id) else { return false }
         restrict_range(mut range, bound.kind, key)
     }
     if range.first <= range.last { plans[p.sources[0]].ranges.push(range) }
@@ -32,13 +60,15 @@ priv fn plan_insert_ids(
     }
     for row in insert.rows {
         if target >= row.len() { return false }
-        let .Literal(.Int(key)) = exprs[row[target]] else { return false }
+        let .Some(key) = edit_integer(exprs, row[target]) else { return false }
         plan.ranges.push(storage.RowRange { first: key, last: key })
     }
     true
 }
 
-priv fn plan_edit(tables: [Relation], stmt: Statement, mut plans: Vec<storage.EditPlan>) -> bool fails { SqlError } {
+priv fn plan_edit(
+    tables: [Relation], stmt: Statement, mut plans: Vec<storage.EditPlan>, allow_keys: bool = false,
+) -> bool fails { SqlError } {
     if stmt.explain || stmt.params != 0 { return false }
     match stmt.kind {
         .Select(q) => {
@@ -53,12 +83,12 @@ priv fn plan_edit(tables: [Relation], stmt: Statement, mut plans: Vec<storage.Ed
             for name in u.columns {
                 if column_number(t, name)? == t.rowid_column { return false }
             }
-            plan_edit_range(p, u.filter, mut plans)
+            plan_edit_range(p, u.filter, mut plans, allow_keys)
         },
         .Delete(d) => {
             if !d.returning.items.is_empty() { return false }
             let p = write_program(tables, stmt.exprs, [], Counters {}, d.table)?
-            plan_edit_range(p, d.filter, mut plans)
+            plan_edit_range(p, d.filter, mut plans, allow_keys)
         },
         .Insert(insert) => {
             let i = table_number(tables, insert.table)?
@@ -104,7 +134,7 @@ priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes }
     let changes = false
     while prepare_next(sql, mut offset)? is .Some(prepared) {
         let stmt = prepared.statement
-        if !plan_edit(catalog.tables, stmt, mut plans)? { return .None }
+        if !plan_edit(catalog.tables, stmt, mut plans, true)? { return .None }
         if stmt.kind is .Update(_) | .Insert(_) | .Delete(_) { changes = true }
         statements.push(move prepared)
     }
@@ -113,6 +143,8 @@ priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes }
         if plan.ranges.len() > storage.MAX_EDIT_ROWS { return .None }
         coalesce_ranges(mut plan.ranges)
     }
+    // The union covers every initial match and explicit insert target.
+    // Rows entering another filter after an edit stay in the live relation.
     let .Some(loaded) = storage.decode_overlay(bytes, move plans)? else { return .None }
     let db = Database { catalog: restore_catalog(move loaded.image)? }
     .Some(EditBatch { statements: move statements, db: move db, base: move loaded.base })

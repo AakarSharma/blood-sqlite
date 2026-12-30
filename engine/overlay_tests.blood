@@ -39,7 +39,7 @@ test "bounded edits retain untouched cells and merge identical indexes across co
 test "the overlay declines dynamic row sets and operations needing access to all rows" {
     let bytes = dense_index_fixture(false)?
     let scripts: Vec<str> = [
-        "UPDATE t SET x=0", "DELETE FROM t WHERE x=1", "UPDATE t SET rowid=3 WHERE id=1",
+        "UPDATE t SET x=0", "DELETE FROM t WHERE x>=1", "UPDATE t SET rowid=3 WHERE id=1",
         "DELETE FROM t WHERE id=last_insert_rowid()", "INSERT INTO t(x) VALUES (3)",
         "INSERT INTO t VALUES (NULL,3)", "INSERT INTO t SELECT id+1,x FROM t",
         "UPDATE t SET x=3 WHERE id=0; SELECT COUNT(*) FROM t",
