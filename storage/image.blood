@@ -30,6 +30,7 @@ pub struct Format {
     pub auto_vacuum: bool = false,
     pub incremental: bool = false,
     pub extension_data: bool = false,
+    pub trailing_pages: bool = false,
     pub analyzed: bool = false,
 }
 
@@ -94,6 +95,9 @@ pub fn check_writable(format: Format) fails { bloodsql.SqlError } {
     }
     if format.analyzed {
         fail bloodsql.error("SQLite files containing ANALYZE statistics require read-only access")
+    }
+    if format.trailing_pages {
+        fail bloodsql.error("Refusing to discard pages beyond the SQLite database size")
     }
     if format.extension_data {
         fail bloodsql.error("Refusing to overwrite a database with reserved extension bytes")

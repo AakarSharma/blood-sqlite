@@ -27,19 +27,47 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, expected)
             reference = subprocess.run(
-                ["sqlite3", "-batch", "-bail", "-init", os.devnull, "-header", ":memory:"],
-                input=SALES, capture_output=True, timeout=15, check=True
+                [
+                    "sqlite3",
+                    "-batch",
+                    "-bail",
+                    "-init",
+                    os.devnull,
+                    "-header",
+                    ":memory:",
+                ],
+                input=SALES,
+                capture_output=True,
+                timeout=15,
+                check=True,
             )
             self.assertEqual(result.stdout, reference.stdout)
             checked = subprocess.run(
-                ["sqlite3", "-batch", "-bail", "-init", os.devnull, path, "PRAGMA integrity_check; SELECT sum(units) FROM sales;"],
-                capture_output=True, timeout=15, check=True
+                [
+                    "sqlite3",
+                    "-batch",
+                    "-bail",
+                    "-init",
+                    os.devnull,
+                    path,
+                    "PRAGMA integrity_check; SELECT sum(units) FROM sales;",
+                ],
+                capture_output=True,
+                timeout=15,
+                check=True,
             )
             self.assertEqual(checked.stdout, b"ok\n7\n")
 
     def test_text_output(self):
-        result = run_cli("--header", "--separator", ",", "--nullvalue", "NULL",
-                         ":memory:", "SELECT 1 AS id, '太陽' AS name, NULL AS n;")
+        result = run_cli(
+            "--header",
+            "--separator",
+            ",",
+            "--nullvalue",
+            "NULL",
+            ":memory:",
+            "SELECT 1 AS id, '太陽' AS name, NULL AS n;",
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.decode(), "id,name,n\n1,太陽,NULL\n")
         self.assertEqual(run_cli(script=b"SELECT X'01FF', 2;").stdout, b"\x01\xff|2\n")

@@ -135,12 +135,96 @@ class StorageInterop(unittest.TestCase):
         self.blood("DELETE FROM t;", success=False)
         self.assertEqual(self.path.read_bytes(), data)
 
+    def test_native_freelist_repacking_and_damaged_page_ownership(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""
+                PRAGMA page_size=512;
+                PRAGMA auto_vacuum=NONE;
+                CREATE TABLE live(id INTEGER PRIMARY KEY, code TEXT UNIQUE, data BLOB);
+                INSERT INTO live VALUES(42, 'kept', zeroblob(7050));
+                CREATE TABLE scratch(data BLOB);
+                INSERT INTO scratch VALUES(zeroblob(650000));
+                DROP TABLE scratch;
+            """)
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertGreater(db.execute("PRAGMA freelist_count").fetchone()[0], 1000)
+            roots = dict(db.execute("SELECT name,rootpage FROM sqlite_schema"))
+        original = self.path.read_bytes()
+
+        def number(at):
+            return int.from_bytes(original[at:at+4], "big")
+
+        pages, head, count = number(28), number(32), number(36)
+        trunk = (head - 1) * 512
+        self.assertNotEqual(number(trunk), 0)
+        populated = trunk if number(trunk + 4) >= 2 else (number(trunk) - 1) * 512
+        leaves = number(populated + 4)
+        self.assertGreaterEqual(leaves, 2)
+        first_leaf = populated + 8
+        cases = {
+            "missing trunk": [(32, 0)],
+            "trunk out of range": [(32, pages + 1)],
+            "trunk cycle": [(trunk, head)],
+            "invalid successor": [(trunk, pages + 1)],
+            "short chain": [(trunk, 0)],
+            "too many pointers": [(populated + 4, 127)],
+            "invalid count": [(36, pages)],
+            "zero page": [(first_leaf, 0)],
+            "leaf out of range": [(first_leaf, pages + 1)],
+            "schema page": [(first_leaf, 1)],
+            "table page": [(first_leaf, roots["live"])],
+            "index page": [(first_leaf, roots["sqlite_autoindex_live_1"])],
+            "reused trunk": [(first_leaf, head)],
+            "repeated leaf": [(first_leaf, number(first_leaf + 4))],
+            "orphan page": [(36, count - 1), (populated + 4, leaves - 1)],
+        }
+        query = "SELECT code FROM live WHERE id=42;"
+        for case, edits in cases.items():
+            with self.subTest(case=case):
+                damaged = bytearray(original)
+                for at, value in edits:
+                    damaged[at:at+4] = value.to_bytes(4, "big")
+                self.path.write_bytes(damaged)
+                if case == "trunk cycle":
+                    self.assertEqual(self.blood(query, "--readonly"), "kept\n")
+                self.blood("PRAGMA integrity_check;", success=False)
+                self.blood("DELETE FROM live;", success=False)
+                self.assertEqual(self.path.read_bytes(), damaged)
+
+        trailing = original + bytes(512)
+        self.path.write_bytes(trailing)
+        self.assertEqual(self.blood("SELECT code FROM live;"), "kept\n")
+        self.blood("DELETE FROM live;", success=False)
+        self.assertEqual(self.path.read_bytes(), trailing)
+
+        self.path.write_bytes(original)
+        self.blood("INSERT INTO live VALUES(43,'new',NULL);")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("PRAGMA freelist_count").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT * FROM live ORDER BY id").fetchall(),
+                             [(42, "kept", bytes(7050)), (43, "new", None)])
+
     def test_auto_vacuum_files_are_read_only(self):
         for mode in (1, 2):
             with self.subTest(auto_vacuum=mode):
                 self.path = self.path.with_name(f"vacuum-{mode}.db")
                 with closing(sqlite3.connect(self.path)) as db:
-                    db.executescript(f"PRAGMA auto_vacuum={mode}; CREATE TABLE t(n); INSERT INTO t VALUES(9);")
+                    db.executescript(f"""
+                        PRAGMA page_size=512;
+                        PRAGMA auto_vacuum={mode};
+                        CREATE TABLE t(n);
+                        INSERT INTO t VALUES(9);
+                        CREATE TABLE big(v);
+                        INSERT INTO big VALUES(zeroblob(160000));
+                        CREATE TABLE temp_data(v);
+                        INSERT INTO temp_data VALUES(zeroblob(240000));
+                        DROP TABLE temp_data;
+                    """)
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+                    self.assertGreater(db.execute("PRAGMA page_count").fetchone()[0], 300)
+                    if mode == 2:
+                        self.assertGreater(db.execute("PRAGMA freelist_count").fetchone()[0], 300)
                 data = self.path.read_bytes()
                 self.assertEqual(self.blood("PRAGMA auto_vacuum; SELECT * FROM t;"), f"{mode}\n9\n")
                 self.blood("DELETE FROM t;", success=False)

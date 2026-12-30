@@ -64,6 +64,7 @@ test "catalog verifies stored key order and index coverage without rebuilding" {
 
 test "catalog rejects incomplete and inconsistent schema objects" {
     let definitions: Vec<str> = [
+        "CREATE TABLE t AS SELECT 1 AS n",
         "CREATE TABLE t(n UNIQUE)", "CREATE TABLE another(n)", "CREATE TABLE t(n NOT NULL)",
         "CREATE TABLE t(n); DROP TABLE t", "CREATE TABLE t(n INTEGER PRIMARY KEY AUTOINCREMENT)",
     ]

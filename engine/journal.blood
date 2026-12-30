@@ -7,6 +7,7 @@ priv enum Revision {
     Rows(u64, Vec<Undo>),
     Deleted(u64, Vec<storage.Row>),
     CreatedTable(bool),
+    AddedColumn(u64, ColumnUndo),
     DroppedTable(u64, Relation),
     CreatedIndex(u64),
     DroppedIndex(u64, u64, Access),
@@ -37,6 +38,7 @@ priv fn revert(mut catalog: Catalog, move revision: Revision) {
             catalog.has_sequence = sequence
         },
         .DroppedTable(at, table) => insert_ordered(mut catalog.tables, at, move table),
+        .AddedColumn(at, undo) => revert_column(mut catalog.tables[at], move undo),
         .CreatedIndex(at) => { let _ = catalog.tables[at].indexes.try_pop() },
         .DroppedIndex(at, i, idx) => insert_ordered(mut catalog.tables[at].indexes, i, move idx),
         .Metadata(user, app) => {

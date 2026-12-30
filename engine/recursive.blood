@@ -64,7 +64,7 @@ priv fn recursive_rows(mut scope: Vec<Relation>, params: [Value], counters: Coun
     let step = arms[1].body
     let limit = recursive_limit(cte.body, params, counters)?
     let seed = run_nested(scope, params, counters, arms[0].body)?
-    let queue = RecursiveQueue { rows: Rows { columns: move seed.columns }, limit, distinct: arms[1].op == "union" }
+    let queue = RecursiveQueue { rows: Rows { columns: move seed.columns, affinities: move seed.affinities }, limit, distinct: arms[1].op == "union" }
     let at = scope.len()
     scope.push(ephemeral(cte_key(cte.name), cte.columns, queue.rows.clone())?)
     let p = bind_program(scope, step.exprs, params, counters, step.query.sources, step.query.items, false)?

@@ -1,0 +1,117 @@
+namespace bloodsql
+
+test "ADD COLUMN places escaped definitions before table constraints and preserves indexes" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE main.\"t\"\"r\"(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL /* , ) */,
+        UNIQUE(code), CONSTRAINT positive CHECK (id > 0)
+    ) STRICT;
+    CREATE INDEX by_code ON \"t\"\"r\"(code);
+    INSERT INTO \"t\"\"r\"(code) VALUES ('A'), ('B');
+    ALTER TABLE main.\"t\"\"r\" ADD COLUMN \"new\"\"col\" REAL NOT NULL DEFAULT '003' CHECK (\"new\"\"col\" >= id);
+    ALTER TABLE \"t\"\"r\" ADD [spaced name] TEXT DEFAULT 'x,)''y';
+    ALTER TABLE \"t\"\"r\" ADD b BLOB DEFAULT x'ff00'")?
+    let reopened = Database.from_image(db.to_image()?)?
+    let rows = batch(mut reopened, "SELECT * FROM \"t\"\"r\" WHERE code='B'")?
+    assert rows.columns == ["id", "code", "new\"col", "spaced name", "b"]
+    assert rows.data == [[.Int(2), .Text("B"), .Real(3.0), .Text("x,)'y"), .Blob([255,0])]]
+    assert (try batch(mut reopened, "INSERT INTO \"t\"\"r\"(code) VALUES ('A')")).is_err()
+    assert (try batch(mut reopened, "UPDATE \"t\"\"r\" SET \"new\"\"col\" = 0")).is_err()
+    assert batch(mut reopened, "INSERT INTO \"t\"\"r\"(code) VALUES ('C') RETURNING id")?.data == [[.Int(3)]]
+    assert batch(mut reopened, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+}
+
+test "ADD COLUMN validates all old rows and leaves schema and data unchanged after failure" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(a INT CHECK(a > 0)) STRICT; INSERT INTO t VALUES(1), (2); BEGIN")?
+    let before = batch(mut db, "SELECT sql FROM sqlite_schema")?
+    let invalid: Vec<str> = [
+        "ALTER TABLE t ADD b INT DEFAULT 1 CHECK(b>=a)",
+        "ALTER TABLE t ADD b INT CHECK(missing IS NOT NULL)",
+        "ALTER TABLE t ADD b INT NOT NULL",
+        "ALTER TABLE t ADD b INT DEFAULT 'oops'",
+        "ALTER TABLE t ADD b NUMERIC",
+        "ALTER TABLE t ADD b INT DEFAULT (1+2)",
+        "ALTER TABLE t ADD A INT",
+        "ALTER TABLE t ADD b INT PRIMARY KEY",
+        "ALTER TABLE t ADD b INT UNIQUE",
+        "ALTER TABLE t ADD b INT REFERENCES t(a)",
+        "ALTER TABLE t ADD b INT GENERATED ALWAYS AS (a+1)",
+        "ALTER TABLE t ADD CHECK(a>1)",
+        "ALTER TABLE t DROP COLUMN a",
+        "ALTER TABLE t RENAME TO u",
+    ]
+    for sql in invalid { assert (try batch(mut db, sql)).is_err() }
+    assert batch(mut db, "SELECT sql FROM sqlite_schema")?.data == before.data
+    assert batch(mut db, "SELECT * FROM t ORDER BY a")?.data == [[.Int(1)], [.Int(2)]]
+    let _ = batch(mut db, "ALTER TABLE t ADD b INT CHECK(b>a); COMMIT")?
+    assert batch(mut db, "SELECT * FROM t ORDER BY a")?.data == [[.Int(1), .Null], [.Int(2), .Null]]
+    assert (try batch(mut db, "UPDATE t SET b=2")).is_err()
+    let _ = batch(mut db, "CREATE TABLE e(i); ALTER TABLE e ADD n INT NOT NULL DEFAULT (1+2)")?
+    assert batch(mut db, "INSERT INTO e DEFAULT VALUES RETURNING *")?.data == [[.Null, .Int(3)]]
+}
+
+test "transactional schema changes roll back fields rows indexes and bound checks together" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(i INT UNIQUE CHECK(i>0)); INSERT INTO t VALUES (3);
+        BEGIN;
+        ALTER TABLE t ADD n INT DEFAULT -2 CHECK (i+n>0);
+        SAVEPOINT nested;
+        ALTER TABLE t ADD COLUMN s TEXT DEFAULT 'x';
+        CREATE INDEX by_s ON t(s);
+        INSERT INTO t(i) VALUES(4);
+        CREATE TABLE copy AS SELECT * FROM t;
+        UPDATE t SET n=2;
+        ROLLBACK TO nested; RELEASE nested")?
+    assert (try batch(mut db, "SELECT * FROM copy")).is_err()
+    assert (try batch(mut db, "UPDATE t SET n=-4")).is_err()
+    assert batch(mut db, "SELECT * FROM t")?.data == [[.Int(3), .Int(-2)]]
+    assert batch(mut db, "ROLLBACK; SELECT * FROM t")?.data == [[.Int(3)]]
+    assert (try batch(mut db, "UPDATE t SET i=0")).is_err()
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+}
+
+test "CREATE TABLE AS preserves projection types names and order without source constraints" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE source(id INTEGER PRIMARY KEY, s TEXT UNIQUE NOT NULL, r REAL, n NUMERIC, b BLOB);
+        INSERT INTO source VALUES(30,'z',4,2,x'41'),(10,'a',3,9,x'00');
+        CREATE TABLE main.\"out\"\"copy\" AS WITH q AS (SELECT * FROM source)
+            SELECT *, id AS ID, s AS \"odd\"\"name\", id+1 AS calculated, CAST(n AS TEXT) AS label
+            FROM q ORDER BY id DESC;
+        DROP TABLE source")?
+    let reopened = Database.from_image(db.to_image()?)?
+    let rows = batch(mut reopened, "SELECT rowid, * FROM \"out\"\"copy\" ORDER BY rowid")?
+    assert rows.columns == ["rowid", "id", "s", "r", "n", "b", "ID:1", "odd\"name", "calculated", "label"]
+    assert rows.data[0] == [.Int(1), .Int(30), .Text("z"), .Real(4.0), .Int(2), .Blob([65]), .Int(30), .Text("z"), .Int(31), .Text("2")]
+    assert rows.data[1][1] == .Int(10)
+    let info = batch(mut reopened, "PRAGMA table_info(\"out\"\"copy\")")?
+    let expected: Vec<str> = ["INT", "TEXT", "REAL", "NUM", "", "INT", "TEXT", "", "TEXT"]
+    for i in 0..expected.len() {
+        assert info.data[i][2] == .Text(expected[i].clone())
+        assert info.data[i][3] == .Int(0) && info.data[i][5] == .Int(0)
+    }
+    let _ = batch(mut reopened, "INSERT INTO \"out\"\"copy\"(id) VALUES (30)")?
+    assert batch(mut reopened, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+}
+
+test "CREATE TABLE AS binds parameters and validates an empty projection without persisting a query" {
+    let db = Database.new()
+    let offset: u64 = 0
+    let .Some(prepared) = prepare_next("CREATE TABLE t AS SELECT CAST(? AS INT) AS n, ? AS b", mut offset)? else {
+        fail error("expected a prepared CREATE TABLE AS")
+    }
+    let _ = db.execute(prepared, [.Text("12"), .Blob([1, 2])])?
+    let _ = batch(mut db, "CREATE TABLE IF NOT EXISTS t AS SELECT * FROM missing;
+        CREATE TABLE e AS SELECT n, b FROM t WHERE 0;
+        CREATE TABLE pair AS VALUES (3,4), (5,6)")?
+    assert (try batch(mut db, "CREATE TABLE bad AS SELECT missing FROM t")).is_err()
+    assert (try batch(mut db, "CREATE TABLE bad AS SELECT abs(-9223372036854775808)")).is_err()
+    assert (try batch(mut db, "SELECT * FROM bad")).is_err()
+    let reopened = Database.from_image(db.to_image()?)?
+    assert batch(mut reopened, "SELECT * FROM t")?.data == [[.Int(12), .Blob([1,2])]]
+    assert batch(mut reopened, "PRAGMA table_info(e)")?.data[0][2] == .Text("INT")
+    assert batch(mut reopened, "SELECT * FROM pair ORDER BY column1")?.data == [[.Int(3), .Int(4)], [.Int(5), .Int(6)]]
+    let stmt = definition("CREATE TABLE fake AS SELECT 1")?
+    let .CreateTable(def) = stmt.kind else { fail error("expected CREATE TABLE") }
+    assert (try new_table(def, stmt.exprs, stmt.sql)).is_err()
+}

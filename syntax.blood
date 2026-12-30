@@ -142,6 +142,7 @@ priv fn parse_statement(mut p: Parser) -> Stmt fails { SqlError } {
             .Delete(Delete { table, filter, returning: parse_returning(mut p)? })
         },
         "create" => parse_create(mut p)?,
+        "alter" => parse_add_column(mut p)?,
         "drop" => parse_drop(mut p)?,
         "pragma" => parse_pragma(mut p)?,
         "begin" | "commit" | "end" | "rollback" | "savepoint" | "release" => parse_transaction(mut p, key)?,

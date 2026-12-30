@@ -100,7 +100,7 @@ priv fn parse_column(mut p: Parser, mut table: TableDef) fails { SqlError } {
     let name = identifier(mut p)?
     let declared = declared_type(mut p)?
     let col = ColumnDef { name, declared, not_null: false, default_expr: NONE, default_sql: "", auto: false }
-    while p.token.key != "," && p.token.key != ")" {
+    while p.token.kind != .End && p.token.key != ";" && p.token.key != "," && p.token.key != ")" {
         let constraint = if eat(mut p, "constraint")? { identifier(mut p)? } else { "" }
         if eat(mut p, "check")? {
             table.checks.push(parse_check(mut p, constraint)?)
@@ -130,6 +130,10 @@ priv fn parse_column(mut p: Parser, mut table: TableDef) fails { SqlError } {
 priv fn parse_create_table(mut p: Parser, if_absent: bool) -> TableDef fails { SqlError } {
     let name = object_name(mut p)?
     let table = TableDef { name, if_absent, columns: [], primary: [], uniques: [] }
+    if eat(mut p, "as")? {
+        table.query = .Some(parse_query(mut p)?)
+        return table
+    }
     expect(mut p, "(")?
     let constraints = false
     loop {
@@ -152,6 +156,7 @@ priv fn parse_create_table(mut p: Parser, if_absent: bool) -> TableDef fails { S
             fail unexpected(p, "a supported table constraint")
         } else {
             parse_column(mut p, mut table)?
+            table.columns_end = p.last
         }
         if !eat(mut p, ",")? { break }
     }
@@ -185,4 +190,19 @@ priv fn parse_drop(mut p: Parser) -> Stmt fails { SqlError } {
     let if_exists = eat(mut p, "if")?
     if if_exists { expect(mut p, "exists")? }
     .Drop(kind, object_name(mut p)?, if_exists)
+}
+
+priv fn parse_add_column(mut p: Parser) -> Stmt fails { SqlError } {
+    expect(mut p, "table")?
+    let name = object_name(mut p)?
+    expect(mut p, "add")?
+    if p.token.key == "column" { advance(mut p)? }
+    let start = p.token.start
+    if column_constraint(p.token.key) { fail unexpected(p, "a column name") }
+    let table = TableDef { name, if_absent: false, columns: [], primary: [], uniques: [] }
+    parse_column(mut p, mut table)?
+    if !table.primary.is_empty() || !table.uniques.is_empty() {
+        fail error("cannot add a PRIMARY KEY or UNIQUE column")
+    }
+    .AddColumn(AddColumn { table: move table.name, sql: p.sql[start..p.last].clone() })
 }

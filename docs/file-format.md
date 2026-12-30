@@ -13,7 +13,7 @@ Blood reads standalone, UTF-8 SQLite 3 main files with power-of-two page sizes f
 | Indexes | Ordinary ascending indexes and automatic indexes for supported UNIQUE and PRIMARY KEY constraints |
 | Large data | Multiple B-tree levels, multi-page schemas and overflow chains for table and index records |
 | Metadata | Page size, zero-filled page reserves, change counter, schema cookie, persistent cache size, user version, application ID and AUTOINCREMENT state in `sqlite_sequence` |
-| Read-only inputs | Auto-vacuum and incremental-vacuum databases, files with SQLite statistics tables and files with data in reserved header or page space |
+| Read-only inputs | Auto-vacuum and incremental-vacuum databases, files with SQLite statistics tables, trailing physical pages or data in reserved header or page space |
 | Unsupported inputs | WAL mode, UTF-16, WITHOUT ROWID, virtual tables, triggers, views and unsupported SQL definitions |
 
 SQLite's `ANALYZE` can create [statistics tables](https://sqlite.org/fileformat2.html#the_sqlite_stat1_table). Blood accepts the standard definitions for `sqlite_stat1` through `sqlite_stat4`. You can query these tables, run read-only PRAGMAs and read the application data. The planner does not use or maintain the statistics, so Blood refuses writes and image export for the entire database.
@@ -25,8 +25,9 @@ For a WAL database, use SQLite to create a separate rollback-mode copy. Keep all
 1. [reader.blood](../storage/reader.blood) checks the main header, then walks the schema tree rooted at page 1. It follows page numbers from the schema to collect table rows and index keys. Table interior cells contain separators. Index interior cells carry actual records, so the reader visits those records between their left and right children.
 2. [record.blood](../storage/record.blood) decodes SQLite varints and the serial type of each field. Overflow payloads are assembled before field decoding. The reader checks cell extents, freeblocks, pointer ranges, duplicate page visits, depth, rowid ordering and payload lengths.
 3. [image.blood](../engine/image.blood) parses stored CREATE statements and restores SQL values. An INTEGER PRIMARY KEY occupies a NULL field on disk and gets its value from the rowid. A REAL column may store an exact integer. Old, shorter records receive trailing column defaults. The loader enforces supported CHECK constraints and STRICT types on each restored row. In a STRICT table, an ANY column preserves the stored type. The loader checks the order, rowids and values of stored indexes against the table rows.
+4. The [page ownership check](../storage/ownership.blood) tracks every page in the declared database. Each page must belong to one tree or overflow chain, the [freelist](https://sqlite.org/fileformat2.html#the_freelist), the pointer map or the lock-byte region. The reader rejects overlapping ownership, unreferenced pages, cycles, invalid pointers and incorrect freelist counts. A valid header may declare fewer pages than the physical file contains. Blood reads the declared pages and refuses to discard the extra pages by rewriting the file.
 
-These checks cover the structures the engine uses. The loader does not perform a comprehensive SQLite integrity check of unused pages, freelists or pointer maps.
+These checks do not replace SQLite's full integrity check. For example, the loader reserves pointer-map pages without verifying their reverse links.
 
 ## Selective reads
 
@@ -36,7 +37,7 @@ A batch of eligible SELECT statements can use the [range reader](../engine/seek.
 - For [secondary indexes](../storage/index_seek.blood), the reader compares the first key field against the requested intervals. It collects matching keys from leaves and interior pages, fetches the referenced table rows in rowid order and checks that each index entry agrees with its row.
 - For joins with bounds on the first source, it loads later sources completely. Queries requiring different access paths on the same table can also load that table completely.
 
-The reduced catalog is private to the read-only batch. The ordinary evaluator applies all remaining predicates, projections, grouping and ordering. Unbounded queries, unsupported predicates, compound statements, subqueries, writes and explicit integrity checks use a full load. A selective read can succeed even if an unrelated page is damaged.
+The reduced catalog is private to the read-only batch. The ordinary evaluator applies all remaining predicates, projections, grouping and ordering. Unbounded queries, unsupported predicates, compound statements, subqueries, writes and explicit integrity checks use a full load. A selective read skips the freelist and can succeed even if an unrelated page is damaged.
 
 ## How saving works
 
@@ -46,7 +47,7 @@ New files use 4,096-byte pages, UTF-8 and schema format 4. Existing files retain
 
 Each file replacement increments the 32-bit change counter and writes the same value to the version-valid-for field. Successful schema changes increment the schema cookie. Rolling back restores its earlier value. Ordinary data changes leave the cookie alone.
 
-Saving repacks the entire file. Physical page numbers, schema rowids and free space can change. The full decoded catalog and the new image must fit in memory. Batch writes inside an explicit transaction to avoid rebuilding the file after each statement.
+Saving repacks the entire file and removes free pages. Physical page numbers, schema rowids and free space can change. The full decoded catalog and the new image must fit in memory. Batch writes inside an explicit transaction to avoid rebuilding the file after each statement.
 
 ## Checking interoperability
 
@@ -58,4 +59,4 @@ blood test engine/image_tests.blood engine/seek_tests.blood
 python3 tests/storage_interop.py
 ```
 
-Set `BLOOD_SQLITE` to test a different executable. The Python test uses temporary databases and Python's SQLite library as an independent reader and writer. It checks all eight page sizes, full row contents, SQLite's `PRAGMA integrity_check`, page reserves, commit counters, transactions, analyzed files, STRICT and CHECK constraints, read-only access and failure cases. SQLite is a test dependency only.
+Set `BLOOD_SQLITE` to test a different executable. The Python test uses temporary databases and Python's SQLite library as an independent reader and writer. It checks all eight page sizes, full row contents, SQLite's `PRAGMA integrity_check`, page reserves, freelist damage, commit counters, transactions, analyzed files, STRICT and CHECK constraints, read-only access and failure cases. SQLite is a test dependency only.

@@ -63,12 +63,16 @@ priv fn transaction(mut db: Database, action: str, name: str) fails { SqlError }
     }
 }
 
-priv fn create_relation(mut db: Database, def: TableDef, stmt: Statement) -> Revision fails { SqlError } {
+priv fn create_relation(mut db: Database, def: TableDef, stmt: Statement, params: [Value]) -> Revision fails { SqlError } {
     if has_object(db.catalog.tables, def.name) {
         if def.if_absent && (try table_number(db.catalog.tables, def.name)).is_ok() { return .Unchanged }
         fail error("object already exists: ${def.name}")
     }
-    let table = new_table(def, stmt.exprs, schema_sql(stmt.sql)?)?
+    let table = if def.query is .Some(q) {
+        create_from_query(db.catalog, def.name, q, stmt.exprs, params, db.counters)?
+    } else {
+        new_table(def, stmt.exprs, schema_sql(stmt.sql)?)?
+    }
     let sequence = db.catalog.has_sequence
     if table.auto { db.catalog.has_sequence = true }
     db.catalog.tables.push(move table)
@@ -114,7 +118,11 @@ pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -
     storage.check_writable(db.catalog.format)?
     let result = Rows {}
     let revision = match stmt.kind {
-        .CreateTable(def) => create_relation(mut db, def, stmt)?,
+        .CreateTable(def) => create_relation(mut db, def, stmt, params)?,
+        .AddColumn(change) => {
+            let at = table_number(db.catalog.tables, change.table)?
+            Revision.AddedColumn(at, add_column(mut db.catalog.tables[at], change)?)
+        },
         .CreateIndex(def) => create_access(mut db, def, stmt.sql)?,
         .Drop(kind, name, if_exists) => drop_object(mut db.catalog, kind, name, if_exists)?,
         .Insert(insert) => perform_insert(mut db.catalog, stmt.exprs, params, mut db.counters, insert, mut result)?,
@@ -123,7 +131,7 @@ pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -
         .Pragma(name, arg) => set_pragma(mut db, name, arg)?,
         _ => fail error("unsupported statement"),
     }
-    if revision is .CreatedTable(_) | .CreatedIndex(_) | .DroppedTable(_, _) | .DroppedIndex(_, _, _) {
+    if revision is .CreatedTable(_) | .CreatedIndex(_) | .AddedColumn(_, _) | .DroppedTable(_, _) | .DroppedIndex(_, _, _) {
         db.catalog.format.schema_cookie = db.catalog.format.schema_cookie.wrapping_add(1)
     }
     if !(revision is .Unchanged) {

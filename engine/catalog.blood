@@ -50,6 +50,7 @@ priv struct Catalog {
 }
 
 pub struct Rows {
+    priv affinities: Vec<Affinity> = [],
     pub columns: Vec<str> = [],
     pub data: Vec<Vec<Value>> = [],
 }
@@ -217,6 +218,7 @@ priv fn drop_object(mut catalog: Catalog, kind: str, name: str, if_exists: bool)
 }
 
 priv fn new_table(def: TableDef, exprs: [Expr], sql: str) -> Relation fails { SqlError } {
+    if def.query.is_some() { fail error("stored CREATE TABLE requires column definitions") }
     check_name(def.name)?
     let p = bind_program([], exprs, [], Counters {}, [], [], false)?
     let t = Relation { name: def.name.clone(), sql: sql.clone(), strict: def.strict }

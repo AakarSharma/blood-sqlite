@@ -272,7 +272,7 @@ priv fn simple_select(tables: [Relation], exprs: [Expr], params: [Value], counte
         state.rows.truncate(std.num.min(plan.stop, state.rows.len()))
         state.rows.drop_front(std.num.min(plan.offset, state.rows.len()))
     }
-    let out = Rows { columns: move plan.columns, data: Vec.with_capacity(state.rows.len()) }
+    let out = Rows { affinities: projection_affinities(p, plan.projections), columns: move plan.columns, data: Vec.with_capacity(state.rows.len()) }
     for row in move state.rows { out.data.push(move row.data) }
     out
 }

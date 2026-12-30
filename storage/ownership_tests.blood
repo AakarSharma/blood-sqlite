@@ -1,0 +1,107 @@
+namespace bloodsql.storage
+
+priv fn freelist_fixture() -> Vec<u8> fails { bloodsql.SqlError } {
+    let table = Table {
+        name: "t", sql: "CREATE TABLE t(x)",
+        rows: [Row { rowid: 1, values: [.Int(17)] }],
+    }
+    let bytes = encode(Image { tables: [table], format: Format { page_size: 512, reserved: 12 } })?
+    while bytes.len() < 6 * 512 { bytes.push(0) }
+    bytes.put_u32_be(28, 6)
+    bytes.put_u32_be(32, 3)
+    bytes.put_u32_be(36, 4)
+    bytes.put_u32_be(1024, 5)
+    bytes.put_u32_be(1028, 1)
+    bytes.put_u32_be(1032, 4)
+    bytes.put_u32_be(2052, 1)
+    bytes.put_u32_be(2056, 6)
+    bytes[1536] = 255
+    bytes
+}
+
+test "freelist spans multiple trunks and ignores arbitrary leaf contents" {
+    let bytes = freelist_fixture()?
+    let image = decode(bytes)?
+    assert image.tables[0].rows[0].values == [.Int(17)]
+    let written = encode(image)?
+    assert written.len() == 1024
+    assert std.bytes.load_u32_be(written, 32) == 0
+    assert std.bytes.load_u32_be(written, 36) == 0
+    assert decode(written)?.tables[0].rows[0].values == [.Int(17)]
+}
+
+test "every ordinary page belongs to one tree, overflow chain or freelist" {
+    let bytes = freelist_fixture()?
+    let offsets: Vec<u64> = [32, 1024, 1032, 2056]
+    for offset in offsets {
+        for number in 0..=7 {
+            if std.bytes.load_u32_be(bytes, offset) == number.to_u32() { continue }
+            let invalid = bytes.clone()
+            invalid.put_u32_be(offset, number.to_u32())
+            assert (try decode(invalid)).is_err()
+        }
+    }
+    let orphan = bytes.clone()
+    orphan.put_u32_be(36, 3)
+    orphan.put_u32_be(2052, 0)
+    assert (try decode(orphan)).is_err()
+    for count in [0u32, 1, 3, 5, 6, 4294967295] {
+        let invalid = bytes.clone()
+        invalid.put_u32_be(36, count)
+        assert (try decode(invalid)).is_err()
+    }
+    let cycle = bytes.clone()
+    cycle.put_u32_be(2048, 3)
+    assert (try decode(cycle)).is_err()
+    let snapshot = Snapshot.open(cycle)?
+    let root = snapshot.schema()?.tables[0].rootpage
+    assert snapshot.read_rows(root, [RowRange { first: 1, last: 1 }])?[0].values == [.Int(17)]
+}
+
+test "freelist uses only the usable part of a trunk and accepts a full pointer array" {
+    let bytes = freelist_fixture()?
+    while bytes.len() < 126 * 512 { bytes.push(0) }
+    bytes.put_u32_be(28, 126)
+    bytes.put_u32_be(36, 124)
+    bytes.put_u32_be(1024, 0)
+    bytes.put_u32_be(1028, 123)
+    for i in 0..123 { bytes.put_u32_be(1032 + i * 4, (i + 4).to_u32()) }
+    assert decode(bytes)?.tables.len() == 1
+    while bytes.len() < 127 * 512 { bytes.push(0) }
+    bytes.put_u32_be(28, 127)
+    bytes.put_u32_be(36, 125)
+    bytes.put_u32_be(1028, 124)
+    bytes.put_u32_be(1524, 127)
+    assert (try decode(bytes)).is_err()
+}
+
+test "a current size field quarantines trailing pages and a stale size cannot hide orphans" {
+    let bytes = freelist_fixture()?
+    while bytes.len() < 7 * 512 { bytes.push(0) }
+    let readonly = decode(bytes)?
+    assert readonly.format.trailing_pages
+    assert (try Writer.new(readonly.format)).is_err()
+    bytes.put_u32_be(92, 0)
+    assert (try decode(bytes)).is_err()
+    bytes.put_u32_be(28, 0)
+    assert (try decode(bytes)).is_err()
+}
+
+test "an empty freelist trunk is valid but it cannot reclaim live overflow pages" {
+    let table = Table {
+        name: "t", sql: "CREATE TABLE t(x)",
+        rows: [Row { rowid: 1, values: [.Blob(Vec.filled<u8>(4000, 3))] }],
+    }
+    let bytes = encode(Image { tables: [table], format: Format { page_size: 512 } })?
+    let at = bytes.len()
+    let trunk = (at / 512 + 1).to_u32()
+    while bytes.len() < at + 512 { bytes.push(0) }
+    bytes.put_u32_be(28, trunk)
+    bytes.put_u32_be(32, trunk)
+    bytes.put_u32_be(36, 1)
+    assert decode(bytes)?.tables[0].rootpage == 2
+    bytes.put_u32_be(36, 2)
+    bytes.put_u32_be(at + 4, 1)
+    bytes.put_u32_be(at + 8, 3)
+    assert (try decode(bytes)).is_err()
+}

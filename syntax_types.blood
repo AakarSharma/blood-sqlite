@@ -14,6 +14,7 @@ pub struct Statement {
 pub enum Stmt {
     CreateTable(TableDef),
     CreateIndex(IndexDef),
+    AddColumn(AddColumn),
     Drop(str, str, bool),
     Insert(Insert),
     Update(Update),
@@ -43,7 +44,14 @@ pub struct CheckDef {
     pub root: u64,
 }
 
+pub struct AddColumn {
+    pub table: str,
+    pub sql: str,
+}
+
 pub struct TableDef {
+    pub query: Option<Select> = .None,
+    pub columns_end: u64 = 0,
     pub checks: Vec<CheckDef> = [],
     pub strict: bool = false,
     pub name: str,
