@@ -12,8 +12,8 @@ priv fn posix_flush(fd: std.os.Fd, path: str) needs { std.os.Libc } fails { std.
     }
 }
 
-// AtomicFile still owns staging, close, rename and cleanup. Only the two flush
-// requests change from the macOS default, which asks for F_FULLFSYNC.
+// Keep AtomicFile staging, close, rename and cleanup. Override the Blood
+// runtime’s macOS F_FULLFSYNC policy for ordinary file and directory fsync.
 priv layer PosixFlush(mode: u32): std.sys.Fs needs { std.sys.Fs, std.os.Libc } {
     let native_file: std.sync.Atomic<u32> = std.sync.Atomic.new(0u32)
 

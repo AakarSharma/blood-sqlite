@@ -111,15 +111,16 @@ class CommandLine(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "POSIX permission checks")
     def test_sync_modes_preserve_permissions_and_statement_boundaries(self):
-        for mode in ("full", "fsync"):
+        for mode in (None, "full", "fsync"):
+            flags = ["--sync", mode] if mode else []
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "café events.db"
-                created = run_cli("--sync", mode, path, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
+                created = run_cli(*flags, path, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
                 self.assertEqual(created.returncode, 0, created.stderr)
                 self.assertEqual(path.stat().st_mode & 0o077, 0)
                 path.chmod(0o640)
                 edited = run_cli(
-                    "--sync", mode, path,
+                    *flags, path,
                     "INSERT INTO t VALUES (1); BEGIN; INSERT INTO t VALUES (2); ROLLBACK;"
                     "INSERT INTO t VALUES (3); INSERT INTO t VALUES (3);",
                 )

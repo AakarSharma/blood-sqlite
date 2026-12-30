@@ -1,9 +1,9 @@
 namespace bloodsql
 
-priv const USAGE: str = "Usage: blood-sqlite [--interactive | --batch] [--header] [--sync full|fsync] [--readonly [--wal-snapshot WAL_PATH]] [--separator TEXT] [--nullvalue TEXT] [DATABASE [SQL]]\n\nDATABASE defaults to :memory:. Supply SQL as an argument or on stdin. A terminal starts the interactive shell.\nUse --readonly --wal-snapshot WAL_PATH MAIN_PATH only with an offline, matched pair.\nOn macOS --sync fsync requests ordinary file and directory fsync. The default full mode requests a hardware flush.\nUse only offline copies of SQLite files. Writers replace the complete file on commit.\n"
+priv const USAGE: str = "Usage: blood-sqlite [--interactive | --batch] [--header] [--sync full|fsync] [--readonly [--wal-snapshot WAL_PATH]] [--separator TEXT] [--nullvalue TEXT] [DATABASE [SQL]]\n\nDATABASE defaults to :memory:. Supply SQL as an argument or on stdin. A terminal starts the interactive shell.\nUse --readonly --wal-snapshot WAL_PATH MAIN_PATH only with an offline, matched pair.\nDefault --sync fsync syncs the file and directory. On macOS use --sync full to request hardware cache flushes as well.\nUse only offline copies of SQLite files. Writers replace the complete file on commit.\n"
 
 priv struct Options {
-    priv fsync: bool = false,
+    priv fsync: bool = true,
     priv header: bool = false,
     priv interactive: Option<bool> = .None,
     priv readonly: bool = false,
@@ -167,7 +167,7 @@ priv fn cli() -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Stdio,
         return 0
     }
     if !args.is_empty() && args[0] == "--version" {
-        std.sys.Stdio.write_out("blood-sqlite 0.3.2\n")?
+        std.sys.Stdio.write_out("blood-sqlite 0.4.0\n")?
         return 0
     }
     let out: Vec<u8> = []

@@ -1,0 +1,11 @@
+namespace bloodsql
+
+test "ordinary sync is the CLI default and hardware flushes require full" {
+    assert options([])?.fsync
+    assert options(["reports.db"])?.fsync
+    assert options(["--sync", "fsync"])?.fsync
+    assert !options(["--sync", "full"])?.fsync
+    assert !options(["--sync", "fsync", "--sync", "full"])?.fsync
+    assert options(["--sync", "full", "--sync", "fsync"])?.fsync
+    assert (try options(["--sync", "off"])).is_err()
+}
