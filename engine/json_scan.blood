@@ -1,0 +1,171 @@
+namespace bloodsql
+
+priv enum JsonPathStep { Member(str), Index(u64) }
+
+priv struct CompiledJsonPath {
+    priv steps: Vec<JsonPathStep> = [],
+}
+
+// Paths whose errors depend on the document and reverse indexes keep the tree evaluator.
+priv fn compile_json_path(path: str) -> Option<CompiledJsonPath> {
+    if sql_byte(path, 0) != '$' { return .None }
+    let compiled = CompiledJsonPath {}
+    let at: u64 = 1
+    while at < path.len() {
+        if compiled.steps.len() == MAX_JSON_DEPTH { return .None }
+        let step = path.byte(at)
+        at += 1
+        if step == '.' {
+            let start = at
+            let name = ""
+            if sql_byte(path, at) == '"' {
+                let .Ok(end) = try json_string_end(path, at) else { return .None }
+                let .Ok(decoded) = try json_string(path, at, end) else { return .None }
+                name = move decoded
+                at = end
+            } else {
+                while at < path.len() && path.byte(at) != '.' && path.byte(at) != '[' { at += 1 }
+                if at == start { return .None }
+                name = path[start..at].clone()
+            }
+            compiled.steps.push(.Member(move name))
+        } else if step == '[' {
+            let start = at
+            let index: u32 = 0
+            while at < path.len() && std.text.is_ascii_digit(path.byte(at)) {
+                index = index.wrapping_mul(10).wrapping_add((path.byte(at) - '0').to_u32())
+                at += 1
+            }
+            if at == start || sql_byte(path, at) != ']' { return .None }
+            compiled.steps.push(.Index(index.to_u64()))
+            at += 1
+        } else { return .None }
+    }
+    .Some(move compiled)
+}
+
+@derive(Copy) priv struct JsonSpan {
+    priv kind: JsonKind,
+    priv start: u64,
+    priv end: u64,
+}
+
+@derive(Copy) priv struct JsonScan {
+    priv at: u64,
+    priv count: u64 = 0,
+    priv found: Option<JsonSpan> = .None,
+}
+
+priv fn json_scan_key_matches(text: str, start: u64, end: u64, escaped: bool, name: str) -> bool fails { SqlError } {
+    if !escaped { return text[start + 1..end - 1] == name }
+    json_string(text, start, end)? == name
+}
+
+priv fn json_scan_container(text: str, path: CompiledJsonPath, mut scan: JsonScan,
+                          depth: u64, step: u64, kind: JsonKind) fails { SqlError } {
+    if depth >= MAX_JSON_DEPTH { fail error("malformed JSON") }
+    let close = json_close(kind)
+    scan.at = json_space(text, scan.at + 1)
+    if sql_byte(text, scan.at) == close {
+        scan.at += 1
+        return
+    }
+    let matched = false
+    let index: u64 = 0
+    loop {
+        let child = NONE
+        if kind == .Object {
+            let key = scan.at
+            if sql_byte(text, key) != '"' { fail error("malformed JSON") }
+            let (end, escaped) = json_string_bounds(text, key)?
+            if !matched && step < path.steps.len() && path.steps[step] is .Member(name) && json_scan_key_matches(text, key, end, escaped, name)? {
+                child = step + 1
+                matched = true
+            }
+            let colon = json_space(text, end)
+            if sql_byte(text, colon) != ':' { fail error("malformed JSON") }
+            scan.at = json_space(text, colon + 1)
+        } else if step < path.steps.len() && path.steps[step] is .Index(wanted) && wanted == index {
+            child = step + 1
+        }
+        json_scan_value(text, path, mut scan, depth + 1, child)?
+        let delimiter = json_space(text, scan.at)
+        let byte = sql_byte(text, delimiter)
+        if byte == close {
+            scan.at = delimiter + 1
+            return
+        }
+        if byte != ',' { fail error("malformed JSON") }
+        scan.at = json_space(text, delimiter + 1)
+        index += 1
+    }
+}
+
+priv fn json_scan_value(text: str, path: CompiledJsonPath, mut scan: JsonScan, depth: u64, step: u64) fails { SqlError } {
+    if scan.count >= MAX_JSON_NODES { fail error("too many JSON values") }
+    scan.count += 1
+    let start = scan.at
+    let byte = sql_byte(text, start)
+    let kind = if byte == '[' || byte == '{' {
+        let container = if byte == '[' { JsonKind.Array } else { JsonKind.Object }
+        json_scan_container(text, path, mut scan, depth, step, container)?
+        container
+    } else {
+        let (atom, end) = json_atom(text, start)?
+        scan.at = end
+        atom
+    }
+    if step == path.steps.len() { scan.found = .Some(JsonSpan { kind, start, end: scan.at }) }
+}
+
+priv fn json_scan_compact(text: str, span: JsonSpan) -> str fails { SqlError } {
+    let out = ""
+    let start = span.start
+    let at = span.start
+    while at < span.end {
+        if text.byte(at) == '"' {
+            at = json_string_end(text, at)?
+        } else {
+            let next = json_space(text, at)
+            if next == at { at += 1 }
+            else {
+                out.push(text[start..at])
+                start = next
+                at = next
+            }
+        }
+    }
+    out.push(text[start..span.end])
+    out
+}
+
+priv fn json_scan_extract(text: str, path: CompiledJsonPath) -> JsonResult fails { SqlError } {
+    if text.len() > MAX_JSON_BYTES { fail error("JSON document too large") }
+    let scan = JsonScan { at: json_space(text, 0) }
+    json_scan_value(text, path, mut scan, 0, 0)?
+    if json_space(text, scan.at) != text.len() { fail error("malformed JSON") }
+    let .Some(span) = scan.found else { return JsonResult {} }
+    let raw = span.kind is .Array | .Object
+    let value: Value = if raw {
+        .Text(json_scan_compact(text, span)?)
+    } else {
+        json_token_value(span.kind, text[span.start..span.end])?
+    }
+    JsonResult { value: move value, raw }
+}
+
+priv fn json_extract_compiled(document: Value, path: CompiledJsonPath) -> JsonResult fails { SqlError } {
+    if document is .Null { return JsonResult {} }
+    if document is .Text(text) { return json_scan_extract(text, path)? }
+    let doc = json_document(document)?
+    let node: u64 = 0
+    for step in path.steps {
+        node = match step {
+            .Member(name) => json_member(doc, node, name),
+            .Index(index) => json_index(doc, node, index, false),
+        }
+        if node == NONE { return JsonResult {} }
+    }
+    let raw = doc.nodes[node].kind is .Array | .Object
+    JsonResult { value: json_sql_value(doc, node)?, raw }
+}

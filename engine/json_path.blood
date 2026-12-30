@@ -80,11 +80,8 @@ priv fn json_name(kind: JsonKind) -> str {
     }
 }
 
-priv fn json_sql_value(doc: JsonDoc, id: u64) -> Value fails { SqlError } {
-    if id == NONE { return .Null }
-    let node = doc.nodes[id]
-    let token: view str = doc.compact[node.start..node.end]
-    match node.kind {
+priv fn json_token_value(kind: JsonKind, token: view str) -> Value fails { SqlError } {
+    match kind {
         .Null => .Null,
         .True => .Int(1),
         .False => .Int(0),
@@ -93,6 +90,12 @@ priv fn json_sql_value(doc: JsonDoc, id: u64) -> Value fails { SqlError } {
         .Real => real(std.num.parse_f64(token) ?? 0.0),
         .Object | .Array => .Text(token.to_owned()),
     }
+}
+
+priv fn json_sql_value(doc: JsonDoc, id: u64) -> Value fails { SqlError } {
+    if id == NONE { return .Null }
+    let node = doc.nodes[id]
+    json_token_value(node.kind, doc.compact[node.start..node.end])?
 }
 
 priv fn json_target(document: Value, target: Value, text: bool) -> Value fails { SqlError } {

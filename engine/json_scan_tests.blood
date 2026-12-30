@@ -1,0 +1,51 @@
+namespace bloodsql
+
+test "compiled JSON paths preserve tree value and subtype for document shapes" {
+    let text = "{ \"payload\":{\"scores\":[5, {\"γ\":\"x\"}, 9], \"score\":4}, \"payload\":{\"score\":6}, \"label\":null, \"yes\":true }"
+    let doc = json_parse(text)?
+    for path in ["$$", "$$.payload", "$$.payload.score", "$$.payload.scores", "$$.payload.scores[1].γ", "$$.payload.scores[7]", "$$.payload.scores[0].score", "$$.missing", "$$.label", "$$.yes"] {
+        let .Some(compiled) = compile_json_path(path) else { fail error("expected a forward JSON path") }
+        let actual = json_extract_compiled(.Text(text.clone()), compiled)?
+        let id = json_path(doc, path)?
+        assert actual.value == json_sql_value(doc, id)?
+        assert actual.raw == (id != NONE && doc.nodes[id].kind is .Array | .Object)
+    }
+}
+
+test "compiled JSON paths decode escaped names and preserve the first duplicate" {
+    let path = "$$.\"a.β\"[0].\"\\ud83d\\ude03\""
+    let .Some(compiled) = compile_json_path(path) else { fail error("expected a quoted JSON path") }
+    let doc = "{\"\\u0061.β\":[{\"\\uD83D\\uDE03\":\"\\u00e9\\n\"}],\"a.β\":[{\"😃\":\"duplicate\"}]}"
+    let actual = json_extract_compiled(.Text(doc), compiled)?
+    assert actual.value == .Text("é\n") && !actual.raw
+    let .Some(first_only) = compile_json_path("$$.a.x") else { fail error("expected an object path") }
+    let missing = json_extract_compiled(.Text("{\"a\": {}, \"a\": {\"x\": 3}}"), first_only)?
+    assert missing.value == .Null
+}
+
+test "compiled JSON extraction validates the complete input" {
+    let .Some(path) = compile_json_path("$$.value") else { fail error("expected an object path") }
+    for text in [
+        "{\"value\":1,\"ignored\":[1,]}",
+        "{\"value\":1,\"ignored\":\"\\u12xy\"}",
+        "{\"ignored\":[1,2]}garbage",
+        "{\"value\":1,\"ignored\":01}",
+        "{} {}",
+    ] {
+        assert (try json_extract_compiled(.Text(text.clone()), path)).is_err()
+    }
+    assert compile_json_path("$$.a[#-1]").is_none()
+    assert compile_json_path("$$.a..b").is_none()
+    assert json_extract([.Text("{}"), .Text("$$.a..b")])?.value == .Null
+}
+
+test "compiled JSON extraction keeps the nesting limit" {
+    let .Some(path) = compile_json_path("$$") else { fail error("expected the JSON root path") }
+    let deep = ""
+    for _ in 0..MAX_JSON_DEPTH { deep.push("[") }
+    deep.push("0")
+    for _ in 0..MAX_JSON_DEPTH { deep.push("]") }
+    let raw = json_extract_compiled(.Text(deep.clone()), path)?
+    assert raw.raw && raw.value == .Text(deep.clone())
+    assert (try json_extract_compiled(.Text("[$deep]"), path)).is_err()
+}

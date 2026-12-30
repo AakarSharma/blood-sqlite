@@ -42,14 +42,16 @@ priv fn json_hex(s: str, start: u64) -> u32 fails { SqlError } {
     n
 }
 
-priv fn json_string_end(s: str, start: u64) -> u64 fails { SqlError } {
+priv fn json_string_bounds(s: str, start: u64) -> (u64, bool) fails { SqlError } {
     let i = start + 1
+    let escaped = false
     while i < s.len() {
         let c = s.byte(i)
         i += 1
-        if c == '"' { return i }
+        if c == '"' { return (i, escaped) }
         if c < 32 { fail error("malformed JSON") }
         if c == '\\' {
+            escaped = true
             match sql_byte(s, i) {
                 '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => i += 1,
                 'u' => {
@@ -61,6 +63,10 @@ priv fn json_string_end(s: str, start: u64) -> u64 fails { SqlError } {
         }
     }
     fail error("malformed JSON")
+}
+
+priv fn json_string_end(s: str, start: u64) -> u64 fails { SqlError } {
+    json_string_bounds(s, start)?.0
 }
 
 priv fn json_string(s: str, start: u64, end: u64) -> str fails { SqlError } {

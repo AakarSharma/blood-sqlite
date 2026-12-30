@@ -10,12 +10,24 @@ priv fn date_pad(n: i64, width: u64, fill: view str = "0") -> str {
     out
 }
 
+priv fn date_push_pair(mut out: Vec<u8>, n: u64) {
+    out.push_byte('0' + (n / 10).to_u8())
+    out.push_byte('0' + (n % 10).to_u8())
+}
+
 priv fn date_format_day(civil: DateCivil, year_width: u64 = 0) -> str {
-    let width = if year_width != 0 { year_width } else if civil.year < 0 { 5 } else { 4 }
-    let year = date_pad(civil.year, width)
-    let month = date_pad(civil.month, 2)
-    let day = date_pad(civil.day, 2)
-    "$year-$month-$day"
+    let year = civil.year.unsigned_abs()
+    let short_year = civil.year < 0 && year_width == 4 && year < 1000
+    let out: Vec<u8> = Vec.with_capacity(if civil.year < 0 && !short_year { 11 } else { 10 })
+    if civil.year < 0 { out.push_byte('-') }
+    if !short_year { out.push_byte('0' + (year / 1000).to_u8()) }
+    out.push_byte('0' + (year / 100 % 10).to_u8())
+    date_push_pair(mut out, year % 100)
+    out.push_byte('-')
+    date_push_pair(mut out, civil.month.to_u64())
+    out.push_byte('-')
+    date_push_pair(mut out, civil.day.to_u64())
+    Vec.into_str_lossy(move out)
 }
 
 priv fn date_format_clock(clock: DateClock, subsec: bool) -> str {

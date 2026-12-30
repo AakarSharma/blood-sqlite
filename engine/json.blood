@@ -39,6 +39,9 @@ priv struct JsonResult {
 
 priv fn json_extract(args: [Value]) -> JsonResult fails { SqlError } {
     if args.len() < 2 || args[0] is .Null { return JsonResult {} }
+    if args.len() == 2 && args[1] is .Text(path) && compile_json_path(path) is .Some(compiled) {
+        return json_extract_compiled(args[0], compiled)?
+    }
     let doc = json_document(args[0])?
     let out = "["
     for i in 1..args.len() {

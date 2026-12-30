@@ -1,0 +1,27 @@
+namespace bloodsql
+
+test "integer Unix epoch dates keep the calendar and range semantics" {
+    assert sql_date_unixepoch(.Int(-210866760000))? == .Text("-4713-11-24")
+    assert sql_date_unixepoch(.Int(-210866760001))? == .Null
+    assert sql_date_unixepoch(.Int(-86401))? == .Text("1969-12-30")
+    assert sql_date_unixepoch(.Int(-1))? == .Text("1969-12-31")
+    assert sql_date_unixepoch(.Int(0))? == .Text("1970-01-01")
+    assert sql_date_unixepoch(.Int(951782400))? == .Text("2000-02-29")
+    assert sql_date_unixepoch(.Int(253402300799))? == .Text("9999-12-31")
+    assert sql_date_unixepoch(.Int(253402300800))? == .Null
+    assert sql_date_unixepoch(.Real(-0.001))? == .Text("1969-12-31")
+    assert sql_date_unixepoch(.Real(-0.0004))? == .Text("1970-01-01")
+    assert sql_date_unixepoch(.Text("0"))? == .Text("1970-01-01")
+    assert sql_date_unixepoch(.Text("now"))? == .Null
+    assert sql_date_unixepoch(.Null)? == .Null
+}
+
+test "civil conversion round trips Gregorian cycle and Julian range boundaries" {
+    for day in [-2440588i64, -719529, -719528, -719469, -719468, -146098, -146097, -1, 0, 146096, 146097, 2932896] {
+        assert date_civil_day(date_civil_from_day(day)) == day
+    }
+    for i in 0i64..=360i64 {
+        let day = -2500000 + i * 14987
+        assert date_civil_day(date_civil_from_day(day)) == day
+    }
+}
