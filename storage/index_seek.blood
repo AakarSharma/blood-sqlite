@@ -1,19 +1,35 @@
 namespace bloodsql.storage
 
+priv struct Candidate {
+    priv pair: Option<IntegerPair> = .None,
+    priv values: Vec<bloodsql.Value> = [],
+}
+
 priv struct IndexPage {
     priv bytes: [u8],
     priv node: Node,
-    priv records: Vec<Vec<bloodsql.Value>>,
+    priv records: Vec<Candidate>,
 }
 
 priv fn fill_record(file: Snapshot, mut page: IndexPage, pos: u64, mut seen: std.BitSet) fails { bloodsql.SqlError } {
-    if !page.records[pos].is_empty() { return }
+    if page.records[pos].pair.is_some() || !page.records[pos].values.is_empty() { return }
     let cell = cell_reader(page.bytes, page.node, pos)?
     if !page.node.leaf { let _ = cell.skip(4) }
     let size = varint(mut cell)?
+    if integer_pair(mut cell, size) is .Some(pair) {
+        page.records[pos].pair = .Some(pair)
+        return
+    }
     let record = read_payload(file, mut seen, mut cell, size, true)?
     check_key(record)?
-    page.records[pos] = move record
+    page.records[pos].values = move record
+}
+
+priv fn classify(
+    record: Candidate, range: u64, compare: (bloodsql.Value, u64) -> Ordering,
+) -> Ordering {
+    if record.pair is .Some(pair) { return compare(.Int(pair.key), range) }
+    compare(record.values[0], range)
 }
 
 priv fn lower_index_cell(
@@ -25,14 +41,14 @@ priv fn lower_index_cell(
     while lo < hi {
         let mid = lo + (hi - lo) / 2
         fill_record(file, mut page, mid, mut seen)?
-        if compare(page.records[mid][0], range) == .Less { lo = mid + 1 } else { hi = mid }
+        if classify(page.records[mid], range, compare) == .Less { lo = mid + 1 } else { hi = mid }
     }
     lo
 }
 
 priv struct IndexSelection {
     priv seen: std.BitSet,
-    priv records: Vec<Vec<bloodsql.Value>> = [],
+    priv entries: Entries,
     priv leaf_depth: u64 = 0,
 }
 
@@ -48,7 +64,7 @@ priv fn seek_index(
         if result.leaf_depth == 0 { result.leaf_depth = depth }
         if result.leaf_depth != depth { fail bloodsql.error("Unbalanced SQLite tree") }
     }
-    let page = IndexPage { bytes, node, records: Vec.filled(node.count, []) }
+    let page = IndexPage { bytes, node, records: Vec.filled(node.count, Candidate {}) }
     let start = first
     let pos: u64 = 0
     let advance = false
@@ -60,7 +76,7 @@ priv fn seek_index(
         }
         fill_record(file, mut page, pos, mut result.seen)?
         let stop = start
-        while stop < end && compare(page.records[pos][0], stop) != .Less { stop += 1 }
+        while stop < end && classify(page.records[pos], stop, compare) != .Less { stop += 1 }
         if stop == start { fail bloodsql.error("Out-of-order SQLite index key") }
         if !node.leaf {
             let cell = cell_reader(bytes, node, pos)?
@@ -68,8 +84,11 @@ priv fn seek_index(
             seek_index(file, left.to_u64(), start, stop, depth + 1, mut result, compare)?
         }
         // An interior record belongs to the result and its prefix may repeat in either child.
-        advance = compare(page.records[pos][0], stop - 1) == .Equal
-        if advance { result.records.push(std.mem.take(mut page.records[pos])) }
+        advance = classify(page.records[pos], stop - 1, compare) == .Equal
+        if advance {
+            if page.records[pos].pair is .Some(pair) { append_pair(mut result.entries, pair) }
+            else { append_record_key(mut result.entries, std.mem.take(mut page.records[pos].values)) }
+        }
         start = if advance { stop - 1 } else { stop }
         pos += 1
     }
@@ -79,8 +98,15 @@ priv fn seek_index(
 pub fn Snapshot.read_index(
     file: Snapshot, root: u64, count: u64, compare: (bloodsql.Value, u64) -> Ordering,
 ) -> Vec<Vec<bloodsql.Value>> fails { bloodsql.SqlError } {
-    if count == 0 { return [] }
-    let result = IndexSelection { seen: std.BitSet.new() }
+    let entries = file.read_entries(root, count, false, compare)?
+    entries.records
+}
+
+pub fn Snapshot.read_entries(
+    file: Snapshot, root: u64, count: u64, compact: bool, compare: (bloodsql.Value, u64) -> Ordering,
+) -> Entries fails { bloodsql.SqlError } {
+    if count == 0 { return Entries {} }
+    let result = IndexSelection { seen: std.BitSet.new(), entries: Entries { compact } }
     seek_index(file, root, 0, count, 1, mut result, compare)?
-    result.records
+    result.entries
 }

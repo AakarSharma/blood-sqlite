@@ -101,15 +101,23 @@ priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request:
     let idx = t.indexes.remove(index) catch { NotFound => fail error("missing planned index") }
     t.indexes.clear()
     let ranges = union_keys(move request.keys)
-    idx.entries = snapshot.read_index(idx.rootpage, ranges.len(), { key, i => key_position(key, ranges[i]) })?
-    let ids = Vec.with_capacity<storage.RowRange>(idx.entries.len())
-    for entry in idx.entries {
-        let key = record_rowid(entry)
-        ids.push(storage.RowRange { first: key, last: key })
+    let entries = snapshot.read_entries(idx.rootpage, ranges.len(), !idx.unique && idx.columns.len() == 1,
+        { key, i => key_position(key, ranges[i]) })?
+    idx.entries = move entries.records
+    let keys = Vec.with_capacity<i64>(idx.entries.len())
+    for entry in idx.entries { keys.push(record_rowid(entry)) }
+    for list in entries.postings.lists { for key in list { keys.push(key) } }
+    std.slice.sort_i64(mut keys)
+    let ids = Vec.with_capacity<storage.RowRange>(keys.len())
+    for key in keys {
+        if !ids.is_empty() && ids[ids.len() - 1].last.saturating_add(1) >= key {
+            ids[ids.len() - 1].last = key
+        } else {
+            ids.push(storage.RowRange { first: key, last: key })
+        }
     }
-    coalesce_ranges(mut ids)
     restore_rows(mut t, snapshot.read_rows(t.rootpage, ids)?)?
-    validate_entries(idx, t.rows)?
+    restore_keys(mut idx, t.rows, move entries.postings)?
     t.indexes.push(move idx)
 }
 

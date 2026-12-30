@@ -1,0 +1,71 @@
+namespace bloodsql.storage
+
+pub const POSTING_LIMIT: u64 = 4096
+
+pub fn Postings.records(p: Postings) -> Vec<Vec<bloodsql.Value>> {
+    let count: u64 = 0
+    for list in p.lists { count += list.len() }
+    let records = Vec.with_capacity<Vec<bloodsql.Value>>(count)
+    for i in 0..p.lists.len() {
+        let key = p.first + i.to_i64()
+        for id in p.lists[i] { records.push([.Int(key), .Int(id)]) }
+    }
+    records
+}
+
+@derive(Copy)
+priv struct IntegerPair {
+    priv key: i64,
+    priv rowid: i64,
+}
+
+priv fn integer_tag(tag: u64) -> bool {
+    (tag >= 1 && tag <= 6) || tag == 8 || tag == 9
+}
+
+// Only consume an exact pair of integer fields. Other encodings use the full record decoder.
+priv fn integer_pair(mut cell: std.bytes.Reader, size: u64) -> Option<IntegerPair> {
+    if size < 3 || size > 19 { return .None }
+    let probe = cell
+    let .Some(bytes) = probe.take(size) else { return .None }
+    if bytes[0] != 3 { return .None }
+    let a = bytes[1].to_u64()
+    let b = bytes[2].to_u64()
+    if !integer_tag(a) || !integer_tag(b) { return .None }
+    let split = 3 + field_size(a)
+    if split + field_size(b) != size { return .None }
+    let key = read_integer(a, bytes[3..split])
+    let rowid = read_integer(b, bytes[split..])
+    let _ = cell.skip(size)
+    .Some(IntegerPair { key, rowid })
+}
+
+pub struct Entries {
+    pub records: Vec<Vec<bloodsql.Value>> = [],
+    pub postings: Postings = Postings {},
+    priv compact: bool = false,
+}
+
+priv fn append_record_key(mut out: Entries, move record: Vec<bloodsql.Value>) {
+    if !out.postings.lists.is_empty() {
+        out.records = out.postings.records()
+        out.postings = Postings {}
+    }
+    out.compact = false
+    out.records.push(move record)
+}
+
+priv fn append_pair(mut out: Entries, pair: IntegerPair) {
+    if out.postings.lists.is_empty() { out.postings.first = pair.key }
+    let list = pair.key.to_u64().wrapping_sub(out.postings.first.to_u64())
+    // Never regroup a descending input key. The general index validator must see its original position.
+    if !out.compact || pair.key < out.postings.first || list >= POSTING_LIMIT || list + 1 < out.postings.lists.len() {
+        append_record_key(mut out, [.Int(pair.key), .Int(pair.rowid)])
+        return
+    }
+    if out.postings.lists.len() <= list {
+        out.postings.lists.reserve(list + 1 - out.postings.lists.len())
+        while out.postings.lists.len() <= list { out.postings.lists.push([]) }
+    }
+    out.postings.lists[list].push(pair.rowid)
+}

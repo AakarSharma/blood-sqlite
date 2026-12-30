@@ -119,13 +119,33 @@ priv fn validate_entries(idx: Access, rows: [storage.Row]) fails { SqlError } {
     }
 }
 
+priv fn restore_keys(mut idx: Access, rows: [storage.Row], move p: storage.Postings) fails { SqlError } {
+    if !p.lists.is_empty() {
+        let usable = !idx.unique && idx.columns.len() == 1 && rows.len() >= 64 && p.lists.len() <= rows.len()
+        if usable {
+            for row in rows {
+                if !(row.values[idx.columns[0]] is .Int(_)) {
+                    usable = false
+                    break
+                }
+            }
+        }
+        if usable {
+            idx.postings = move p
+            return validate_postings(idx, rows)?
+        }
+        idx.entries = p.records()
+    }
+    validate_entries(idx, rows)?
+}
+
 priv fn restore_index(mut t: Relation, move index: storage.Index) fails { SqlError } {
     if index.sql.is_empty() {
         for idx in mut t.indexes {
             if same_name(idx.name, index.name) && idx.sql.is_empty() {
                 idx.rootpage = index.rootpage
                 idx.entries = move index.records
-                validate_entries(idx, t.rows)?
+                restore_keys(mut idx, t.rows, move index.postings)?
                 return
             }
         }
@@ -142,7 +162,7 @@ priv fn restore_index(mut t: Relation, move index: storage.Index) fails { SqlErr
         name: move index.name, sql: move index.sql, unique: def.unique, rootpage: index.rootpage,
         columns: move columns, entries: move index.records,
     }
-    validate_entries(idx, t.rows)?
+    restore_keys(mut idx, t.rows, move index.postings)?
     t.indexes.push(move idx)
 }
 
@@ -181,7 +201,7 @@ priv fn restore_sequence(mut catalog: Catalog, rows: [storage.Row]) fails { SqlE
 }
 
 priv fn load_catalog(bytes: [u8]) -> Catalog fails { SqlError } {
-    restore_catalog(storage.decode(bytes)?)?
+    restore_catalog(storage.decode(bytes, true)?)?
 }
 
 priv fn restore_catalog(move image: storage.Image) -> Catalog fails { SqlError } {

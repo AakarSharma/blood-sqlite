@@ -134,24 +134,30 @@ priv fn append_record(mut out: std.bytes.Bytes, values: [bloodsql.Value], size: 
     }
 }
 
+priv fn read_integer(tag: u64, bytes: [u8]) -> i64 {
+    match tag {
+        1 => bytes[0].to_i8().to_i64(),
+        2 => std.bytes.load_i16_be(bytes, 0).to_i64(),
+        3 => std.bytes.load_i24_be(bytes, 0).to_i64(),
+        4 => std.bytes.load_i32_be(bytes, 0).to_i64(),
+        5 => {
+            let high = std.bytes.load_i16_be(bytes, 0).to_i64()
+            (high << 32) | std.bytes.load_u32_be(bytes, 2).to_i64()
+        },
+        6 => std.bytes.load_i64_be(bytes, 0),
+        8 => 0,
+        _ => 1,
+    }
+}
+
 priv fn read_field(tag: u64, bytes: [u8]) -> bloodsql.Value fails { bloodsql.SqlError } {
     match tag {
         0 => .Null,
-        1 => .Int(bytes[0].to_i8().to_i64()),
-        2 => .Int(std.bytes.load_i16_be(bytes, 0).to_i64()),
-        3 => .Int(std.bytes.load_i24_be(bytes, 0).to_i64()),
-        4 => .Int(std.bytes.load_i32_be(bytes, 0).to_i64()),
-        5 => {
-            let high = std.bytes.load_i16_be(bytes, 0).to_i64()
-            .Int((high << 32) | std.bytes.load_u32_be(bytes, 2).to_i64())
-        },
-        6 => .Int(std.bytes.load_i64_be(bytes, 0)),
+        1 | 2 | 3 | 4 | 5 | 6 | 8 | 9 => .Int(read_integer(tag, bytes)),
         7 => {
             let x = std.f64.from_bits(std.bytes.load_u64_be(bytes, 0))
             if x.is_nan() { .Null } else { .Real(x) }
         },
-        8 => .Int(0),
-        9 => .Int(1),
         _ if tag % 2 == 0 => .Blob(bytes.to_vec()),
         _ => {
             let text = std.text.from_utf8_slice(bytes) catch {

@@ -96,7 +96,7 @@ priv fn read_payload(
 priv struct Tree {
     priv index: bool,
     priv rows: Vec<Row> = [],
-    priv records: Vec<Vec<bloodsql.Value>> = [],
+    priv entries: Entries = Entries {},
     priv leaf_depth: u64 = 0,
     priv previous: Option<i64> = .None,
 }
@@ -140,9 +140,13 @@ priv fn read_entry(
 ) fails { bloodsql.SqlError } {
     let size = varint(mut cell)?
     if tree.index {
+        if tree.entries.compact && integer_pair(mut cell, size) is .Some(pair) {
+            append_pair(mut tree.entries, pair)
+            return
+        }
         let record = read_payload(file, mut seen, mut cell, size, true)?
         check_key(record)?
-        tree.records.push(move record)
+        append_record_key(mut tree.entries, move record)
     } else {
         let rowid = varint(mut cell)?.to_i64()
         if tree.previous is .Some(lower) && rowid <= lower {
@@ -301,7 +305,8 @@ pub fn Snapshot.schema(file: Snapshot) -> Image fails { bloodsql.SqlError } {
 }
 
 /// Decode a complete, checkpointed SQLite main file into physical rows and keys.
-pub fn decode(data: [u8]) -> Image fails { bloodsql.SqlError } {
+/// When compact is enabled, narrow integer indexes may use grouped rowids instead of records.
+pub fn decode(data: [u8], compact: bool = false) -> Image fails { bloodsql.SqlError } {
     if data.is_empty() { return Image {} }
     let file = Snapshot.open(data)?
     let seen = std.BitSet.new()
@@ -315,9 +320,10 @@ pub fn decode(data: [u8]) -> Image fails { bloodsql.SqlError } {
         table.rows = move tree.rows
     }
     for index in mut image.indexes {
-        let tree = Tree { index: true }
+        let tree = Tree { index: true, entries: Entries { compact } }
         walk(file, mut seen, index.rootpage, 1, mut tree)?
-        index.records = move tree.records
+        index.records = move tree.entries.records
+        index.postings = move tree.entries.postings
     }
     if seen.len() != file.pages { fail bloodsql.error("Unreferenced SQLite page") }
     image

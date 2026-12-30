@@ -89,3 +89,35 @@ test "joins narrow the first source but retain every row of a later source" {
     let full = Database { catalog: load_catalog(bytes)?, readonly: true }
     for stmt in batch { assert selected.execute(stmt, [])?.data == full.execute(stmt, [])?.data }
 }
+
+priv fn dense_index_fixture(broken: bool) -> Vec<u8> fails { SqlError } {
+    let rows: Vec<storage.Row> = []
+    let lists: Vec<Vec<i64>> = [[], [], [], []]
+    for i in 0..400 {
+        let rowid = i.to_i64() * 3 - 600
+        rows.push(storage.Row { rowid, values: [.Null, .Int((i % 4).to_i64() - 1)] })
+        lists[i % 4].push(rowid)
+    }
+    if broken { lists[2][50] += 3 }
+    let writer = storage.Writer.new(storage.Format { page_size: 512 })?
+    writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY,x INTEGER)", rows })?
+    writer.integer_index("i", "t", "CREATE INDEX i ON t(x)", -1, lists)?
+    writer.finish(0, 0)?
+}
+
+test "partial and full imports validate compact secondary indexes including sparse negative rowids" {
+    let bytes = dense_index_fixture(false)?
+    let batch = probe_batch("SELECT id FROM t WHERE x=-1 ORDER BY id; SELECT id FROM t WHERE x=1 ORDER BY id")?
+    let partial = load_for_read(bytes, batch)?
+    assert partial.tables[0].rows.len() == 200
+    assert compact(partial.tables[0].indexes[0])
+    let selected = Database { catalog: move partial, readonly: true }
+    let full = Database.from_image(bytes)?
+    assert compact(full.catalog.tables[0].indexes[0])
+    for stmt in batch {
+        assert selected.execute(stmt, [])?.data == full.execute(stmt, [])?.data
+    }
+    let broken = dense_index_fixture(true)?
+    assert (try load_catalog(broken)).is_err()
+    assert (try load_for_read(broken, batch)).is_err()
+}

@@ -34,13 +34,18 @@ priv fn select_rows(
     file: Snapshot, page: [u8], node: Node, ranges: [RowRange], mut result: Selection,
 ) fails { bloodsql.SqlError } {
     let pos: u64 = 0
+    let dense = ranges.len() * 8 >= node.count
     for interval in ranges {
-        pos = lower_cell(page, node, pos, interval.first)?
+        if !dense { pos = lower_cell(page, node, pos, interval.first)? }
         while pos < node.count {
             let cell = cell_reader(page, node, pos)?
             let size = varint(mut cell)?
             let rowid = varint(mut cell)?.to_i64()
             if rowid > interval.last { break }
+            if dense && rowid < interval.first {
+                pos += 1
+                continue
+            }
             if rowid < interval.first ||
                 (!result.rows.is_empty() && result.rows[result.rows.len() - 1].rowid >= rowid) {
                 fail bloodsql.error("Out-of-order SQLite rowid")

@@ -23,6 +23,7 @@ pub struct Index {
     pub table: str,
     pub sql: str,
     pub records: Vec<Vec<bloodsql.Value>>,
+    pub postings: Postings = Postings {},
 }
 
 @derive(Copy)

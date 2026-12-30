@@ -1,0 +1,32 @@
+namespace bloodsql.storage
+
+test "compact index decoding round trips every integer serial type" {
+    let ids: Vec<i64> = [std.i64.MIN, -140737488355327, -2147483648, -8388608, -32768, -128, 0, 1, 127, 128, 32768, 8388608, 2147483648, std.i64.MAX]
+    for first in ids {
+        let writer = Writer.new()?
+        writer.integer_index("i", "t", "CREATE INDEX i ON t(x)", first, [ids.clone()])?
+        let bytes = writer.finish(0, 0)?
+        let p = decode(bytes, true)?.indexes[0].postings
+        assert p.first == first
+        assert p.lists.len() == 1
+        assert p.lists[0] == ids
+        assert p.records() == decode(bytes)?.indexes[0].records
+    }
+}
+
+test "mixed, descending or wide keys preserve the original input order for validation" {
+    let cases: Vec<Vec<Vec<bloodsql.Value>>> = [
+        [[.Int(std.i64.MAX), .Int(0)], [.Int(std.i64.MIN), .Int(1)]],
+        [[.Int(1), .Int(0)], [.Int(3), .Int(1)], [.Int(2), .Int(2)]],
+        [[.Int(0), .Int(1)], [.Int(4096), .Int(2)]],
+        [[.Int(-2), .Int(1)], [.Int(0), .Int(2)], [.Text("other"), .Int(3)]],
+        [[.Int(0), .Int(1)], [.Int(1), .Int(4), .Int(2)]],
+    ]
+    for records in cases {
+        let writer = Writer.new()?
+        writer.index(IndexView { name: "i", table: "t", sql: "", records })?
+        let image = decode(writer.finish(0, 0)?, true)?
+        assert image.indexes[0].postings.lists.is_empty()
+        assert image.indexes[0].records == records
+    }
+}
