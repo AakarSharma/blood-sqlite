@@ -183,9 +183,26 @@ priv fn set_child(mut out: std.bytes.Bytes, node: Node, count: u64, branch: u64,
     out.put_u32_be(at, child.to_u32())
 }
 
+// Return the left half's page number. An existing root must stay at its
+// schema address, so it becomes the new parent and both halves move.
 priv fn insert_separator(
     mut changes: PageChanges, data: [u8], parents: [ParentLink], index: bool, pivot: [u8], sibling: u64,
-) -> bool fails { bloodsql.SqlError } {
+) -> Option<u64> fails { bloodsql.SqlError } {
+    let source = std.bytes.load_u32_be(pivot, 0).to_u64()
+    if parents.is_empty() {
+        let root = std.bytes.Bytes.zeroed(changes.stride)
+        let at = changes.usable - pivot.len()
+        root.set(0, if index { INDEX_INTERIOR } else { TABLE_INTERIOR })
+        root.put_u16_be(3, 1)
+        root.put_u16_be(5, at.to_u16())
+        root.put_u32_be(8, sibling.to_u32())
+        root.put_u16_be(12, at.to_u16())
+        root.copy_from_slice(at, pivot, 0, pivot.len())
+        root.put_u32_be(at, (sibling + 1).to_u32())
+        changes.count = sibling + 1
+        stage_page(mut changes, source, move root)
+        return .Some(sibling + 1)
+    }
     let parent = parents[parents.len() - 1]
     let page = current_page(changes, data, parent.number)?
     let node = read_node(page, parent.number, index)?
@@ -195,15 +212,15 @@ priv fn insert_separator(
         set_child(mut out, node, cells.len(), branch, sibling)
         changes.count = sibling
         stage_page(mut changes, parent.number, move out)
-        return true
+        return .Some(source)
     }
-    if parents.len() == 1 || cells.len() < 3 { return false }
+    if cells.len() < 3 { return .None }
 
     // Both kinds of interior page promote the middle key. Its left pointer
     // becomes the left page's rightmost child, possibly the new sibling.
     let mid = cells.len() / 2
-    let .Some(left) = pack_page(changes.stride, page, node, cells[..mid], pivot) else { return false }
-    let .Some(right) = pack_page(changes.stride, page, node, cells[mid + 1..], pivot) else { return false }
+    let .Some(left) = pack_page(changes.stride, page, node, cells[..mid], pivot) else { return .None }
+    let .Some(right) = pack_page(changes.stride, page, node, cells[mid + 1..], pivot) else { return .None }
     let center = cell_bytes(page, pivot, cells[mid])
     left.put_u32_be(8, std.bytes.load_u32_be(center, 0))
     if branch <= mid {
@@ -214,12 +231,11 @@ priv fn insert_separator(
     let up = std.bytes.Bytes.new()
     up.push_u32_be(parent.number.to_u32())
     up.push_bytes(center[4..])
-    if !insert_separator(mut changes, data, parents[..parents.len() - 1], index, up.view_of(), sibling + 1)? {
-        return false
-    }
-    stage_page(mut changes, parent.number, move left)
+    let .Some(number) = insert_separator(mut changes, data, parents[..parents.len() - 1],
+        index, up.view_of(), sibling + 1)? else { return .None }
+    stage_page(mut changes, number, move left)
     stage_page(mut changes, sibling + 1, move right)
-    true
+    .Some(source)
 }
 
 priv fn edit_cell(
@@ -236,7 +252,7 @@ priv fn edit_cell(
         stage_page(mut changes, path.number, move packed)
         return true
     }
-    if path.parents.is_empty() || cells.len() < 3 { return false }
+    if cells.len() < 3 { return false }
 
     // Table separators repeat the left maximum. An index promotes the middle
     // entry and removes it from both leaves.
@@ -254,9 +270,10 @@ priv fn edit_cell(
         push_varint(mut pivot, varint(mut last)?)
     }
     let sibling = changes.count + 1
-    if !insert_separator(mut changes, data, path.parents, index, pivot.view_of(), sibling)? { return false }
+    let .Some(number) = insert_separator(mut changes, data, path.parents,
+        index, pivot.view_of(), sibling)? else { return false }
     stage_page(mut changes, sibling, move right)
-    stage_page(mut changes, path.number, move left)
+    stage_page(mut changes, number, move left)
     true
 }
 
