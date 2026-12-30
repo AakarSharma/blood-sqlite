@@ -66,7 +66,7 @@ priv fn positioned_read(path: str, previous: std.sys.Stat, sql: str, mut stateme
     let catalog = provide { storage.PageRead.File(fd) } { restore_catalog(snapshot.schema_from()?)? }
     let staged: Vec<u8> = []
     let projected = simple_read(first.statement) && provide { storage.PageRead.File(fd) } {
-        project_selected(snapshot, catalog, first.statement, sql, offset, flags, mut staged)?
+        project_selected(snapshot, mut catalog, first.statement, sql, offset, flags, mut staged)?
     }
     if !projected { statements = read_batch(sql, offset, [move first]) ?? [] }
     let bounded = !statements.is_empty() && statements.all({ stmt => simple_read(stmt.statement) })

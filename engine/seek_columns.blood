@@ -7,11 +7,14 @@ priv struct KeyProjection {
     priv offset: u64,
     priv stop: u64,
     priv reverse: bool,
+    priv left: bool,
 }
 
 priv struct ColumnLookup {
     priv source: u64 = NONE,
     priv index: u64 = NONE,
+    priv partner: u64 = NONE,
+    priv probe: u64 = NONE,
     priv project: u64 = 0,
     priv ranges: Vec<storage.RowRange> = [],
     priv keys: Vec<KeyRange> = [],
@@ -20,17 +23,26 @@ priv struct ColumnLookup {
 
 priv fn project_keys(tables: [Relation], stmt: Statement, mut batch: ColumnLookup) -> bool fails { SqlError } {
     let .Select(q) = stmt.kind else { return false }
-    if q.distinct || q.sources.len() != 1 || q.sources[0].on != NONE || !simple_read(stmt) { return false }
+    if !simple_read(stmt) || q.distinct || q.sources.len() > 2 || q.sources[0].on != NONE { return false }
     let p = bind_program(tables, stmt.exprs, [], Counters {}, q.sources, q.items, true, q.windows)?
     if !p.windows.is_empty() || !p.aggregates.is_empty() { return false }
     let plan = make_plan(p, q)?
-    if plan.grouped || !plan.orders.is_empty() || !plan.projections.all({ col => col.source == 0 }) { return false }
+    if plan.grouped || !plan.orders.is_empty() || !plan.projections.all({ col => col.source != NONE }) { return false }
     let filter = ScanFilter {}
     if !compile_filter(p, q.filter, mut filter) || !filter.prefixes.is_empty() || filter.ranges.len() != 1 { return false }
     let source = p.sources[0]
     let t = tables[source]
     let scan = plan.scans[0]
     if scan.bounds.is_empty() || (batch.source != NONE && (batch.source != source || batch.index != scan.index)) { return false }
+    if p.sources.len() == 2 {
+        let .Some(probe) = join_probe_column(p, q) else { return false }
+        if source == p.sources[1] || (batch.source != NONE && (batch.partner != p.sources[1] || batch.probe != probe)) {
+            return false
+        }
+        batch.partner = p.sources[1]
+        batch.probe = probe
+        if probe < 64 { batch.project |= 1 << probe }
+    } else if batch.partner != NONE { return false }
     let target = filter.ranges[0]
     let bounds = target.bounds
     if scan.index == NONE {
@@ -47,11 +59,12 @@ priv fn project_keys(tables: [Relation], stmt: Statement, mut batch: ColumnLooku
     batch.source = source
     batch.index = scan.index
     for col in plan.projections {
-        if col.column < 64 { batch.project |= 1 << col.column }
+        if col.source == 0 && col.column < 64 { batch.project |= 1 << col.column }
     }
     batch.queries.push(KeyProjection {
         columns: move plan.columns, fields: move plan.projections, bounds,
         offset: plan.offset, stop: plan.stop, reverse: plan.reverse,
+        left: q.sources.len() == 2 && q.sources[1].left,
     })
     true
 }
@@ -96,7 +109,7 @@ priv fn projection_batch(tables: [Relation], first: Statement, sql: str, start: 
     .Some(move batch)
 }
 
-priv fn project_selected(snapshot: storage.Snapshot, catalog: Catalog, first: Statement, sql: str, start: u64,
+priv fn project_selected(snapshot: storage.Snapshot, mut catalog: Catalog, first: Statement, sql: str, start: u64,
                          flags: Options, mut output: Vec<u8>)
     -> bool needs { storage.PageRead } fails { SqlError } {
     let .Some(plans) = storage_plans(catalog, true) else { return false }
@@ -121,43 +134,71 @@ priv fn project_selected(snapshot: storage.Snapshot, catalog: Catalog, first: St
         let .Some(found) = key_positions(data, column, postings) else { return false }
         positions = move found
     }
+    if batch.partner != NONE {
+        if !data.is_rowid(batch.probe) && data.integers[batch.probe].len() != data.len() { return false }
+        read_relation(snapshot, mut catalog.tables[batch.partner], Request { full: true })?
+    }
+    let selection = ProjectedRows { data, indexed: batch.index != NONE, first: postings.first, positions,
+        tables: catalog.tables, partner: batch.partner, probe: batch.probe }
     for q in batch.queries {
-        append_projection(q, data, batch.index != NONE, postings.first, positions, flags, mut output)
+        append_projection(q, selection, flags, mut output)
     }
     true
 }
 
-priv fn append_projection(
-    q: KeyProjection, data: storage.Columns, indexed: bool, first: i64, positions: [Vec<u64>],
-    flags: Options, mut output: Vec<u8>,
-) {
+priv struct ProjectedRows {
+    priv data: view storage.Columns,
+    priv indexed: bool,
+    priv first: i64,
+    priv positions: [Vec<u64>],
+    priv tables: [Relation],
+    priv partner: u64,
+    priv probe: u64,
+}
+
+priv fn append_projection(q: KeyProjection, rows: ProjectedRows, flags: Options, mut output: Vec<u8>) {
+    let data = rows.data
     let start: u64 = 0
     let count: u64 = 0
-    let key = q.bounds.first.to_u64().wrapping_sub(first.to_u64())
-    if !indexed {
+    let key = q.bounds.first.to_u64().wrapping_sub(rows.first.to_u64())
+    if !rows.indexed {
         if q.bounds.first > q.bounds.last { return }
         start = column_bound(data, q.bounds.first, false)
         count = column_bound(data, q.bounds.last, true) - start
     } else {
-        if q.bounds.first < first || key >= positions.len() { return }
-        count = positions[key].len()
+        if q.bounds.first < rows.first || key >= rows.positions.len() { return }
+        count = rows.positions[key].len()
     }
     let end = std.num.min(count, q.stop)
     if q.offset >= end { return }
-    if flags.header {
-        output.push_str(std.text.join(q.columns, flags.separator))
-        output.push_byte('\n')
-    }
-    for j in q.offset..end {
+    let matched: u64 = 0
+    for j in 0..count {
         let at = if q.reverse { count - 1 - j } else { j }
-        let pos = if !indexed { start + at } else { positions[key][at] }
+        let pos = if !rows.indexed { start + at } else { rows.positions[key][at] }
+        let partner = NONE
+        if rows.partner != NONE {
+            let id = if data.is_rowid(rows.probe) { data.rowid(pos) } else { data.integers[rows.probe].at(pos) }
+            partner = probe_row(rows.tables[rows.partner], id)
+            if partner == NONE && !q.left { continue }
+        }
+        matched += 1
+        if matched <= q.offset { continue }
+        if flags.header && matched == q.offset + 1 {
+            output.push_str(std.text.join(q.columns, flags.separator))
+            output.push_byte('\n')
+        }
         for i in 0..q.fields.len() {
             if i != 0 { output.push_str(flags.separator) }
             let col = q.fields[i].column
-            if data.is_rowid(col) { output.push_i64(data.rowid(pos)) }
+            if q.fields[i].source == 1 {
+                if partner == NONE { output.push_str(flags.nullvalue) }
+                else if col == NONE { output.push_i64(rows.tables[rows.partner].rows[partner].rowid) }
+                else { append_value(mut output, rows.tables[rows.partner].rows[partner].values[col], flags) }
+            } else if data.is_rowid(col) { output.push_i64(data.rowid(pos)) }
             else if !data.integers[col].is_empty() { output.push_i64(data.integers[col].at(pos)) }
             else { output.push_str(data.texts[col].at(pos)) }
         }
         output.push_byte('\n')
+        if matched == end { break }
     }
 }

@@ -69,6 +69,16 @@ priv fn options(args: [str]) -> Options fails { SqlError } {
     flags
 }
 
+priv fn append_value(mut out: Vec<u8>, value: Value, flags: Options) {
+    match value {
+        .Null => out.push_str(flags.nullvalue),
+        .Int(n) => out.push_i64(n),
+        .Real(n) => out.push_str(decimal(n)),
+        .Text(s) => out.push_str(s),
+        .Blob(b) => out.push_bytes(b),
+    }
+}
+
 priv fn append_rows(mut out: Vec<u8>, rows: Rows, flags: Options) {
     if flags.header && !rows.data.is_empty() {
         out.push_str(std.text.join(rows.columns, flags.separator))
@@ -77,13 +87,7 @@ priv fn append_rows(mut out: Vec<u8>, rows: Rows, flags: Options) {
     for row in rows.data {
         for i in 0..row.len() {
             if i > 0 { out.push_str(flags.separator) }
-            match row[i] {
-                .Null => out.push_str(flags.nullvalue),
-                .Int(n) => out.push_i64(n),
-                .Real(n) => out.push_str(decimal(n)),
-                .Text(s) => out.push_str(s),
-                .Blob(b) => out.push_bytes(b),
-            }
+            append_value(mut out, row[i], flags)
         }
         out.push_byte('\n')
     }

@@ -6,7 +6,7 @@ priv fn projected_file(bytes: [u8], sql: str, flags: Options, mut out: Vec<u8>) 
     let offset: u64 = 0
     let .Some(first) = prepare_next(sql, mut offset)? else { return false }
     provide { storage.PageRead.Memory } {
-        project_selected(file, catalog, first.statement, sql, offset, flags, mut out)?
+        project_selected(file, mut catalog, first.statement, sql, offset, flags, mut out)?
     }
 }
 
@@ -57,6 +57,43 @@ test "projected seeks defer mixed numeric index ranges and partial batches witho
         "SELECT id FROM t WHERE id=2; SELECT FROM",
         "SELECT id FROM t WHERE id=2; DELETE FROM t WHERE id=2",
         "SELECT DISTINCT v FROM t WHERE id=2",
+    ] {
+        let out: Vec<u8> = []
+        assert !projected_file(bytes, sql, Options {}, mut out)?
+        assert out.is_empty()
+    }
+}
+
+test "projected joins apply offsets after matches and retain unmatched left rows" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, k INT, tag TEXT, g INTEGER);
+        CREATE INDEX ix ON t(g);
+        CREATE TABLE b(id INTEGER PRIMARY KEY, name TEXT);
+        INSERT INTO t VALUES(1,4,'a',7),(2,-1,'b',7),(3,10,'c',6),(4,4,'d',7),(5,12,'e',7),(6,11,'f',7);
+        INSERT INTO b VALUES(4,'β'),(-1,'tea'),(11,NULL);")?
+    let bytes = db.to_image()?
+    check_projected_file(bytes, "SELECT a.id,b.rowid,b.name FROM t a JOIN b ON b.id=a.k WHERE a.id>=1 ORDER BY a.id DESC LIMIT 2 OFFSET 1;
+        SELECT b.*,a.tag FROM t a LEFT JOIN b ON a.k IS b.rowid WHERE a.id BETWEEN 2 AND 6 ORDER BY a.id;
+        SELECT a.id,b.name FROM t a JOIN b ON a.k=b.id WHERE a.id=3;
+        SELECT a.id,b.name FROM t a JOIN b ON a.k=b.id WHERE a.id>=3 LIMIT 1 OFFSET 2")?
+    check_projected_file(bytes, "SELECT a.id,b.name FROM t a LEFT JOIN b ON b.id=a.k WHERE a.g=7 ORDER BY a.id DESC LIMIT 4;
+        SELECT b.id,a.tag FROM t a JOIN b ON b.id=a.k WHERE a.g=7 ORDER BY a.id LIMIT 2 OFFSET 1")?
+    check_projected_file(bytes, "SELECT a.id,b.rowid,b.name FROM t a LEFT JOIN b ON b.id=a.rowid WHERE a.id>=1")?
+}
+
+test "projected joins defer to the evaluator for conversions, expressions and changing access paths" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, k TEXT);
+        CREATE TABLE b(name TEXT);
+        INSERT INTO t VALUES(1,'2'),(2,'1'); INSERT INTO b VALUES('tea'),('β')")?
+    let bytes = db.to_image()?
+    check_projected_file(bytes, "SELECT t.id,b.rowid,b.name FROM t JOIN b ON b.rowid=t.id WHERE t.id>=0")?
+    for sql in [
+        "SELECT b.name FROM t JOIN b ON t.k=b.rowid WHERE t.id>=1",
+        "SELECT b.name FROM t JOIN b ON t.id=b.rowid+1 WHERE t.id>=0",
+        "SELECT t.id FROM t JOIN b ON b.rowid=t.id WHERE t.id=1; SELECT k FROM t WHERE id=2",
+        "SELECT k FROM t WHERE id=2; SELECT t.id FROM t JOIN b ON b.rowid=t.id WHERE t.id=1",
+        "SELECT a.id FROM t a JOIN t b ON a.id=b.id WHERE a.id=1",
     ] {
         let out: Vec<u8> = []
         assert !projected_file(bytes, sql, Options {}, mut out)?
