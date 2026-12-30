@@ -1,0 +1,34 @@
+namespace bloodsql.storage
+
+test "reserved text columns preserve offsets when the buffer crosses four GiB" {
+    let packed = TextColumn.new()
+    packed.reserve(1)
+    let limit = std.u32.MAX.to_u64()
+    let ends = [0u64, limit, limit, limit + 1, limit + 1, limit * 2 + 3]
+    for n in ends { push_end(mut packed, n) }
+    assert packed.len() == ends.len() && packed.prefix.len() == 3
+    packed.reserve(8)
+    for i in 0..ends.len() { assert text_end(packed, i) == ends[i] }
+    let large = TextColumn.new()
+    large.reserve(4)
+    push_end(mut large, limit + 1)
+    assert large.len() == 1 && text_end(large, 0) == limit + 1
+}
+
+test "text views preserve UTF-8 across the compact offset boundary" {
+    let data = TextColumn { content: "\0雪𐐀", prefix: [0, 1], ends: [4, 4, 8] }
+    let words = ["", "\0", "雪", "", "𐐀"]
+    let ordinary = TextColumn.new()
+    let packed = TextColumn.new()
+    packed.reserve(2)
+    for word in words {
+        ordinary.push(word)
+        ordinary.reserve(3)
+        packed.push(word)
+    }
+    for i in 0..words.len() {
+        assert ordinary.at(i) == words[i]
+        assert packed.at(i) == words[i]
+        assert data.at(i) == words[i]
+    }
+}

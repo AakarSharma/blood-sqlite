@@ -31,32 +31,54 @@ pub fn IntegerColumn.at(data: IntegerColumn, index: u64) -> i64 {
     data.rest[index - data.narrow.len()]
 }
 
-/// Byte offsets into one UTF-8 buffer, with an implicit start at zero.
-/// Rows can contain empty strings, embedded NULs and multi-byte characters.
+/// UTF-8 byte offsets start at zero. Columns reserved before the first insert
+/// can keep a compact prefix. Once the buffer reaches 4 GiB, offsets need u64.
 pub struct TextColumn {
     priv content: str = "",
     priv ends: Vec<u64> = [],
+    priv prefix: Vec<u32> = [],
 }
 
 pub fn TextColumn.new() -> TextColumn { TextColumn {} }
-pub fn TextColumn.len(data: TextColumn) -> u64 { data.ends.len() }
-pub fn TextColumn.is_empty(data: TextColumn) -> bool { data.ends.is_empty() }
+pub fn TextColumn.len(data: TextColumn) -> u64 { data.ends.len() + data.prefix.len() }
+pub fn TextColumn.is_empty(data: TextColumn) -> bool { data.len() == 0 }
 
 pub fn TextColumn.reserve(mut data: TextColumn, count: u64) {
-    let width = if data.ends.is_empty() { 12 } else {
-        std.num.min(16, data.content.len() / data.ends.len() + 1)
+    let width = if data.is_empty() { 12 } else {
+        std.num.min(16, data.content.len() / data.len() + 1)
     }
-    data.ends.reserve(count)
+    if data.ends.is_empty() { data.prefix.reserve(count) }
+    else { data.ends.reserve(count) }
     std.text.reserve(mut data.content, count * width)
 }
 
+@inline(always)
+priv fn push_end(mut data: TextColumn, end: u64) {
+    if data.prefix.cap() != 0 && end <= std.u32.MAX.to_u64() { data.prefix.push(end.to_u32()) }
+    else { data.ends.push(end) }
+}
+
+@inline(always)
 pub fn TextColumn.push(mut data: TextColumn, text: str) {
     data.content.push(text)
-    data.ends.push(data.content.len())
+    push_end(mut data, data.content.len())
+}
+
+@inline(always)
+priv fn text_end(data: TextColumn, index: u64) -> u64 {
+    if index < data.prefix.len() { return data.prefix[index].to_u64() }
+    data.ends[index - data.prefix.len()]
+}
+
+@inline(never)
+priv fn packed_text(data: TextColumn, index: u64) -> view str from { data } {
+    let start = if index == 0 { 0 } else { text_end(data, index - 1) }
+    data.content[start..text_end(data, index)]
 }
 
 @inline(always)
 pub fn TextColumn.at(data: TextColumn, index: u64) -> view str from { data } {
+    if !data.prefix.is_empty() { return packed_text(data, index) }
     let start = if index == 0 { 0 } else { data.ends[index - 1] }
     data.content[start..data.ends[index]]
 }
