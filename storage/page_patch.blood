@@ -70,11 +70,15 @@ pub fn PageChanges.finish(mut changes: PageChanges, data: [u8], counter: u32) ->
 }
 
 @derive(Copy)
+priv struct ParentLink {
+    priv number: u64,
+    priv branch: u64,
+}
+
 priv struct PathEnd {
     priv number: u64,
     priv pos: u64,
-    priv parent: u64 = 0,
-    priv branch: u64 = 0,
+    priv parents: Vec<ParentLink> = [],
     priv found: bool = false,
 }
 
@@ -108,7 +112,7 @@ priv fn edit_leaf(changes: PageChanges, data: [u8], root: u64, index: bool, key:
         if node.leaf {
             path.pos = lo
             path.found = found
-            return .Some(path)
+            return .Some(move path)
         }
         // An index separator owns a row. Deleting it requires rebalancing.
         if found && index { return .None }
@@ -118,8 +122,7 @@ priv fn edit_leaf(changes: PageChanges, data: [u8], root: u64, index: bool, key:
             let .Some(left) = cell.u32_be() else { return .None }
             child = left.to_u64()
         }
-        path.parent = path.number
-        path.branch = lo
+        path.parents.push(ParentLink { number: path.number, branch: lo })
         path.number = child
     }
     .None
@@ -173,18 +176,50 @@ priv fn pack_page(stride: u64, page: [u8], node: Node, cells: [CellSpan], added:
     .Some(move out)
 }
 
-priv fn split_parent(
-    changes: PageChanges, data: [u8], path: PathEnd, index: bool, pivot: [u8],
-) -> Option<std.bytes.Bytes> fails { bloodsql.SqlError } {
-    let page = current_page(changes, data, path.parent)?
-    let node = read_node(page, path.parent, index)?
-    let cells = splice_cells(page, node, index, path.branch, false, pivot.len())?
-    let .Some(out) = pack_page(changes.stride, page, node, cells, pivot) else { return .None }
-    let right = if path.branch == node.count { 8 } else {
-        std.bytes.load_u16_be(out.view_of(), node.pointers + (path.branch + 1) * 2).to_u64()
+priv fn set_child(mut out: std.bytes.Bytes, node: Node, count: u64, branch: u64, child: u64) {
+    let at = if branch == count { 8 } else {
+        std.bytes.load_u16_be(out.view_of(), node.pointers + branch * 2).to_u64()
     }
-    out.put_u32_be(right, (changes.count + 1).to_u32())
-    .Some(move out)
+    out.put_u32_be(at, child.to_u32())
+}
+
+priv fn insert_separator(
+    mut changes: PageChanges, data: [u8], parents: [ParentLink], index: bool, pivot: [u8], sibling: u64,
+) -> bool fails { bloodsql.SqlError } {
+    let parent = parents[parents.len() - 1]
+    let page = current_page(changes, data, parent.number)?
+    let node = read_node(page, parent.number, index)?
+    let cells = splice_cells(page, node, index, parent.branch, false, pivot.len())?
+    let branch = parent.branch + 1
+    if pack_page(changes.stride, page, node, cells, pivot) is .Some(out) {
+        set_child(mut out, node, cells.len(), branch, sibling)
+        changes.count = sibling
+        stage_page(mut changes, parent.number, move out)
+        return true
+    }
+    if parents.len() == 1 || cells.len() < 3 { return false }
+
+    // Both kinds of interior page promote the middle key. Its left pointer
+    // becomes the left page's rightmost child, possibly the new sibling.
+    let mid = cells.len() / 2
+    let .Some(left) = pack_page(changes.stride, page, node, cells[..mid], pivot) else { return false }
+    let .Some(right) = pack_page(changes.stride, page, node, cells[mid + 1..], pivot) else { return false }
+    let center = cell_bytes(page, pivot, cells[mid])
+    left.put_u32_be(8, std.bytes.load_u32_be(center, 0))
+    if branch <= mid {
+        set_child(mut left, node, mid, branch, sibling)
+    } else {
+        set_child(mut right, node, cells.len() - mid - 1, branch - mid - 1, sibling)
+    }
+    let up = std.bytes.Bytes.new()
+    up.push_u32_be(parent.number.to_u32())
+    up.push_bytes(center[4..])
+    if !insert_separator(mut changes, data, parents[..parents.len() - 1], index, up.view_of(), sibling + 1)? {
+        return false
+    }
+    stage_page(mut changes, parent.number, move left)
+    stage_page(mut changes, sibling + 1, move right)
+    true
 }
 
 priv fn edit_cell(
@@ -196,12 +231,12 @@ priv fn edit_cell(
     let page = current_page(changes, data, path.number)?
     let node = read_node(page, path.number, index)?
     let cells = splice_cells(page, node, index, path.pos, remove, added.len())?
-    if cells.is_empty() && path.parent != 0 { return false }
+    if cells.is_empty() && !path.parents.is_empty() { return false }
     if pack_page(changes.stride, page, node, cells, added) is .Some(packed) {
         stage_page(mut changes, path.number, move packed)
         return true
     }
-    if path.parent == 0 || cells.len() < 3 { return false }
+    if path.parents.is_empty() || cells.len() < 3 { return false }
 
     // Table separators repeat the left maximum. An index promotes the middle
     // entry and removes it from both leaves.
@@ -218,10 +253,9 @@ priv fn edit_cell(
         let _ = varint(mut last)?
         push_varint(mut pivot, varint(mut last)?)
     }
-    let .Some(parent) = split_parent(changes, data, path, index, pivot.view_of())? else { return false }
-    changes.count += 1
-    stage_page(mut changes, changes.count, move right)
-    stage_page(mut changes, path.parent, move parent)
+    let sibling = changes.count + 1
+    if !insert_separator(mut changes, data, path.parents, index, pivot.view_of(), sibling)? { return false }
+    stage_page(mut changes, sibling, move right)
     stage_page(mut changes, path.number, move left)
     true
 }

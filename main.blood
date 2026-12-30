@@ -1,6 +1,6 @@
 namespace bloodsql
 
-priv const USAGE: str = "Usage: blood-sqlite [--interactive | --batch] [--header] [--sync full|fsync] [--readonly [--wal-snapshot WAL_PATH]] [--separator TEXT] [--nullvalue TEXT] [DATABASE [SQL]]\n\nDATABASE defaults to :memory:. Supply SQL as an argument or on stdin. A terminal starts the interactive shell.\nUse --readonly --wal-snapshot WAL_PATH MAIN_PATH only with an offline, matched pair.\nDefault --sync fsync syncs the file and directory. On macOS use --sync full to request hardware cache flushes as well.\nUse only offline copies of SQLite files. Writers replace the complete file on commit.\n"
+priv const USAGE: str = "Usage: blood-sqlite [--interactive | --batch] [--header] [--sync full|fsync] [--readonly [--wal-snapshot WAL_PATH]] [--separator TEXT] [--nullvalue TEXT] [DATABASE [SQL]]\n\nDATABASE defaults to :memory:. Supply SQL as an argument or on stdin. A terminal starts the interactive shell.\nUse --readonly --wal-snapshot WAL_PATH MAIN_PATH only with an offline, matched pair.\nDefault --sync fsync uses ordinary file and directory sync. On macOS use --sync full to request hardware cache flushes as well.\nUse offline copies only. Small edits can use a SQLite rollback journal. Other commits replace the file.\n"
 
 priv struct Options {
     priv fsync: bool = true,
