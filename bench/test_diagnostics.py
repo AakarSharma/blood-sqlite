@@ -33,25 +33,34 @@ class DiagnosticReports(unittest.TestCase):
     def test_published_flush_suites(self):
         summary = (ROOT / "README.md").read_text(encoding="utf-8")
         self.check_commit_summary(summary, "upstream-m4-pro.md", self.main)
-        for name, mode in (("fullsync", "fullfsync"), ("fsync", "fsync")):
+        starts = {self.main["started_at_utc"]}
+        previous = []
+        for name, mode, policy in (("fullsync", "fullfsync", "full"), ("fsync", "fsync", "fsync")):
             with self.subTest(mode=mode):
                 report = self.read_diagnostic(name, fullsync.markdown)
                 self.assertEqual(report["kind"], f"macos-{mode}-suite")
                 reference_args = ["-batch", "-bail", "-init", "/dev/null"]
                 if mode == "fullfsync":
                     reference_args += ["-cmd", "PRAGMA fullfsync=ON;"]
-                blood_args = ["--sync", "fsync"] if mode == "fsync" else []
                 self.assertEqual(report["reference_file_arguments"], reference_args + ["data.sqlite"])
-                self.assertEqual(report["candidate_file_arguments"], blood_args + ["data.sqlite"])
+                self.assertEqual(report["candidate_file_arguments"], ["--sync", policy, "data.sqlite"])
                 suite = report["benchmark"]
+                config = suite["config"]
+                self.assertEqual((config["measurement_pairs"], config["warmup_pairs"]), (20, 4))
                 self.assertEqual(suite["source"], self.main["source"])
-                self.assertNotEqual(suite["started_at_utc"], self.main["started_at_utc"])
+                self.assertNotIn(suite["started_at_utc"], starts)
+                starts.add(suite["started_at_utc"])
                 cli, steady = suite["sections"]
                 self.assertEqual(cli["engines"][0]["source_id"], steady["engines"][0]["source_id"])
+                recorded = []
                 for original, repeat in compare.checked_sections(self.main, suite):
                     self.assertEqual(original["engines"], repeat["engines"])
                     for case, other in zip(original["cases"], repeat["cases"]):
                         self.assertNotEqual(case["pairs"], other["pairs"])
+                        recorded.append(other["pairs"])
+                for first, second in zip(previous, recorded):
+                    self.assertNotEqual(first, second)
+                previous = recorded
                 self.check_commit_summary(summary, f"diagnostics/{name}-m4-pro.md", suite)
 
     def check_commit_summary(self, summary, path, suite):

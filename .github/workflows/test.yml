@@ -32,3 +32,8 @@ jobs:
           PATH="$ref:$PATH" make integration
           python3 bench/run.py --quick --rows 128 --runs 2 --warmups 1 \
             --reference "$ref/sqlite3" --sqlite-timer "$ref/sqlite_timer"
+          python3 bench/commits.py --smoke --runs 20 --warmups 2 \
+            --reference "$ref/sqlite3" --json build/commits.json > build/commits.md
+          python3 bench/commits.py --verify build/commits.json --live \
+            --reference "$ref/sqlite3" > build/checked.md
+          diff -u build/commits.md build/checked.md

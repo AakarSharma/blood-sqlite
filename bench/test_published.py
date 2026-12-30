@@ -45,8 +45,8 @@ class PublishedReportTests(unittest.TestCase):
             cli, steady = report["sections"]
             self.assertEqual(cli["engines"][0]["version"], version)
             self.assertEqual(report["config"]["row_counts"], [1000, 5000, 20000, 100000])
-            self.assertEqual(report["config"]["measurement_pairs"], 10)
-            self.assertEqual(report["config"]["warmup_pairs"], 2)
+            self.assertEqual(report["config"]["measurement_pairs"], 20)
+            self.assertEqual(report["config"]["warmup_pairs"], 4)
             self.assertEqual(len(cli["cases"]), 85)
             self.assertEqual(len(steady["cases"]), 72)
             self.assertEqual(
@@ -83,7 +83,8 @@ class PublishedReportTests(unittest.TestCase):
                     self.assertEqual(a[key], b[key], (a["name"], a["rows"], key))
 
     def test_published_tables_and_charts(self):
-        reports = sorted(Path(__file__).with_name("results").glob("*.json"))
+        root = Path(__file__).with_name("results")
+        reports = [root / f"{tag}-m4-pro.json" for tag in ("upstream", "apple", "homebrew")]
         self.assertTrue(reports, "Missing benchmark data")
         for filename in reports:
             with self.subTest(filename=filename.name):

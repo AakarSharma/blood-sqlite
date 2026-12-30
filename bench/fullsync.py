@@ -1,8 +1,10 @@
 """Repeat file writes or the complete macOS suite with a specified flush policy."""
 
 import argparse
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import platform
 import sys
@@ -23,14 +25,28 @@ class FullSyncSQLite(run.Engine):
         return [*command[:-1], "-cmd", "PRAGMA fullfsync=ON;", database]
 
 
-class FsyncBlood(run.Engine):
+@dataclass(frozen=True)
+class BloodSync(run.Engine):
+    policy: str = "fsync"
+
     def command(self, database, setup):
         if setup is not None:
             raise run.BenchmarkError("File sync comparison only supports CLI invocations")
         command = super().command(database, setup)
         if database == ":memory:":
             return command
-        return [*command[:-1], "--sync", "fsync", database]
+        return [*command[:-1], "--sync", self.policy, database]
+
+
+def policy_engines(mode, suite, ordinary, full, binary):
+    if mode == "fullfsync":
+        reference, policy = full, "full"
+    elif mode == "fsync":
+        reference, policy = ordinary, "fsync"
+    else:
+        raise run.BenchmarkError("Unknown file sync comparison")
+    label = "blood-sqlite" if suite else f"blood-sqlite-{policy}"
+    return reference, BloodSync(label, binary, policy=policy)
 
 
 def file_cases(scripts):
@@ -70,15 +86,10 @@ def measure(options):
                 options.timeout, "verify SQLite fullfsync",
             )
             run.assert_equal(expected, result.stdout, engine.label)
-    if options.mode == "fullfsync":
-        reference = full
-        candidate = run.Engine("blood-sqlite", binary)
-    else:
-        reference = ordinary
-        candidate = FsyncBlood("blood-sqlite" if options.suite else "blood-sqlite-fsync", binary)
-    engines = (reference, candidate)
+    engines = policy_engines(options.mode, options.suite, ordinary, full, binary)
     if options.suite:
         return measure_suite(options, engines)
+    reference, candidate = engines
     if run.file_hash(candidate.executable) == run.file_hash(reference.executable):
         raise run.BenchmarkError("Expected separate Blood and SQLite binaries")
     scripts = {n: create_database(n) for n in options.rows}
@@ -125,27 +136,36 @@ def measure(options):
 
 def markdown(report):
     complete = report["kind"].endswith("-suite")
+    sqlite_flags = ["-batch", "-bail", "-init", os.devnull]
     if report["kind"] in ("macos-fullfsync-file-writes", "macos-fullfsync-suite"):
         title = "full flushes"
-        reference, candidate = "SQLite fullfsync", "Blood"
-        scope = "file-backed SQLite" if complete else "SQLite"
+        reference, candidate = "SQLite fullfsync", "Blood full"
+        sqlite_flags.extend(["-cmd", "PRAGMA fullfsync=ON;"])
+        blood_policy = "full"
         policy = (
-            f"Each {scope} connection runs "
+            "File-backed SQLite connections run "
             "[`PRAGMA fullfsync=ON`](https://sqlite.org/pragma.html#pragma_fullfsync) "
-            "via `-cmd`, including that startup cost in the measurement. "
-            "Blood keeps its default synced replacement."
+            "via `-cmd`. CLI timings include that startup work. "
+            "File-backed Blood commands pass [`--sync full`](../../../docs/file-format.md#flush-policy) "
+            "to request `F_FULLFSYNC` with a fallback to `fsync`."
         )
     elif report["kind"] in ("macos-fsync-file-writes", "macos-fsync-suite"):
         title = "ordinary fsync"
         reference, candidate = "SQLite", "Blood fsync"
+        blood_policy = "fsync"
         policy = (
-            "SQLite keeps its default `fullfsync=OFF`. Blood runs with "
-            "[`--sync fsync`](../../../docs/file-format.md#flush-policy), requesting "
-            "ordinary fsync on both the staged file and its parent directory. "
-            "This mode gives up the extra drive-cache flush request of Blood's macOS default."
+            "SQLite keeps `fullfsync=OFF`. File-backed Blood commands explicitly repeat "
+            "the default policy with [`--sync fsync`](../../../docs/file-format.md#flush-policy), requesting "
+            "ordinary `fsync` on the staged file and its parent directory."
         )
     else:
         raise run.BenchmarkError("Unknown file sync comparison")
+    if complete:
+        arguments = report["reference_file_arguments"], report["candidate_file_arguments"]
+    else:
+        arguments = report["config"]["reference_arguments"], report["config"]["candidate_arguments"]
+    if arguments != (sqlite_flags + ["data.sqlite"], ["--sync", blood_policy, "data.sqlite"]):
+        raise run.BenchmarkError("Recorded file arguments differ from the requested flush policy")
     if complete:
         suite = report["benchmark"]
         cases = [case for section in suite["sections"] for case in section["cases"]]
@@ -201,8 +221,8 @@ def main():
     parser.add_argument("--candidate", default="build/blood-sqlite")
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--rows", nargs="+", type=int, default=[1000, 5000, 20000, 100000])
-    parser.add_argument("--runs", type=int, default=10)
-    parser.add_argument("--warmups", type=int, default=2)
+    parser.add_argument("--runs", type=int, default=20)
+    parser.add_argument("--warmups", type=int, default=4)
     parser.add_argument("--timeout", type=float, default=60.0)
     options = parser.parse_args()
     if not options.suite and (options.sqlite_timer or options.blood_compiler):
@@ -213,10 +233,11 @@ def main():
         parser.error("Use unique sizes ≥ 8, ≥ 2 runs, ≥ 0 warm-ups, positive timeout and a new JSON file")
     try:
         report = measure(options)
+        rendered = markdown(report)
         with options.json.open("x", encoding="utf-8") as stream:
             json.dump(report, stream, indent=2)
             stream.write("\n")
-        print(markdown(report), end="")
+        print(rendered, end="")
     except (OSError, run.BenchmarkError) as error:
         sys.exit(f"File benchmark failed — {error}")
 
