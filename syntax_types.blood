@@ -26,6 +26,8 @@ pub enum Stmt {
 
 pub enum Expr {
     Literal(Value),
+    Materialized(Value, Affinity),
+    InQuery(u64, Vec<Value>, Affinity),
     Column(str, str),
     Star(str),
     Param(u64),
@@ -49,7 +51,14 @@ pub struct AddColumn {
     pub sql: str,
 }
 
+pub struct ForeignDef {
+    pub columns: Vec<str>,
+    pub parent: str,
+    pub targets: Vec<str>,
+}
+
 pub struct TableDef {
+    pub foreign_keys: Vec<ForeignDef> = [],
     pub query: Option<Select> = .None,
     pub columns_end: u64 = 0,
     pub checks: Vec<CheckDef> = [],

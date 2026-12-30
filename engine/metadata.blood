@@ -91,7 +91,8 @@ priv fn read_pragma(catalog: Catalog, name: str, arg: str) -> Rows fails { SqlEr
             pragma_value(name, .Text("ok"))
         },
         "encoding" if arg.is_empty() => pragma_value(name, .Text("UTF-8")),
-        "foreign_keys" if arg.is_empty() => pragma_value(name, .Int(0)),
+        "foreign_key_list" => foreign_key_list(catalog.tables, arg),
+        "foreign_key_check" => foreign_key_check(catalog.tables, arg)?,
         _ => fail error("unsupported pragma: $name"),
     }
 }

@@ -89,8 +89,7 @@ priv fn expression_query(mut p: Parser, mode: SubqueryMode, lhs: u64) -> u64 fai
     let args: Vec<u64> = if lhs == NONE { [] } else { [lhs] }
     let target = add_expr(mut p, .Call("\0subquery", args, false))?
     p.subqueries.push(Subquery { mode, lhs, target, body })
-    // A scalar result is an expression even if it later becomes an integer in ORDER BY.
-    if mode == .In { target } else { add_expr(mut p, .Unary("+", target))? }
+    target
 }
 
 priv fn values_query(mut p: Parser) -> Select fails { SqlError } {

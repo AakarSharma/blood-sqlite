@@ -134,7 +134,9 @@ test "SQL malformed input fails cleanly" {
         "create index x on t(a, b desc)", "create table t(a integer primary key desc)",
         "create table t(id int check(id > ?))", "create table t(a default current_timestamp)",
         "create index x on t(a collate nocase)", "create table t(id int, primary key(id desc))",
-        "select 1 union distinct select 2", "select ?32767", "create table t(a int references x)",
+        "select 1 union distinct select 2", "select ?32767", "create table t(a int references x(a,b))",
+        "create table t(a int references p(id) on delete cascade)",
+        "create table t(a int references p(id) deferrable initially deferred)",
     ]
     for sql in cases { assert invalid_sql(sql) }
     assert invalid_sql("select ")
@@ -192,4 +194,13 @@ test "SQL negation distinguishes minimum integer from hexadecimal overflow" {
     if s[0].exprs[1] is .Literal(.Int(i)) { assert i == std.i64.MIN } else { assert false }
     assert s[0].exprs[3] is .Unary("-", 2)
     assert parse("select -(0x8000000000000000+0), -(-9223372036854775808)")?.len() == 1
+}
+
+test "column and table references are preserved in declaration order" {
+    let stmts = parse("CREATE TABLE c(id INTEGER PRIMARY KEY, p INT REFERENCES parent NOT NULL,
+        k TEXT, FOREIGN KEY(k, p) REFERENCES other(code, id) ON DELETE NO ACTION ON UPDATE NO ACTION NOT DEFERRABLE)")?
+    let .CreateTable(def) = stmts[0].kind else { fail error("expected table") }
+    assert def.columns[1].not_null && def.foreign_keys.len() == 2
+    assert def.foreign_keys[0].columns == ["p"] && def.foreign_keys[0].targets.is_empty()
+    assert def.foreign_keys[1].columns == ["k", "p"] && def.foreign_keys[1].targets == ["code", "id"]
 }

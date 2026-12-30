@@ -58,6 +58,21 @@ priv fn in_list(p: Program, frame: Frame, lhs: u64, ids: [u64]) -> Value fails {
     if missing { .Null } else { .Int(0) }
 }
 
+priv fn in_query(p: Program, frame: Frame, lhs: u64, values: [Value], kind: Affinity) -> Value fails { SqlError } {
+    if values.is_empty() { return .Int(0) }
+    let a = evaluate(p, frame, lhs)?
+    if a is .Null { return .Null }
+    let missing = false
+    for value in values {
+        if value is .Null {
+            missing = true
+        } else if with_affinity(a, p.slots[lhs].affinity, value, kind) == .Equal {
+            return .Int(1)
+        }
+    }
+    if missing { .Null } else { .Int(0) }
+}
+
 priv fn case_value(p: Program, frame: Frame, base: u64, pairs: [u64], fallback: u64) -> Value fails { SqlError } {
     let target = evaluate(p, frame, base)?
     let i: u64 = 0
@@ -78,7 +93,8 @@ priv fn evaluate(p: Program, frame: Frame, id: u64) -> Value fails { SqlError } 
     let slot = p.slots[id]
     if slot.aggregate != NONE { return frame.totals[slot.aggregate].clone() }
     match p.exprs[id] {
-        .Literal(v) => v.clone(),
+        .Literal(v) | .Materialized(v, _) => v.clone(),
+        .InQuery(a, values, kind) => in_query(p, frame, a, values, kind)?,
         .Param(n) => if n < p.params.len() { p.params[n].clone() } else { .Null },
         .Column(_, _) => if slot.alias != NONE { evaluate(p, frame, slot.alias)? } else {
             read_column(p, frame, slot.source, slot.column)

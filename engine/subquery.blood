@@ -2,23 +2,21 @@ namespace bloodsql
 
 priv fn store_subquery(mut exprs: Vec<Expr>, sub: Subquery, move rows: Rows) fails { SqlError } {
     if sub.mode == .Exists {
-        exprs[sub.target] = .Literal(boolean(!rows.data.is_empty()))
+        exprs[sub.target] = .Materialized(boolean(!rows.data.is_empty()), .None)
         return
     }
     if rows.columns.len() != 1 { fail error("subquery must return exactly one column") }
+    let kind = rows.affinities[0]
     if sub.mode == .Scalar {
         let value = if rows.data.is_empty() { Value.Null } else { rows.data[0][0].clone() }
-        exprs[sub.target] = .Literal(move value)
+        exprs[sub.target] = .Materialized(move value, kind)
         return
     }
-    // Append literals so every id already held by the outer query remains stable.
-    let ids: Vec<u64> = Vec.with_capacity(rows.data.len())
+    let values: Vec<Value> = Vec.with_capacity(rows.data.len())
     for row in move rows.data {
-        ids.push(exprs.len())
-        let value = row.pop() catch { NotFound => fail error("empty subquery row") }
-        exprs.push(.Literal(move value))
+        values.push(row.pop() catch { NotFound => fail error("empty subquery row") })
     }
-    exprs[sub.target] = .In(sub.lhs, move ids)
+    exprs[sub.target] = .InQuery(sub.lhs, move values, kind)
 }
 
 priv fn select_resolved(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select) -> Rows fails { SqlError } {

@@ -1,0 +1,270 @@
+namespace bloodsql
+
+priv fn foreign_key_list(tables: [Relation], name: str) -> Rows {
+    let out = Rows { columns: ["id", "seq", "table", "from", "to", "on_update", "on_delete", "match"] }
+    let child = table_number(tables, name) ?? NONE
+    if child == NONE { return out }
+    let t = tables[child]
+    for id in 0..t.foreign_keys.len() {
+        let fk = t.foreign_keys[t.foreign_keys.len() - 1 - id]
+        for i in 0..fk.columns.len() {
+            let target = if fk.targets.is_empty() { Value.Null } else { Value.Text(fk.targets[i].clone()) }
+            out.data.push([
+                .Int(id.to_i64()), .Int(i.to_i64()), .Text(fk.parent.clone()),
+                .Text(t.fields[fk.columns[i]].name.clone()), move target,
+                .Text("NO ACTION"), .Text("NO ACTION"), .Text("NONE"),
+            ])
+        }
+    }
+    out
+}
+
+// Child columns follow the parent index order, which may differ from REFERENCES.
+priv struct ForeignProbe {
+    priv child: u64,
+    priv parent: u64,
+    priv index: u64 = NONE,
+    priv skip_upsert: bool = false,
+    priv columns: Vec<u64>,
+}
+
+priv fn parent_columns(parent: Relation, fk: ForeignKey) -> Vec<u64> {
+    let ids = Vec.filled<u64>(fk.columns.len(), NONE)
+    if fk.targets.is_empty() {
+        for i in 0..parent.fields.len() {
+            let which = parent.fields[i].primary
+            if which > ids.len() { return [] }
+            if which != 0 { ids[which - 1] = i }
+        }
+    } else {
+        if fk.targets.len() != ids.len() { return [] }
+        for i in 0..ids.len() { ids[i] = field_number(parent, fk.targets[i]) }
+    }
+    if ids.contains(NONE) { return [] }
+    ids
+}
+
+priv fn foreign_probe(tables: [Relation], child: u64, fk: ForeignKey) -> ForeignProbe fails { SqlError } {
+    let parent = table_number(tables, fk.parent) ?? NONE
+    if parent == NONE { return ForeignProbe { child, parent, columns: fk.columns.clone() } }
+    let t = tables[parent]
+    let ids = parent_columns(t, fk)
+    if ids.len() == 1 && ids[0] == t.rowid_column {
+        return ForeignProbe { child, parent, columns: fk.columns.clone() }
+    }
+    for index in 0..t.indexes.len() {
+        let idx = t.indexes[index]
+        if !idx.unique || idx.columns.len() != ids.len() { continue }
+        let columns: Vec<u64> = []
+        for col in idx.columns {
+            for i in 0..ids.len() {
+                if ids[i] == col { columns.push(fk.columns[i]); break }
+            }
+        }
+        if columns.len() == ids.len() { return ForeignProbe { child, parent, index, columns } }
+    }
+    fail error("foreign key mismatch - \"${tables[child].name}\" referencing \"${fk.parent}\"")
+}
+
+priv fn parent_field(t: Relation, index: u64, i: u64) -> u64 {
+    if index == NONE { t.rowid_column } else { t.indexes[index].columns[i] }
+}
+
+priv fn reference_values(parent: Relation, probe: ForeignProbe, row: storage.Row) -> Vec<Value> {
+    let key = Vec.with_capacity<Value>(probe.columns.len())
+    for i in 0..probe.columns.len() {
+        let v = row.values[probe.columns[i]]
+        if v is .Null { return [] }
+        let a = parent.fields[parent_field(parent, probe.index, i)].affinity
+        key.push(apply_affinity(v.clone(), if numeric_affinity(a) { .Numeric } else { a }))
+    }
+    key
+}
+
+priv fn contains_key(entries: [Vec<Value>], key: [Value]) -> bool {
+    let at = index_bound(entries, key, false)
+    at < entries.len() && compare_prefix(entries[at], key) == .Equal
+}
+
+priv fn parent_exists(parent: Relation, index: u64, key: [Value]) -> bool {
+    if index != NONE { return contains_key(parent.indexes[index].entries, key) }
+    let id = to_integer(key[0])
+    if compare(.Int(id), key[0]) != .Equal { return false }
+    let at = locate(parent.rows, id)
+    at < parent.rows.len() && parent.rows[at].rowid == id
+}
+
+priv fn foreign_violation(tables: [Relation], probe: ForeignProbe, row: storage.Row) -> bool {
+    if probe.parent == NONE { return !probe.columns.any({ i => row.values[i] is .Null }) }
+    let parent = tables[probe.parent]
+    let key = reference_values(parent, probe, row)
+    !key.is_empty() && !parent_exists(parent, probe.index, key)
+}
+
+priv fn foreign_key_check(tables: [Relation], name: str) -> Rows fails { SqlError } {
+    let out = Rows { columns: ["table", "rowid", "parent", "fkid"] }
+    let requested = if name.is_empty() { NONE } else { table_number(tables, name)? }
+    for n in 0..tables.len() {
+        let child = tables.len() - 1 - n
+        if requested != NONE && child != requested { continue }
+        let t = tables[child]
+        if t.foreign_keys.is_empty() { continue }
+        let probes: Vec<ForeignProbe> = []
+        for id in 0..t.foreign_keys.len() {
+            probes.push(foreign_probe(tables, child, t.foreign_keys[t.foreign_keys.len() - 1 - id])?)
+        }
+        for row in t.rows {
+            for id in 0..probes.len() {
+                if foreign_violation(tables, probes[id], row) {
+                    let fk = t.foreign_keys[t.foreign_keys.len() - 1 - id]
+                    out.data.push([.Text(t.name.clone()), .Int(row.rowid), .Text(fk.parent.clone()), .Int(id.to_i64())])
+                }
+            }
+        }
+    }
+    out
+}
+
+priv struct ForeignBaseline {
+    priv outgoing: Vec<ForeignProbe> = [],
+    priv incoming: Vec<ForeignProbe> = [],
+}
+
+priv fn touches_reference(child: Relation, fk: ForeignKey, names: [str]) -> bool {
+    for name in names {
+        let column = column_number(child, name) ?? NONE
+        if fk.columns.contains(column) { return true }
+    }
+    false
+}
+
+priv fn touches_parent(parent: Relation, fk: ForeignKey, names: [str]) -> bool {
+    for name in names {
+        let column = column_number(parent, name) ?? NONE
+        if column == NONE { continue }
+        if fk.targets.is_empty() {
+            if parent.fields[column].primary != 0 { return true }
+        } else if fk.targets.any({ target => same_name(target, parent.fields[column].name) }) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn before_foreign_write(tables: [Relation], stmt: Statement) -> ForeignBaseline fails { SqlError } {
+    let name = match stmt.kind {
+        .Insert(ins) => ins.table,
+        .Update(upd) => upd.table,
+        .Delete(del) => del.table,
+        .Drop("table", name, _) => name,
+        _ => return ForeignBaseline {},
+    }
+    let id = table_number(tables, name) ?? NONE
+    let before = ForeignBaseline {}
+    if id == NONE { return before }
+    let target = tables[id]
+    let drop = stmt.kind is .Drop(_, _, _)
+    if !drop {
+        for fk in target.foreign_keys {
+            if stmt.kind is .Update(upd) && !touches_reference(target, fk, upd.columns) { continue }
+            let probe = foreign_probe(tables, id, fk)?
+            if probe.parent == NONE { fail error("no such table: main.${fk.parent}") }
+            if stmt.kind is .Insert(ins) && !ins.upserts.is_empty() && ins.conflict != "replace" {
+                probe.skip_upsert = !ins.upserts.any({ u => touches_reference(target, fk, u.columns) })
+            }
+            if !(stmt.kind is .Delete(_)) { before.outgoing.push(move probe) }
+        }
+    }
+    for child in 0..tables.len() {
+        if drop && child == id { continue }
+        for fk in tables[child].foreign_keys {
+            if !same_name(fk.parent, target.name) { continue }
+            if stmt.kind is .Update(upd) && !touches_parent(target, fk, upd.columns) { continue }
+            if stmt.kind is .Insert(ins) && ins.conflict != "replace" &&
+                !ins.upserts.any({ u => touches_parent(target, fk, u.columns) }) { continue }
+            if drop {
+                // SQLite ignores mismatched definitions during the implicit DELETE of DROP TABLE.
+                let resolved: Option<ForeignProbe> = try foreign_probe(tables, child, fk)
+                let .Some(probe) = resolved else { continue }
+                before.incoming.push(move probe)
+            } else {
+                before.incoming.push(foreign_probe(tables, child, fk)?)
+            }
+        }
+    }
+    before
+}
+
+priv fn check_written_references(tables: [Relation], probe: ForeignProbe, edits: [Undo]) fails { SqlError } {
+    let rows = tables[probe.child].rows
+    for i in 0..edits.len() {
+        let at = match edits[i] {
+            .Inserted(id) => {
+                if probe.skip_upsert && i > 0 && edits[i - 1] is .Removed(_) { continue }
+                let pos = locate(rows, id)
+                if pos == rows.len() || rows[pos].rowid != id { continue }
+                pos
+            },
+            .Replaced(pos, _) => pos,
+            _ => continue,
+        }
+        if foreign_violation(tables, probe, rows[at]) { fail error("FOREIGN KEY constraint failed") }
+    }
+}
+
+priv fn record_removed_key(
+    parent: Relation, probe: ForeignProbe, old: storage.Row, mut removed: Vec<Vec<Value>>,
+) {
+    let key = Vec.with_capacity<Value>(probe.columns.len())
+    for i in 0..probe.columns.len() {
+        let value = old.values[parent_field(parent, probe.index, i)]
+        if value is .Null { return }
+        key.push(value.clone())
+    }
+    if !parent_exists(parent, probe.index, key) { removed.push(move key) }
+}
+
+priv fn check_removed_keys(tables: [Relation], probe: ForeignProbe, revision: Revision) fails { SqlError } {
+    if revision is .DroppedTable(id, parent) {
+        let child = if id < probe.child { probe.child - 1 } else { probe.child }
+        for row in tables[child].rows {
+            let key = reference_values(parent, probe, row)
+            if !key.is_empty() && parent_exists(parent, probe.index, key) {
+                fail error("FOREIGN KEY constraint failed")
+            }
+        }
+        return
+    }
+    let parent = tables[probe.parent]
+    let removed: Vec<Vec<Value>> = []
+    match revision {
+        .Rows(_, edits) => {
+            let inserted = Set.new<i64>()
+            for edit in edits {
+                match edit {
+                    .Inserted(id) => { let _ = inserted.insert(id) },
+                    .Removed(row) if !inserted.contains(row.rowid) => record_removed_key(parent, probe, row, mut removed),
+                    .Replaced(_, row) => record_removed_key(parent, probe, row, mut removed),
+                    _ => {},
+                }
+            }
+        },
+        .Deleted(_, rows) => {
+            for row in rows { record_removed_key(parent, probe, row, mut removed) }
+        },
+        _ => return,
+    }
+    if removed.is_empty() { return }
+    removed.sort_unstable_by { a, b => compare_prefix(a, b) }
+    for row in tables[probe.child].rows {
+        let key = reference_values(parent, probe, row)
+        if !key.is_empty() && contains_key(removed, key) { fail error("FOREIGN KEY constraint failed") }
+    }
+}
+
+priv fn check_foreign_write(tables: [Relation], before: ForeignBaseline, revision: Revision) fails { SqlError } {
+    if revision is .Rows(_, edits) {
+        for probe in before.outgoing { check_written_references(tables, probe, edits)? }
+    }
+    for probe in before.incoming { check_removed_keys(tables, probe, revision)? }
+}

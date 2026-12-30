@@ -31,3 +31,41 @@ test "correlation and subqueries in write expressions fail before mutation" {
     assert invalid_sql("create table t(a default ((select 1)))")
     assert invalid_sql("insert into t values ((select 1))")
 }
+
+test "scalar subqueries keep comparison affinity without casting the stored value" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(i INT, s TEXT, b BLOB);
+        INSERT INTO t VALUES(1,'1',1),('bad','x',x'31'),(NULL,NULL,NULL)")?
+    let values = batch(mut db, "SELECT '01'=(SELECT i FROM t WHERE rowid=1),
+        (SELECT s FROM t WHERE rowid=1)=1,
+        (SELECT +i FROM t WHERE rowid=1)='1',
+        (SELECT i FROM t WHERE rowid=2),
+        (SELECT b FROM t WHERE rowid=2),
+        (SELECT i FROM t WHERE 0) IS NULL,
+        NULL IS (SELECT s FROM t WHERE rowid=3)")?
+    assert values.data == [[.Int(1), .Int(1), .Int(0), .Text("bad"), .Blob([49]), .Int(1), .Int(1)]]
+    let _ = batch(mut db, "CREATE TABLE projected AS SELECT (SELECT i FROM t WHERE 0) AS i")?
+    assert batch(mut db, "PRAGMA table_info(projected)")?.data[0][2] == .Text("INT")
+}
+
+test "membership uses the query column type and distinguishes scalar lists" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(i INT, s TEXT);
+        INSERT INTO t VALUES(1,'1'),(2,'2'),(NULL,NULL)")?
+    let values = batch(mut db, "SELECT
+        '01' IN (SELECT i FROM t),
+        1 IN (SELECT s FROM t),
+        '02' IN (((SELECT i FROM t))),
+        '1' IN ((SELECT i FROM t WHERE rowid=1), 3),
+        '1' IN (CAST(1 AS INT)),
+        '2' NOT IN (SELECT i FROM t),
+        '3' IN (SELECT i FROM t),
+        NULL IN ((SELECT i FROM t WHERE 0)),
+        NULL NOT IN (SELECT s FROM t WHERE 0),
+        NULL IN (SELECT i FROM t),
+        1 IN (EXISTS(SELECT i FROM t))")?
+    assert values.data == [[.Int(1), .Int(1), .Int(1), .Int(0), .Int(0), .Int(0), .Null, .Int(0), .Int(1), .Null, .Int(1)]]
+    let rows = batch(mut db, "WITH q(x) AS (SELECT i FROM t)
+        SELECT s FROM t WHERE s IN (SELECT x FROM q) ORDER BY s")?
+    assert rows.data == [[.Text("1")], [.Text("2")]]
+}

@@ -31,15 +31,29 @@ The query returns `Total | 27`, `East | 15` and `West | 12`, in that order.
 
 | Family | Supported forms |
 | --- | --- |
-| Schema | `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, `DROP TABLE`, `DROP INDEX`. Creation accepts `IF NOT EXISTS` and removal accepts `IF EXISTS`. |
+| Schema | `CREATE TABLE`, `CREATE TABLE ... AS query`, `ALTER TABLE ... ADD [COLUMN]`, `CREATE [UNIQUE] INDEX`, `DROP TABLE`, `DROP INDEX`. Creation accepts `IF NOT EXISTS` and removal accepts `IF EXISTS`. |
 | Constraints | Column and table `PRIMARY KEY`, `UNIQUE` and `CHECK`, column `NOT NULL`, `DEFAULT` literals and parenthesized constant expressions. `INTEGER PRIMARY KEY` aliases the rowid and accepts `AUTOINCREMENT`. |
 | Inserts | `INSERT [OR ABORT\|IGNORE\|REPLACE] INTO` with optional column names, followed by one or more `VALUES` rows, `DEFAULT VALUES` or a query. `REPLACE INTO` is a shorthand. |
 | Other writes | `UPDATE table SET column = expression [, ...] [WHERE expression]` and `DELETE FROM table [WHERE expression]`. |
-| Transactions | `BEGIN`, `COMMIT` or `END`, `ROLLBACK`, `SAVEPOINT name`, `RELEASE [SAVEPOINT] name`, `ROLLBACK TO [SAVEPOINT] name`. The three `BEGIN` modes all use the same local snapshot mechanism. |
+| Transactions | `BEGIN`, `COMMIT` or `END`, `ROLLBACK`, `SAVEPOINT name`, `RELEASE [SAVEPOINT] name`, `ROLLBACK TO [SAVEPOINT] name`. All three `BEGIN` modes use the same in-memory undo journal. |
 | Plans | `EXPLAIN QUERY PLAN` or `EXPLAIN` on a simple SELECT returns the engine's scan and sort plan. |
-| Metadata | `PRAGMA table_info(table)`, `index_list(table)`, `index_info(index)`, `encoding`, `foreign_keys`, `integrity_check`, `quick_check`, `user_version` and `application_id`. The latter two also accept assignment. See the file guide for the scope of integrity checks. |
+| Metadata | `PRAGMA table_info(table)`, `index_list(table)`, `index_info(index)`, `encoding`, `schema_version`, `page_size`, `auto_vacuum`, `foreign_keys`, `foreign_key_list(table)`, `foreign_key_check`, `integrity_check`, `quick_check`, `user_version` and `application_id`. The connection flag `foreign_keys` and the two ID fields `user_version` and `application_id` accept assignment. See the file guide for the scope of integrity checks. |
 
 In an ordinary table, a column may have no declared type, a simple name such as INTEGER, REAL, TEXT, BLOB or NUMERIC, or a multiword or sized type such as `DOUBLE PRECISION` or `DECIMAL(10,2)`. SQLite affinity rules govern conversions. Index keys are ascending column lists with binary comparison.
+
+## Adding columns and copying query results
+
+```sql
+ALTER TABLE orders ADD COLUMN state TEXT NOT NULL DEFAULT 'open'
+  CHECK (state IN ('open', 'closed'));
+CREATE TABLE open_orders AS
+  SELECT id, region, CAST(amount AS REAL) AS amount
+  FROM orders WHERE state = 'open' ORDER BY id;
+```
+
+`ADD COLUMN` validates the new schema against existing rows and gives them the default value, or NULL if no default was supplied. A populated table requires a literal default for any new non-null column. Parenthesized arithmetic and function defaults require an empty table. The new column cannot be a primary key or have a UNIQUE constraint. Existing indexes, table constraints and STRICT typing remain in effect. Rolling back the change restores the old definition and row widths.
+
+`CREATE TABLE ... AS` creates an ordinary table from a SELECT, WITH query or VALUES list. The rows get consecutive rowids starting at 1 in result order. The new table takes its column names from the result, adding numeric suffixes to repeated names. Aliases make these names predictable. Source columns and CAST expressions provide declared types even when a query returns no rows. The possible declarations are `INT`, `REAL`, `NUM`, `TEXT` or no type. Keys, constraints, indexes and defaults stay with the original table.
 
 ## Data validation
 
@@ -60,6 +74,10 @@ The result keeps `'004'` as text. In a STRICT table each column must have one of
 A CHECK expression can reference multiple columns or the rowid. Give a constraint a name with `CONSTRAINT name CHECK (...)` to identify it in errors. The expression fails for numeric zero and passes for a nonzero value or NULL. Add `NOT NULL` if missing data must fail. `INSERT OR IGNORE` skips rows rejected by CHECK. `REPLACE` cannot bypass a failed CHECK.
 
 CHECK expressions support ordinary operators and deterministic scalar functions. Parameters, subqueries, aggregates and connection-dependent functions such as `changes()` are unsupported. The engine resolves each expression against the complete schema, so a column constraint can reference columns declared later.
+
+## Foreign keys
+
+Inline `REFERENCES` and table-level `FOREIGN KEY` declarations support immediate `NO ACTION` checks. Enable them with `PRAGMA foreign_keys = ON` before opening the transaction. The setting defaults to off for each connection. Read the [foreign key guide](foreign-keys.md) for parent-key matching, inspection and limitations.
 
 ## Conflicts and returned rows
 
@@ -107,7 +125,8 @@ select-core =
 - Compound operators evaluate left to right. Each arm must have the same width. `UNION ALL` preserves duplicates. The other operators compare whole rows and treat two NULLs as equal. A final compound `ORDER BY` takes output names or one-based positions.
 - Declare CTEs before referencing them. CTEs and subqueries in `FROM` are materialized in memory. A CTE shadows a physical table of the same name. Use `main.table_name` to read the physical table. The engine supports plans only for simple SELECTs.
 - An uncorrelated scalar query in parentheses returns the first row of its single column, or NULL for an empty result. `IN (query)` also requires a single column. `EXISTS (query)` tests whether there is any row. These forms work inside SELECT expressions, including the query in `INSERT ... SELECT`. They are unsupported in update assignments, standalone insert tuples and column defaults.
-- The engine materializes uncorrelated subqueries before evaluating the outer query. An inner expression can therefore raise an error even when an outer conditional would have skipped it. Materialized values retain their storage classes. The engine currently drops the declared affinity of the original column at these query boundaries, which can affect comparisons between numbers and strings.
+- The engine materializes uncorrelated subqueries before evaluating the outer query. An inner expression can therefore raise an error even when an outer conditional would have skipped it.
+- CTEs, derived tables, scalar subqueries and `IN (query)` retain the affinity of projected columns and casts. This affects comparisons while preserving each value's storage class. For example, `'01' IN (SELECT CAST(1 AS INT))` returns 1. In an ordinary expression list the right-hand terms have no affinity, so `'01' IN (CAST(1 AS INT))` returns 0. Use explicit casts for mixed-type compound queries when the output type matters.
 - `VALUES` creates a table with columns named `column1`, `column2` and so on. To sort or limit it, wrap it in a SELECT, for example `SELECT * FROM (VALUES (2), (1)) ORDER BY 1`.
 
 ## Recursive CTEs
@@ -138,6 +157,12 @@ From strongest to weakest, the precedence levels are unary `+ - ~`, concatenatio
 | Text and binary | `length`, `octet_length`, `substr`, `substring`, `instr`, `replace`, `trim`, `ltrim`, `rtrim`, `upper`, `lower`, `char`, `unicode`, `concat`, `concat_ws`, `like`, `glob`, `hex`, `unhex`, `zeroblob`, `quote` |
 | Conditional and metadata | `coalesce`, `ifnull`, `nullif`, `iif`, `if`, `typeof`, `changes`, `total_changes`, `last_insert_rowid` |
 
+## Evaluation differences
+
+- The engine materializes the entire source of `INSERT ... SELECT` before writing rows. A source query using `last_insert_rowid()` can see a different value from SQLite, which can interleave reads and inserts.
+- With an existing maximum 64-bit rowid and no AUTOINCREMENT, automatic key allocation picks the first unused positive key. SQLite may choose a different available key.
+- Ordering without an explicit `ORDER BY`, physical page numbers after repacking and the order of errors when a statement has multiple problems can differ.
+
 ## Parsing and limits
 
 `prepare_next(sql, mut offset)` advances a byte cursor by one statement. Execute it with `db.execute(prepared, params)`. A semicolon separates statements and is optional at the end. A quoted or commented semicolon does not split the script. A subsequent syntax error can therefore occur after an earlier statement has executed.
@@ -146,4 +171,4 @@ Bind slots are one-based in SQL and zero-based in the Blood parameter array. `?N
 
 The parser limits expressions to 96 levels, nested queries to 24 levels, compound queries to 500 terms and parameters to 32,766 slots. The binder limits a join to 64 sources.
 
-The subset excludes `ALTER TABLE`, views, triggers, foreign keys, generated columns, descending or expression indexes, custom collations, `WITHOUT ROWID`, window functions, correlated subqueries and `ATTACH`. Time-dependent defaults are unsupported.
+The subset excludes column removal, table and column renaming, views, triggers, cascading or deferred foreign keys, generated columns, descending or expression indexes, custom collations, `WITHOUT ROWID`, window functions, correlated subqueries and `ATTACH`. Time-dependent defaults are unsupported.

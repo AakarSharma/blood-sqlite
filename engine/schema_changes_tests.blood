@@ -35,7 +35,7 @@ test "ADD COLUMN validates all old rows and leaves schema and data unchanged aft
         "ALTER TABLE t ADD A INT",
         "ALTER TABLE t ADD b INT PRIMARY KEY",
         "ALTER TABLE t ADD b INT UNIQUE",
-        "ALTER TABLE t ADD b INT REFERENCES t(a)",
+        "ALTER TABLE t ADD b INT REFERENCES t(a) ON DELETE CASCADE",
         "ALTER TABLE t ADD b INT GENERATED ALWAYS AS (a+1)",
         "ALTER TABLE t ADD CHECK(a>1)",
         "ALTER TABLE t DROP COLUMN a",
@@ -114,4 +114,55 @@ test "CREATE TABLE AS binds parameters and validates an empty projection without
     let stmt = definition("CREATE TABLE fake AS SELECT 1")?
     let .CreateTable(def) = stmt.kind else { fail error("expected CREATE TABLE") }
     assert (try new_table(def, stmt.exprs, stmt.sql)).is_err()
+}
+
+test "compound query affinities support mixed typed columns empty results and CTE comparisons" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE src(i INTEGER, r REAL, s TEXT);
+        INSERT INTO src VALUES(1, 1.0, 1);
+        CREATE TABLE mixed AS
+          SELECT 0 AS a, i AS b, i AS c, CAST(1 AS REAL) AS d FROM src
+          UNION ALL SELECT r, r, s, i FROM src;
+        CREATE TABLE empty AS SELECT NULL AS n UNION ALL SELECT r FROM src LIMIT 0")?
+    assert batch(mut db, "PRAGMA table_info(empty)")?.data[0][2] == .Text("REAL")
+    let info = batch(mut db, "PRAGMA table_info(mixed)")?
+    assert info.data[0][2] == .Text("REAL") && info.data[1][2] == .Text("INT")
+    assert info.data[2][2] == .Text("") && info.data[3][2] == .Text("NUM")
+    assert batch(mut db, "SELECT * FROM mixed ORDER BY rowid")?.data == [
+        [.Real(0.0), .Int(1), .Int(1), .Real(1.0)],
+        [.Real(1.0), .Int(1), .Text("1"), .Int(1)],
+    ]
+    let query = "WITH c(v) AS (SELECT i FROM src)
+        SELECT v = '1', 1 = s, calc = '1' FROM c, (SELECT s, i+0 AS calc FROM src)"
+    assert batch(mut db, query)?.data == [[.Int(1), .Int(1), .Int(0)]]
+}
+
+test "ALTER ADD REFERENCES obeys connection settings and rolls back the definition" {
+    let db = Database.new()
+    let _ = batch(mut db, "PRAGMA foreign_keys=ON; CREATE TABLE p(id INTEGER PRIMARY KEY);
+        CREATE TABLE c(id INTEGER PRIMARY KEY); INSERT INTO c VALUES(1); BEGIN")?
+    assert (try batch(mut db, "ALTER TABLE c ADD parent INT REFERENCES p DEFAULT 2")).is_err()
+    let _ = batch(mut db, "ALTER TABLE c ADD parent INT REFERENCES p")?
+    assert batch(mut db, "PRAGMA foreign_key_list(c)")?.data.len() == 1
+    assert (try batch(mut db, "UPDATE c SET parent=1")).is_err()
+    assert batch(mut db, "SELECT * FROM c")?.data == [[.Int(1), .Null]]
+    let _ = batch(mut db, "ROLLBACK")?
+    assert batch(mut db, "PRAGMA foreign_key_list(c)")?.data.is_empty()
+    assert batch(mut db, "SELECT * FROM c")?.data == [[.Int(1)]]
+}
+
+test "an invalid multirow foreign key update restores nonunique indexes and identity counters" {
+    let db = Database.new()
+    let _ = batch(mut db, "PRAGMA foreign_keys=ON;
+        CREATE TABLE p(id INTEGER PRIMARY KEY); INSERT INTO p VALUES(1),(2);
+        CREATE TABLE c(id INTEGER PRIMARY KEY AUTOINCREMENT,pid INT REFERENCES p);
+        CREATE INDEX ci ON c(pid);
+        WITH RECURSIVE i(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM i WHERE n<40)
+        INSERT INTO c(pid) SELECT 1 FROM i; BEGIN")?
+    assert (try batch(mut db, "INSERT INTO c(pid) VALUES(2),(3)")).is_err()
+    assert (try batch(mut db, "UPDATE c SET pid=CASE WHEN id=20 THEN 3 ELSE 2 END")).is_err()
+    assert batch(mut db, "SELECT count(*) FROM c WHERE pid=1")?.data == [[.Int(40)]]
+    assert batch(mut db, "INSERT INTO c(pid) VALUES(2) RETURNING id")?.data == [[.Int(41)]]
+    assert batch(mut db, "COMMIT; PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    assert batch(mut db, "PRAGMA foreign_key_check")?.data.is_empty()
 }

@@ -93,6 +93,8 @@ priv fn resolve(p: Program, sources: [Source], items: [Item], expr: Expr, allow_
     let slot = Slot {}
     match expr {
         .Literal(_) | .Param(_) | .Star(_) => {},
+        .Materialized(_, kind) => slot.affinity = kind,
+        .InQuery(a, _, _) => include_slot(mut slot, p, a),
         .Column(qualifier, name) => return bind_column(p, sources, items, qualifier, name)?,
         .Unary(_, a) => include_slot(mut slot, p, a),
         .Binary(_, a, b) => {

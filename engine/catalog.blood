@@ -19,7 +19,14 @@ priv struct Access {
     priv entries: Vec<Vec<Value>> = [],
 }
 
+priv struct ForeignKey {
+    priv columns: Vec<u64>,
+    priv parent: str,
+    priv targets: Vec<str>,
+}
+
 priv struct Relation {
+    priv foreign_keys: Vec<ForeignKey> = [],
     priv strict: bool = false,
     priv checks: Vec<RowCheck> = [],
     priv rootpage: u64 = 0,
@@ -241,6 +248,10 @@ priv fn new_table(def: TableDef, exprs: [Expr], sql: str) -> Relation fails { Sq
         for id in primary { t.fields[id].not_null = true }
     }
     if !def.checks.is_empty() { t.checks = compile_checks(t, def.checks)? }
+    for key in def.foreign_keys {
+        let columns = column_numbers(t, key.columns, false)?
+        t.foreign_keys.push(ForeignKey { columns, parent: key.parent.clone(), targets: key.targets.clone() })
+    }
     for i in 0..=def.uniques.len() {
         if i == def.primary_position && !primary.is_empty() && t.rowid_column == NONE {
             add_auto_index(mut t, primary.clone())

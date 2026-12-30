@@ -1,17 +1,29 @@
 namespace bloodsql
 
+priv fn output_name(mut names: Set<str>, label: str) -> str {
+    if names.insert(std.text.ascii_lower_str(label)) { return label.clone() }
+    let end = label.len()
+    while end > 0 && std.text.is_ascii_digit(label.byte(end - 1)) { end -= 1 }
+    if end > 0 && end < label.len() && label.byte(end - 1) == ':' { end -= 1 } else { end = label.len() }
+    let suffix: u64 = 1
+    loop {
+        let candidate = "${label[0..end]}:$suffix"
+        if names.insert(std.text.ascii_lower_str(candidate)) { return candidate }
+        suffix += 1
+    }
+}
+
 priv fn ephemeral(name: str, columns: [str], move rows: Rows) -> Relation fails { SqlError } {
     if columns.len() > 0 && columns.len() != rows.columns.len() {
         fail error("wrong number of columns in WITH table $name")
     }
     let table = Relation { name: name.clone(), sql: "", rows: Vec.with_capacity(rows.data.len()) }
+    let names: Set<str> = Set.new()
     for i in 0..rows.columns.len() {
-        let label = if columns.len() == 0 { rows.columns[i].clone() } else { columns[i].clone() }
-        let field = label.clone()
-        let suffix: u64 = 0
-        while field_number(table, field) != NONE {
-            suffix += 1
-            field = "$label:$suffix"
+        let field = if columns.is_empty() {
+            output_name(mut names, rows.columns[i])
+        } else {
+            output_name(mut names, columns[i])
         }
         let kind = if i < rows.affinities.len() { rows.affinities[i] } else { Affinity.None }
         table.fields.push(Field { name: move field, declared: "", affinity: kind })
@@ -29,10 +41,7 @@ priv fn compound_distinct(mut data: Vec<Vec<Value>>) {
     data.dedup_by { a, b => compare_prefix(a, b) == .Equal }
 }
 
-priv fn merge_rows(mut left: Rows, op: str, move right: Rows) fails { SqlError } {
-    if left.columns.len() != right.columns.len() {
-        fail error("SELECTs on either side of $op have different numbers of result columns")
-    }
+priv fn merge_rows(mut left: Rows, op: str, move right: Rows) {
     if op == "union all" || op == "union" {
         left.data.append_move(move right.data)
         if op == "union" { compound_distinct(mut left.data) }
@@ -65,15 +74,59 @@ priv fn run_nested(tables: [Relation], params: [Value], counters: Counters, nest
     run_select(tables, nested.exprs, params, counters, nested.query, false)?
 }
 
+@derive(Copy) priv struct CompoundColumn {
+    priv kind: Affinity = .None,
+    priv number: bool = true,
+    priv text: bool = true,
+}
+
+priv fn include_arm(mut columns: Vec<CompoundColumn>, body: NestedQuery, types: [Affinity], first: bool) fails { SqlError } {
+    if types.len() != columns.len() { fail error("compound queries require the same number of columns") }
+    let direct = body.query.items.len() == types.len()
+    for i in 0..types.len() {
+        let col = columns[i]
+        let kind = types[i]
+        if kind != .None {
+            col.number = col.number && numeric_affinity(kind)
+            col.text = col.text && kind == .Text
+            if col.kind == .None { col.kind = kind }
+            if first && direct && numeric_affinity(kind) && body.exprs[body.query.items[i].expr] is .Cast(_, _) {
+                col.kind = .Numeric
+            }
+        } else if direct {
+            match body.exprs[body.query.items[i].expr] {
+                .Literal(.Null) | .Literal(.Blob(_)) => {},
+                .Literal(.Text(_)) | .Binary("||", _, _) => col.number = false,
+                .Literal(_) | .Binary(_, _, _) | .Unary(_, _) | .Between(_, _, _) | .In(_, _) => col.text = false,
+                _ => {
+                    col.number = false
+                    col.text = false
+                },
+            }
+        } else {
+            col.number = false
+            col.text = false
+        }
+        columns[i] = col
+    }
+}
+
 priv fn run_compound(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select) -> Rows fails { SqlError } {
     let tail = exprs.to_vec()
     let rows = run_nested(tables, params, counters, q.compounds[0].body)?
+    let types = Vec.filled(rows.columns.len(), CompoundColumn {})
+    include_arm(mut types, q.compounds[0].body, rows.affinities, true)?
     resolve_output_names(mut tail, q.orders, rows.columns)
     for i in 1..q.compounds.len() {
         let arm = q.compounds[i]
         let right = run_nested(tables, params, counters, arm.body)?
         resolve_output_names(mut tail, q.orders, right.columns)
-        merge_rows(mut rows, arm.op, move right)?
+        include_arm(mut types, arm.body, right.affinities, false)?
+        merge_rows(mut rows, arm.op, move right)
+    }
+    for i in 0..types.len() {
+        let col = types[i]
+        rows.affinities[i] = if col.number || col.text { col.kind } else { Affinity.None }
     }
     if q.orders.is_empty() && q.limit == NONE { return rows }
     for term in q.orders {

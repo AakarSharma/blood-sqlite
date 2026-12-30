@@ -96,6 +96,26 @@ priv fn parse_check(mut p: Parser, name: str) -> CheckDef fails { SqlError } {
     CheckDef { label, exprs, root }
 }
 
+priv fn parse_references(mut p: Parser, move columns: Vec<str>) -> ForeignDef fails { SqlError } {
+    expect(mut p, "references")?
+    let parent = identifier(mut p)?
+    let targets: Vec<str> = if p.token.key == "(" { name_list(mut p, false)? } else { [] }
+    if !targets.is_empty() && columns.len() != targets.len() {
+        fail error("foreign key column counts differ")
+    }
+    while eat(mut p, "on")? {
+        if !eat(mut p, "delete")? && !eat(mut p, "update")? { fail unexpected(p, "DELETE or UPDATE") }
+        if !eat(mut p, "no")? { fail error("only NO ACTION foreign keys are supported") }
+        expect(mut p, "action")?
+    }
+    if p.token.key == "not" && sql_token(p.sql, p.token.end)?.key == "deferrable" {
+        advance(mut p)?
+        advance(mut p)?
+        if eat(mut p, "initially")? { expect(mut p, "immediate")? }
+    }
+    ForeignDef { columns, parent, targets }
+}
+
 priv fn parse_column(mut p: Parser, mut table: TableDef) fails { SqlError } {
     let name = identifier(mut p)?
     let declared = declared_type(mut p)?
@@ -104,6 +124,8 @@ priv fn parse_column(mut p: Parser, mut table: TableDef) fails { SqlError } {
         let constraint = if eat(mut p, "constraint")? { identifier(mut p)? } else { "" }
         if eat(mut p, "check")? {
             table.checks.push(parse_check(mut p, constraint)?)
+        } else if p.token.key == "references" {
+            table.foreign_keys.push(parse_references(mut p, [col.name.clone()])?)
         } else if eat(mut p, "primary")? {
             expect(mut p, "key")?
             set_primary(mut table, [col.name.clone()])?
@@ -144,6 +166,11 @@ priv fn parse_create_table(mut p: Parser, if_absent: bool) -> TableDef fails { S
         }
         if eat(mut p, "check")? {
             table.checks.push(parse_check(mut p, constraint)?)
+            constraints = true
+        } else if eat(mut p, "foreign")? {
+            expect(mut p, "key")?
+            let columns = name_list(mut p, false)?
+            table.foreign_keys.push(parse_references(mut p, move columns)?)
             constraints = true
         } else if eat(mut p, "primary")? {
             expect(mut p, "key")?

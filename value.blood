@@ -16,7 +16,7 @@ pub fn error(move message: str) -> SqlError {
     SqlError { message: move message }
 }
 
-@derive(Copy, Eq) priv enum Affinity { None, Blob, Text, Integer, Real, Numeric }
+@derive(Copy, Eq) pub enum Affinity { None, Blob, Text, Integer, Real, Numeric }
 
 priv fn affinity(declared: str) -> Affinity {
     let s = std.text.ascii_upper_str(declared)

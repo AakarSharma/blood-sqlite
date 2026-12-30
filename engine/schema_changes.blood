@@ -3,6 +3,7 @@ namespace bloodsql
 priv struct ColumnUndo {
     priv sql: str,
     priv checks: Vec<RowCheck>,
+    priv foreign_keys: Vec<ForeignKey>,
 }
 
 priv fn literal_default(exprs: [Expr], root: u64) -> bool {
@@ -31,7 +32,7 @@ priv fn validate_added_column(t: Relation, next: Relation, value: Value) fails {
     }
 }
 
-priv fn add_column(mut t: Relation, change: AddColumn) -> ColumnUndo fails { SqlError } {
+priv fn add_column(mut t: Relation, change: AddColumn, enforce: bool) -> ColumnUndo fails { SqlError } {
     let old = definition(t.sql)?
     let .CreateTable(before) = old.kind else { fail error("expected CREATE TABLE") }
     let at = before.columns_end
@@ -49,12 +50,16 @@ priv fn add_column(mut t: Relation, change: AddColumn) -> ColumnUndo fails { Sql
     let next = new_table(def, stmt.exprs, sql)?
     let field = next.fields[last]
     let value = apply_affinity(field.default_value.clone(), field.affinity)
+    if enforce && !t.rows.is_empty() && next.foreign_keys.len() > t.foreign_keys.len() && !(value is .Null) {
+        fail error("cannot add a REFERENCES column with a non-NULL default")
+    }
     validate_added_column(t, next, value)?
     for row in mut t.rows { row.values.push(value.clone()) }
     t.fields.push(field.clone())
     ColumnUndo {
         sql: std.mem.replace(mut t.sql, move sql),
         checks: std.mem.replace(mut t.checks, move next.checks),
+        foreign_keys: std.mem.replace(mut t.foreign_keys, move next.foreign_keys),
     }
 }
 
@@ -63,6 +68,7 @@ priv fn revert_column(mut t: Relation, move undo: ColumnUndo) {
     let _ = t.fields.try_pop()
     t.sql = move undo.sql
     t.checks = move undo.checks
+    t.foreign_keys = move undo.foreign_keys
 }
 
 priv fn projection_affinities(p: Program, projections: [Projection]) -> Vec<Affinity> {
@@ -91,20 +97,7 @@ priv fn create_from_query(catalog: Catalog, name: str, q: Select, exprs: [Expr],
     let names: Set<str> = Set.new()
     for i in 0..result.columns.len() {
         if i > 0 { columns.push(", ") }
-        let label = result.columns[i]
-        let field = label.clone()
-        if !names.insert(std.text.ascii_lower_str(field)) {
-            let end = label.len()
-            while end > 0 && std.text.is_ascii_digit(label.byte(end - 1)) { end -= 1 }
-            if end > 0 && end < label.len() && label.byte(end - 1) == ':' { end -= 1 } else { end = label.len() }
-            let suffix: u64 = 1
-            loop {
-                field = "${label[0..end]}:$suffix"
-                if names.insert(std.text.ascii_lower_str(field)) { break }
-                suffix += 1
-            }
-        }
-        columns.push(quoted_name(field))
+        columns.push(quoted_name(output_name(mut names, result.columns[i])))
         columns.push(match result.affinities[i] {
             .Integer => " INT",
             .Real => " REAL",
@@ -117,8 +110,21 @@ priv fn create_from_query(catalog: Catalog, name: str, q: Select, exprs: [Expr],
     let stmt = definition(columns)?
     let .CreateTable(def) = stmt.kind else { fail error("expected CREATE TABLE") }
     let t = new_table(def, stmt.exprs, columns)?
+    // A leading compound CAST supplies the type name without coercing every arm.
+    if !q.compounds.is_empty() {
+        let first = q.compounds[0].body
+        if first.query.items.len() == result.affinities.len() {
+            for i in 0..result.affinities.len() {
+                if first.exprs[first.query.items[i].expr] is .Cast(_, _) { result.affinities[i] = .None }
+            }
+        }
+    }
     t.rows = Vec.with_capacity(result.data.len())
     for values in move result.data {
+        for i in 0..values.len() {
+            let value = std.mem.replace(mut values[i], Value.Null)
+            values[i] = apply_affinity(move value, result.affinities[i])
+        }
         t.rows.push(storage.Row { rowid: t.rows.len().to_i64() + 1, values: move values })
     }
     t

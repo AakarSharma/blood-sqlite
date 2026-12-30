@@ -24,7 +24,7 @@ The planner is rule-based. Joins use nested loops in source order and can seek i
 
 ## Storage and transactions
 
-In memory, a relation holds rows sorted by rowid. A secondary index is an ordered array of key fields followed by rowid. This keeps lookups simple and makes random insertion into a large sorted array expensive. During eligible batch inserts, [non-unique indexes](../engine/index_batch.blood) collect new keys and merge them in sorted order. Unique indexes stay active so conflicts within the batch are visible.
+In memory, a relation holds rows sorted by rowid. A secondary index is an ordered array of key fields followed by rowid. This keeps lookups simple and makes random insertion into a large sorted array expensive. During eligible batch inserts, [non-unique indexes](../engine/index_batch.blood) collect new keys and merge them in sorted order. Unique indexes stay active so conflicts within the batch are visible. Large updates to non-unique keys replace affected index records in a single merge. Updates to unique keys and rowids remain incremental.
 
 [Writes](../engine/mutate.blood) collect the changes needed to undo the statement. A failed statement reverses its own edits. A successful statement inside a transaction appends its revision to the [undo journal](../engine/journal.blood). A savepoint records a journal position, schema version and dirty flag. Rollback unwinds revisions in reverse order. Releasing the final savepoint or committing the transaction makes the changes eligible for persistence. This journal lives in memory.
 
@@ -53,6 +53,7 @@ The [executable example](../examples/embedding.blood) creates a schema, executes
 - Native Blood tests check expressions, checks and constraints, query planning, rollback, B-tree records and snapshots. Property tests exercise varints and damaged pages.
 - [CLI tests](../tests/cli.py) run the documented example and check output, errors and native SQLite interoperability.
 - [File tests](../tests/storage_interop.py) use a separate SQLite implementation to create and inspect databases.
+- [Foreign key tests](../tests/foreign_keys.py) compare immediate checks with native SQLite and verify rollback after failed writes.
 - [Transaction tests](../tests/transactions.py) compare committed data and schema against the SQLite CLI across successful and failed statements.
 - [Differential tests](../tests/differential.py) generate repeatable SQL scripts and compare outputs with SQLite. Their scope is the tested SQL subset.
 - [Benchmark checks](../bench/README.md) validate each measured workload against SQLite. Performance results describe these particular datasets and timing boundaries.

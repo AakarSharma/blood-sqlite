@@ -14,6 +14,7 @@ pub struct Database {
     priv journal: Vec<Revision> = [],
     priv dirty: bool = false,
     priv readonly: bool = false,
+    priv foreign_keys: bool = false,
 }
 
 pub struct Prepared {
@@ -100,6 +101,23 @@ priv fn set_pragma(mut db: Database, name: str, arg: str) -> Revision fails { Sq
     prior
 }
 
+priv fn connection_foreign_keys(mut db: Database, arg: str) -> Rows {
+    if arg.is_empty() { return pragma_value("foreign_keys", boolean(db.foreign_keys)) }
+    if db.savepoints.is_empty() {
+        let text = std.text.ascii_lower_str(arg)
+        db.foreign_keys = text == "on" || text == "true" || text == "yes" || (std.num.parse_i64(text) ?? 0) > 0
+    }
+    Rows {}
+}
+
+priv fn foreign_baseline(db: Database, stmt: Statement) -> Option<ForeignBaseline> fails { SqlError } {
+    if !db.foreign_keys { return .None }
+    match stmt.kind {
+        .Insert(_) | .Update(_) | .Delete(_) | .Drop("table", _, _) => .Some(before_foreign_write(db.catalog.tables, stmt)?),
+        _ => .None,
+    }
+}
+
 pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -> Rows fails { SqlError } {
     let stmt = prepared.statement
     if params.len() > stmt.params { fail error("too many bound parameters") }
@@ -110,6 +128,7 @@ pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -
             transaction(mut db, action, name)?
             return Rows {}
         },
+        .Pragma("foreign_keys", arg) => return connection_foreign_keys(mut db, arg),
         .Pragma(name, arg) if arg.is_empty() || (name != "user_version" && name != "application_id") =>
             return read_pragma(db.catalog, name, arg)?,
         _ => {},
@@ -117,11 +136,13 @@ pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -
     if db.readonly { fail error("attempt to write a readonly database") }
     storage.check_writable(db.catalog.format)?
     let result = Rows {}
+    let baseline = foreign_baseline(db, stmt)?
+    let previous = db.counters
     let revision = match stmt.kind {
         .CreateTable(def) => create_relation(mut db, def, stmt, params)?,
         .AddColumn(change) => {
             let at = table_number(db.catalog.tables, change.table)?
-            Revision.AddedColumn(at, add_column(mut db.catalog.tables[at], change)?)
+            Revision.AddedColumn(at, add_column(mut db.catalog.tables[at], change, db.foreign_keys)?)
         },
         .CreateIndex(def) => create_access(mut db, def, stmt.sql)?,
         .Drop(kind, name, if_exists) => drop_object(mut db.catalog, kind, name, if_exists)?,
@@ -130,6 +151,15 @@ pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -
         .Delete(delete) => perform_delete(mut db.catalog, stmt.exprs, params, mut db.counters, delete, mut result)?,
         .Pragma(name, arg) => set_pragma(mut db, name, arg)?,
         _ => fail error("unsupported statement"),
+    }
+    if baseline is .Some(before) {
+        let check = try check_foreign_write(db.catalog.tables, before, revision)
+        if check is .Err(problem) {
+            revert(mut db.catalog, move revision)
+            db.counters.total = previous.total
+            db.counters.changed = 0
+            fail error(problem.message.clone())
+        }
     }
     if revision is .CreatedTable(_) | .CreatedIndex(_) | .AddedColumn(_, _) | .DroppedTable(_, _) | .DroppedIndex(_, _, _) {
         db.catalog.format.schema_cookie = db.catalog.format.schema_cookie.wrapping_add(1)

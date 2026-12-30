@@ -8,11 +8,16 @@ priv fn tallest(heights: Vec<u8>, ids: Vec<u64>) -> u8 {
     height
 }
 
+priv fn next_height(child: u8) -> u8 fails { SqlError } {
+    if child >= MAX_DEPTH { fail error("expression tree is too deep") }
+    child + 1
+}
+
 // Flat operator chains build tall trees without recursing through the parser.
 priv fn add_expr(mut p: Parser, move expr: Expr) -> u64 fails { SqlError } {
     let child: u8 = match expr {
-        .Literal(_) | .Column(_, _) | .Param(_) | .Star(_) => 0,
-        .Unary(_, a) | .Cast(a, _) => p.heights[a],
+        .Literal(_) | .Materialized(_, _) | .Column(_, _) | .Param(_) | .Star(_) => 0,
+        .Unary(_, a) | .Cast(a, _) | .InQuery(a, _, _) => p.heights[a],
         .Binary(_, a, b) => std.num.max(p.heights[a], p.heights[b]),
         .Call(_, args, _) => tallest(p.heights, args),
         .In(a, args) => std.num.max(p.heights[a], tallest(p.heights, args)),
@@ -24,9 +29,8 @@ priv fn add_expr(mut p: Parser, move expr: Expr) -> u64 fails { SqlError } {
             high
         },
     }
-    if child >= MAX_DEPTH { fail error("expression tree is too deep") }
     let id = p.exprs.len()
-    p.heights.push(child + 1)
+    p.heights.push(next_height(child)?)
     p.exprs.push(move expr)
     id
 }
@@ -225,6 +229,18 @@ priv fn parse_infix(mut p: Parser, lhs: u64, power: u8) -> u64 fails { SqlError 
         if starts_query(p.token.key) { return expression_query(mut p, .In, lhs)? }
         let items: Vec<u64> = if p.token.key == ")" { [] } else { expr_list(mut p)? }
         expect(mut p, ")")?
+        // IN ((SELECT ...)) is membership in the full query result.
+        if items.len() == 1 && !p.subqueries.is_empty() {
+            let at = p.subqueries.len() - 1
+            if p.subqueries[at].mode == .Scalar && p.subqueries[at].target == items[0] {
+                p.subqueries[at].mode = .In
+                p.subqueries[at].lhs = lhs
+                let id = items[0]
+                p.exprs[id] = .Call("\0subquery", [lhs], false)
+                p.heights[id] = next_height(p.heights[lhs])?
+                return id
+            }
+        }
         return add_expr(mut p, .In(lhs, items))?
     }
     if op == "between" {

@@ -72,3 +72,11 @@ python3 -m unittest discover -s bench -v
 ```
 
 Self-test mode runs SQLite against SQLite and clearly labels the report. It exercises both timing paths and verifies the fixture and output checks using native SQLite. It is for harness validation. Use a comparison with the built Blood CLI to measure Blood.
+
+## Generate a comparison chart
+
+```sh
+python3 bench/plot.py benchmark.json > memory.svg
+```
+
+The plotter verifies the report and renders all in-memory workloads at the largest row count. Pass `--rows 20000` to select another measured size. Bar lengths use the base-2 logarithm of the ratio, so halving or doubling the time produces equal lengths on opposite sides of the center line. The two time columns give the original batch medians in milliseconds.

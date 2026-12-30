@@ -31,6 +31,44 @@ class StorageInterop(unittest.TestCase):
             self.assertNotIn("blood trap", run.stderr)
         return run.stdout
 
+    def test_cross_engine_schema_evolution(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""
+                CREATE TABLE orders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL,
+                    units INT CHECK(units>0), UNIQUE(item)
+                ) STRICT;
+                INSERT INTO orders(item,units) VALUES('tea',2),('coffee',4);
+            """)
+        self.blood("""
+            BEGIN;
+            ALTER TABLE orders ADD COLUMN state TEXT DEFAULT 'new' NOT NULL
+                CHECK (state IN ('new', 'paid'));
+            UPDATE orders SET state='paid' WHERE id=2;
+            CREATE TABLE summary AS SELECT item AS "order", units AS n,
+                CAST(units*2 AS INTEGER) AS total FROM orders ORDER BY id DESC;
+            CREATE INDEX by_state ON orders(state);
+            COMMIT;
+        """)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(
+                db.execute('SELECT "order", n, total FROM summary ORDER BY rowid').fetchall(),
+                [("coffee", 4, 8), ("tea", 2, 4)],
+            )
+            self.assertEqual(
+                [(c[1], c[2]) for c in db.execute("PRAGMA table_info(summary)")],
+                [("order", "TEXT"), ("n", "INT"), ("total", "INT")],
+            )
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE orders SET state='invalid'")
+            db.execute("INSERT INTO orders(item,units) VALUES('cocoa',3)")
+            db.commit()
+        self.assertEqual(
+            self.blood("SELECT id,item FROM orders WHERE state='new' ORDER BY id; PRAGMA integrity_check;"),
+            "1|tea\n3|cocoa\nok\n",
+        )
+
     def test_sqlite_pages_and_indexed_overflow_records(self):
         ids = [-(2**63), *range(-160, 161), 2**63 - 1]
         rows = [
