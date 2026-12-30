@@ -1,0 +1,34 @@
+namespace bloodsql
+
+test "append boundaries coalesce inside a savepoint and restore both index forms" {
+    let db = posting_fixture()?
+    let _ = batch(mut db, "CREATE UNIQUE INDEX names ON t(memo)")?
+    let original = db.to_image()?
+    let _ = batch(mut db, "BEGIN; INSERT INTO t VALUES (500,1,'a'),(601,3,'b');
+        INSERT INTO t VALUES(700,2,'c'); SAVEPOINT s; INSERT INTO t VALUES(900,1,'d');
+        INSERT INTO t VALUES(901,2,'e')")?
+    assert db.journal.len() == 2
+    assert db.journal[0] is .Appended(0,256)
+    assert db.journal[1] is .Appended(0,259)
+    let _ = batch(mut db, "DELETE FROM t WHERE id=601; UPDATE t SET id=705 WHERE id=700;
+        ROLLBACK TO s; INSERT INTO t VALUES(902,'mixed','d'); ROLLBACK TO s")?
+    assert batch(mut db, "SELECT id FROM t WHERE id>400 ORDER BY id")?.data == [[.Int(500)],[.Int(601)],[.Int(700)]]
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    let _ = batch(mut db, "RELEASE s; INSERT INTO t VALUES (902,3,'f'); ROLLBACK")?
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    assert db.to_image()? == original
+}
+
+test "append compression preserves replacements, failed constraints and non-tail insertions" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, n TEXT UNIQUE);
+        INSERT INTO t VALUES(10,'a'),(20,'b'); BEGIN; INSERT INTO t VALUES(25,'c');
+        INSERT INTO t VALUES(15,'d'),(40,'e'); INSERT OR REPLACE INTO t VALUES(45,'b')")?
+    assert db.journal.len() == 3
+    assert db.journal[1] is .Rows(_, _)
+    assert db.journal[2] is .Rows(_, _)
+    assert (try batch(mut db, "INSERT INTO t VALUES (50,'f'),(55,'c')")).is_err()
+    let _ = batch(mut db, "ROLLBACK")?
+    assert batch(mut db, "SELECT * FROM t")?.data == [[.Int(10),.Text("a")],[.Int(20),.Text("b")]]
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+}

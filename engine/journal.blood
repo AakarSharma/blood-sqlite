@@ -5,6 +5,7 @@ namespace bloodsql
 priv enum Revision {
     Unchanged,
     Rows(u64, Vec<Undo>),
+    Appended(u64, u64),
     Deleted(u64, Vec<storage.Row>),
     CreatedTable(bool),
     CreatedView,
@@ -19,6 +20,42 @@ priv enum Revision {
 priv fn row_revision(at: u64, move undo: Vec<Undo>) -> Revision {
     if undo.is_empty() { return .Unchanged }
     .Rows(at, move undo)
+}
+
+priv fn appended_tail(t: Relation, edits: [Undo]) -> Option<u64> {
+    if edits.is_empty() || edits.len() > t.rows.len() { return .None }
+    let first = t.rows.len() - edits.len()
+    for i in 0..edits.len() {
+        let .Inserted(key) = edits[i] else { return .None }
+        if key != t.rows[first + i].rowid { return .None }
+    }
+    .Some(first)
+}
+
+// Compress successful appends only after constraint checks. Each open savepoint
+// needs its own boundary, including one between two adjacent INSERT statements.
+priv fn remember(mut db: Database, move revision: Revision) {
+    if db.savepoints.is_empty() { return }
+    if revision is .Rows(at, edits) && appended_tail(db.catalog.tables[at], edits) is .Some(first) {
+        let n = db.journal.len()
+        let mark = db.savepoints[db.savepoints.len() - 1].mark
+        if n > mark && db.journal[n - 1] is .Appended(previous, _) && previous == at { return }
+        db.journal.push(.Appended(at, first))
+    } else {
+        db.journal.push(move revision)
+    }
+}
+
+priv fn truncate_appends(mut t: Relation, first: u64) {
+    let lower = t.rows[first].rowid
+    for idx in mut t.indexes {
+        if compact(idx) {
+            for ids in mut idx.postings.lists { ids.truncate(posting_position(ids, lower)) }
+        } else {
+            idx.entries.retain { entry => record_rowid(entry) < lower }
+        }
+    }
+    t.rows.truncate(first)
 }
 
 priv fn restore_deleted(mut t: Relation, move old: Vec<storage.Row>) {
@@ -37,6 +74,7 @@ priv fn restore_deleted(mut t: Relation, move old: Vec<storage.Row>) {
 priv fn revert(mut catalog: Catalog, move revision: Revision) {
     match move revision {
         .Unchanged => {},
+        .Appended(at, first) => truncate_appends(mut catalog.tables[at], first),
         .Rows(at, undo) => reverse_edits(mut catalog.tables[at], mut undo),
         .Deleted(at, old) => restore_deleted(mut catalog.tables[at], move old),
         .CreatedTable(sequence) => {

@@ -183,7 +183,7 @@ priv fn run_statement(mut db: Database, stmt: Statement, params: [Value], move o
     }
     if !(revision is .Unchanged) {
         db.dirty = true
-        if !db.savepoints.is_empty() { db.journal.push(move revision) }
+        remember(mut db, move revision)
     }
     result
 }
