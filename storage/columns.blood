@@ -20,7 +20,7 @@ priv fn column_record(plan: EditPlan, mut columns: Columns, rowid: i64, payload:
         let tag = payload[i + 1].to_u64()
         if i == plan.alias {
             if tag != 0 { return false }
-            columns.integers[i].push(rowid)
+            if i >= 64 || (plan.project & (1 << i)) != 0 { columns.integers[i].push(rowid) }
             continue
         }
         if tag == 10 || tag == 11 || tag >= 128 { return false }

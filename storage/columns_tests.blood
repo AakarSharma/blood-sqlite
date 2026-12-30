@@ -25,13 +25,15 @@ priv fn column_plan(bytes: [u8], mask: u64) -> EditPlan fails { bloodsql.SqlErro
 
 test "typed scans preserve rowids, aliases, indexed fields and projected UTF-8 text" {
     let bytes = column_fixture(false)?
-    let .Some(data) = decode_columns(bytes, [column_plan(bytes, 4)?])? else { fail bloodsql.error("missing columns") }
+    let .Some(data) = decode_columns(bytes, [column_plan(bytes, 5)?])? else { fail bloodsql.error("missing columns") }
     assert data[0].rowids.len() == 320
     assert data[0].integers[0] == data[0].rowids
     assert data[0].integers[1][100] == 0
     assert data[0].texts[2][100] == "café-100"
     assert data[0].integers[3].is_empty()
     let .Some(numeric) = decode_columns(bytes, [column_plan(bytes, 8)?])? else { fail bloodsql.error("missing column") }
+    assert numeric[0].rowids == data[0].rowids
+    assert numeric[0].integers[0].is_empty()
     assert numeric[0].texts[2].is_empty()
     assert numeric[0].integers[3][0] == -600
 }
