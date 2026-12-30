@@ -84,7 +84,7 @@ priv fn append_rows(mut out: Vec<u8>, rows: Rows, flags: Options) {
 priv fn execute_memory(mut db: Database, sql: str, flags: Options, mut output: Vec<u8>) fails { SqlError } {
     let offset: u64 = 0
     while prepare_next(sql, mut offset)? is .Some(prepared) {
-        let rows = db.execute(prepared, [])?
+        let rows = execute_once(mut db, move prepared)?
         append_rows(mut output, rows, flags)
     }
 }

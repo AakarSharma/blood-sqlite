@@ -111,6 +111,7 @@ pub struct Upsert {
 }
 
 pub struct Insert {
+    pub literals: Vec<Vec<Value>> = [],
     pub upserts: Vec<Upsert> = [],
     pub returning: Returning = Returning {},
     pub table: str,

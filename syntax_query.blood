@@ -164,6 +164,21 @@ priv fn parse_query(mut p: Parser) -> Select fails { SqlError } {
     query
 }
 
+priv fn expression_rows(mut p: Parser) -> Vec<Vec<u64>> fails { SqlError } {
+    let rows: Vec<Vec<u64>> = []
+    loop {
+        expect(mut p, "(")?
+        let row = expr_list(mut p)?
+        expect(mut p, ")")?
+        if !rows.is_empty() && rows[0].len() != row.len() {
+            fail error("all VALUES must have the same number of terms")
+        }
+        rows.push(move row)
+        if !eat(mut p, ",")? { break }
+    }
+    rows
+}
+
 priv fn parse_insert(mut p: Parser, replace: bool) -> Insert fails { SqlError } {
     let conflict = if replace { "replace" } else { "abort" }
     if !replace && eat(mut p, "or")? {
@@ -178,6 +193,7 @@ priv fn parse_insert(mut p: Parser, replace: bool) -> Insert fails { SqlError } 
     let alias = if eat(mut p, "as")? { identifier(mut p)? } else { "" }
     let columns: Vec<str> = if p.token.key == "(" { name_list(mut p, false)? } else { [] }
     let rows: Vec<Vec<u64>> = []
+    let literals: Vec<Vec<Value>> = []
     let query: Option<Select> = .None
     if p.token.key == "select" || p.token.key == "with" {
         query = .Some(parse_query(mut p)?)
@@ -186,15 +202,10 @@ priv fn parse_insert(mut p: Parser, replace: bool) -> Insert fails { SqlError } 
         rows.push([])
     } else {
         expect(mut p, "values")?
-        loop {
-            expect(mut p, "(")?
-            let row = expr_list(mut p)?
-            expect(mut p, ")")?
-            if !rows.is_empty() && rows[0].len() != row.len() {
-                fail error("all VALUES must have the same number of terms")
-            }
-            rows.push(move row)
-            if !eat(mut p, ",")? { break }
+        if p.prepared && literal_rows(mut p)? is .Some(data) {
+            literals = move data
+        } else {
+            rows = expression_rows(mut p)?
         }
     }
     if !rows.is_empty() && rows[0].is_empty() && p.token.key == "on" {
@@ -202,7 +213,7 @@ priv fn parse_insert(mut p: Parser, replace: bool) -> Insert fails { SqlError } 
     }
     let upserts = parse_upserts(mut p, alias)?
     let returning = parse_returning(mut p)?
-    Insert { table, columns, conflict, rows, query, upserts, returning }
+    Insert { table, columns, conflict, rows, literals, query, upserts, returning }
 }
 
 priv fn parse_update(mut p: Parser) -> Update fails { SqlError } {

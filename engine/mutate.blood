@@ -192,15 +192,17 @@ priv fn insert_batch(mut t: Relation, plan: InsertPlan, insert: Insert, exprs: [
                      move source: Vec<Vec<Value>>, sequence_id: i64, mut stats: Counters,
                      mut result: Rows) -> Vec<Undo> fails { SqlError } {
     let state = InsertState { sequence: t.sequence, stats }
-    let paused = pause_indexes(mut t, plan, insert.rows.len() + source.len())
+    let paused = pause_indexes(mut t, plan, insert.rows.len() + insert.literals.len() + source.len())
     errdefer {
         reverse_edits(mut t, mut state.undo)
         resume_indexes(mut t, mut paused, [])
         stats.last_rowid = state.stats.last_rowid
         stats.changed = 0
     }
-    if insert.query.is_some() {
+    if insert.query.is_some() || !source.is_empty() {
         for row in move source { insert_one(mut t, plan, mut state, move row)? }
+    } else if !insert.literals.is_empty() {
+        for row in insert.literals { insert_one(mut t, plan, mut state, row.clone())? }
     } else {
         let p = bind_program([], exprs, plan.params, stats, [], [], false)?
         for tuple in insert.rows {
@@ -236,7 +238,7 @@ priv fn assignment_columns(t: Relation, names: [str]) -> Vec<u64> fails { SqlErr
 }
 
 priv fn perform_insert(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters,
-                       insert: Insert, mut result: Rows) -> Revision fails { SqlError } {
+                       insert: Insert, move data: Vec<Vec<Value>>, mut result: Rows) -> Revision fails { SqlError } {
     let at = table_number(catalog.tables, insert.table)?
     let t = catalog.tables[at]
     let plan = InsertPlan {
@@ -247,7 +249,6 @@ priv fn perform_insert(mut catalog: Catalog, exprs: [Expr], params: [Value], mut
     if plan.capture { let _ = returning_rows(t, insert.returning, params, stats, ReturningBatch {})? }
     let sequence_id = t.sequence_rowid
     if t.auto && sequence_id == 0 { sequence_id = next_sequence_rowid(catalog.tables)? }
-    let data: Vec<Vec<Value>> = []
     if insert.query is .Some(q) {
         let rows = select_catalog(catalog, exprs, params, stats, q, false)?
         let width = if plan.columns.is_empty() { t.fields.len() } else { plan.columns.len() }

@@ -7,6 +7,7 @@ priv struct CteBinding {
 
 priv struct Parser {
     pub sql: view str,
+    pub prepared: bool = false,
     pub token: Token,
     pub last: u64,
     pub exprs: Vec<Expr> = [],
@@ -55,10 +56,18 @@ priv fn identifier(mut p: Parser) -> str fails { SqlError } {
 }
 
 pub fn parse_next(sql: str, mut offset: u64) -> Option<Statement> fails { SqlError } {
+    parse_sql(sql, mut offset, false)?
+}
+
+priv fn parse_prepared(sql: str, mut offset: u64) -> Option<Statement> fails { SqlError } {
+    parse_sql(sql, mut offset, true)?
+}
+
+priv fn parse_sql(sql: str, mut offset: u64, prepared: bool) -> Option<Statement> fails { SqlError } {
     if offset > sql.len() || !sql.is_char_boundary(offset) {
         fail error("invalid SQL offset $offset")
     }
-    let p = Parser { sql, token: sql_token(sql, offset)?, last: offset }
+    let p = Parser { sql, prepared, token: sql_token(sql, offset)?, last: offset }
     while eat(mut p, ";")? {}
     if p.token.kind == .End {
         offset = sql.len()
@@ -67,10 +76,14 @@ pub fn parse_next(sql: str, mut offset: u64) -> Option<Statement> fails { SqlErr
     let start = p.token.start
     let explain = eat(mut p, "explain")?
     if explain && eat(mut p, "query")? { expect(mut p, "plan")? }
+    if p.token.key == "select" {
+        p.exprs.reserve(8)
+        p.heights.reserve(8)
+    }
     let kind = parse_statement(mut p)?
     if p.token.kind != .End && p.token.key != ";" { fail unexpected(p, "end of statement") }
     offset = p.token.end
-    let source = sql[start..p.last].clone()
+    let source = if prepared && kind is .Select(_) | .Insert(_) { "" } else { sql[start..p.last].clone() }
     let Parser { exprs, params, .. } = move p
     .Some(Statement { exprs, kind, sql: source, explain, params })
 }

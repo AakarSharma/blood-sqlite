@@ -1,0 +1,60 @@
+namespace bloodsql
+
+priv fn insert_literal(sql: str, mut pos: u64) -> Option<Value> fails { SqlError } {
+    let c = sql_byte(sql, pos)
+    if c == '\'' {
+        let start = pos
+        pos = quoted_end(sql, pos)?
+        return .Some(.Text(unquote(sql[start..pos])))
+    }
+    if c == '-' || c == '+' || std.text.is_ascii_digit(c) {
+        if c == '-' || c == '+' { pos = skip_trivia(sql, pos + 1) }
+        let start = pos
+        let n: i64 = 0
+        while pos < sql.len() && std.text.is_ascii_digit(sql.byte(pos)) {
+            // Leave boundary cases and non-decimal tokens to the expression parser.
+            if pos - start == 18 { return .None }
+            n = n * 10 + (sql.byte(pos) - '0').to_i64()
+            pos += 1
+        }
+        if pos == start { return .None }
+        return .Some(.Int(if c == '-' { -n } else { n }))
+    }
+    let start = pos
+    while pos < sql.len() && name_byte(sql.byte(pos)) { pos += 1 }
+    let word: view str = sql[start..pos]
+    if std.text.eq_ignore_ascii_case(word, "null") { return .Some(.Null) }
+    if std.text.eq_ignore_ascii_case(word, "true") { return .Some(.Int(1)) }
+    if std.text.eq_ignore_ascii_case(word, "false") { return .Some(.Int(0)) }
+    .None
+}
+
+// Commit the cursor only after the entire VALUES list is known to be literal.
+priv fn literal_rows(mut p: Parser) -> Option<Vec<Vec<Value>>> fails { SqlError } {
+    let rows: Vec<Vec<Value>> = []
+    let pos = p.token.start
+    let width: u64 = 0
+    loop {
+        if sql_byte(p.sql, pos) != '(' { return .None }
+        let row: Vec<Value> = Vec.with_capacity(width)
+        loop {
+            pos = skip_trivia(p.sql, pos + 1)
+            let .Some(value) = insert_literal(p.sql, mut pos)? else { return .None }
+            row.push(move value)
+            pos = skip_trivia(p.sql, pos)
+            if sql_byte(p.sql, pos) != ',' { break }
+        }
+        if sql_byte(p.sql, pos) != ')' { return .None }
+        if width != 0 && row.len() != width { return .None }
+        width = row.len()
+        rows.push(move row)
+        let end = pos + 1
+        pos = skip_trivia(p.sql, end)
+        if sql_byte(p.sql, pos) != ',' {
+            p.last = end
+            p.token = sql_token(p.sql, pos)?
+            return .Some(move rows)
+        }
+        pos = skip_trivia(p.sql, pos + 1)
+    }
+}

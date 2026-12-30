@@ -24,7 +24,7 @@ pub struct Prepared {
 pub fn Database.new() -> Database { Database {} }
 
 pub fn prepare_next(sql: str, mut offset: u64) -> Option<Prepared> fails { SqlError } {
-    let .Some(stmt) = parse_next(sql, mut offset)? else { return .None }
+    let .Some(stmt) = parse_prepared(sql, mut offset)? else { return .None }
     .Some(Prepared { statement: move stmt })
 }
 
@@ -117,7 +117,24 @@ priv fn foreign_baseline(db: Database, stmt: Statement) -> Option<ForeignBaselin
 }
 
 pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -> Rows fails { SqlError } {
-    let stmt = prepared.statement
+    run_statement(mut db, prepared.statement, params, [])?
+}
+
+// A one-shot statement can transfer literal rows through the same path as INSERT SELECT.
+priv fn execute_once(mut db: Database, move prepared: Prepared) -> Rows fails { SqlError } {
+    let owned_rows: Vec<Vec<Value>> = []
+    prepared.statement.kind = match move prepared.statement.kind {
+        .Insert(insert) => {
+            owned_rows = std.mem.take(mut insert.literals)
+            Stmt.Insert(move insert)
+        },
+        other => move other,
+    }
+    run_statement(mut db, prepared.statement, [], move owned_rows)?
+}
+
+priv fn run_statement(mut db: Database, stmt: Statement, params: [Value], move owned_rows: Vec<Vec<Value>>)
+    -> Rows fails { SqlError } {
     if params.len() > stmt.params { fail error("too many bound parameters") }
     if stmt.explain && !(stmt.kind is .Select(_)) { fail error("EXPLAIN requires SELECT") }
     match stmt.kind {
@@ -145,7 +162,7 @@ pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -
         },
         .CreateIndex(def) => create_access(mut db, def, stmt.sql)?,
         .Drop(kind, name, if_exists) => drop_object(mut db.catalog, kind, name, if_exists)?,
-        .Insert(insert) => perform_insert(mut db.catalog, stmt.exprs, params, mut db.counters, insert, mut result)?,
+        .Insert(insert) => perform_insert(mut db.catalog, stmt.exprs, params, mut db.counters, insert, move owned_rows, mut result)?,
         .Update(update) => perform_update(mut db.catalog, stmt.exprs, params, mut db.counters, update, mut result)?,
         .Delete(delete) => perform_delete(mut db.catalog, stmt.exprs, params, mut db.counters, delete, mut result)?,
         .Pragma(name, arg) => set_pragma(mut db, name, arg)?,

@@ -1,0 +1,70 @@
+namespace bloodsql
+
+test "prepared literal rows preserve public SQL and statement boundaries" {
+    let sql = "INSERT INTO t VALUES (+1, -2, 'a,b;''c', NuLL,TRUE),
+        /* leading */ (3,-- a line
+        - /* sign */ 4,'雪', NULL, false) /* tail */ ; SELECT 2"
+    let at: u64 = 0
+    let .Some(stmt) = parse_prepared(sql, mut at)? else { fail error("missing prepared statement") }
+    let .Insert(insert) = stmt.kind else { fail error("expected INSERT") }
+    assert insert.rows.is_empty() && stmt.exprs.is_empty() && stmt.params == 0
+    assert insert.literals == [
+        [.Int(1), .Int(-2), .Text("a,b;'c"), .Null, .Int(1)],
+        [.Int(3), .Int(-4), .Text("雪"), .Null, .Int(0)],
+    ]
+    assert sql[at..sql.len()] == " SELECT 2"
+    let cursor: u64 = 0
+    let .Some(original) = parse_next(sql, mut cursor)? else { fail error("missing public statement") }
+    let .Insert(full) = original.kind else { fail error("expected INSERT") }
+    assert cursor == at && original.sql.ends_with("false)")
+    assert full.literals.is_empty() && full.rows.len() == 2 && !original.exprs.is_empty()
+}
+
+test "prepared VALUES fallback restarts at the first tuple for expressions and parameters" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(a,b)")?
+    let at: u64 = 0
+    let .Some(stmt) = prepare_next("INSERT INTO t VALUES(1,'a'),(2,'b'),(?2+1,upper(?1))
+        RETURNING a,b,?3", mut at)? else { fail error("missing prepared INSERT") }
+    let rows = db.execute(stmt, [.Text("c"), .Int(3), .Int(8)])?
+    assert rows.data == [[.Int(1),.Text("a"),.Int(8)], [.Int(2),.Text("b"),.Int(8)], [.Int(4),.Text("C"),.Int(8)]]
+    let numbers = batch(mut db, "INSERT INTO t VALUES(0xFF,1_000),(1.25,-1e2),
+        (-9223372036854775808,x'1234'),(+9223372036854775807,(2)) RETURNING *")?
+    assert numbers.data == [
+        [.Int(255),.Int(1000)], [.Real(1.25),.Real(-100.0)],
+        [.Int(std.i64.MIN),.Blob([18,52])], [.Int(std.i64.MAX),.Int(2)],
+    ]
+}
+
+test "prepared literal rows support reuse, repeated columns, UPSERT and RETURNING slots" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(k INTEGER PRIMARY KEY, v TEXT UNIQUE)")?
+    let cursor: u64 = 0
+    let .Some(stmt) = prepare_next("INSERT INTO t(k, v, v, rowid) VALUES(91,'a','x',1),(92,'b','y',2)
+        ON CONFLICT(k) DO UPDATE SET v=excluded.v || ?1 RETURNING k,v,?2", mut cursor)? else {
+        fail error("missing prepared UPSERT")
+    }
+    assert db.execute(stmt, [.Text("1"),.Int(4)])?.data == [
+        [.Int(1),.Text("a"),.Int(4)], [.Int(2),.Text("b"),.Int(4)],
+    ]
+    assert db.execute(stmt, [.Text("2"),.Int(5)])?.data == [
+        [.Int(1),.Text("a2"),.Int(5)], [.Int(2),.Text("b2"),.Int(5)],
+    ]
+    assert (try batch(mut db, "INSERT INTO t VALUES(3,'c'),(4,'b2')")).is_err()
+    assert batch(mut db, "SELECT count(*) FROM t")?.data == [[.Int(2)]]
+}
+
+test "malformed literal rows use the same errors and offsets as the public SQL parser" {
+    for suffix in [
+        "()", "(1,)", "(1) ,", "(1), (2,3)", "(123abc)", "(-)", "(1.2.3)", "(1_)",
+        "(1),(2e)", "(0x)", "(x'F')", "(-0x8000000000000000)", "('a\0b')",
+        "('abc)", "(1) other", "(null foo)", "(true,2),(false,(3+))",
+    ] {
+        let sql = "INSERT INTO t VALUES $suffix"
+        let a: u64 = 0
+        let b: u64 = 0
+        let .Err(public_error) = try parse_next(sql, mut a) else { fail error("unexpected public parse of $suffix") }
+        let .Err(prepared_error) = try parse_prepared(sql, mut b) else { fail error("unexpected prepared parse of $suffix") }
+        assert a == b && public_error.message == prepared_error.message
+    }
+}

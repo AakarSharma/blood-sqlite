@@ -73,7 +73,7 @@ priv fn run_input(mut shell: Shell) needs { std.sys.Stdio, std.sys.Fs } fails { 
     while true {
         let rows = try {
             let .Some(stmt) = prepare_next(sql, mut at)? else { return }
-            shell.db.execute(stmt, [])?
+            execute_once(mut shell.db, move stmt)?
         } catch {
             SqlError { message } => return report_problem(mut shell, message),
         }

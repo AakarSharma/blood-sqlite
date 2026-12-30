@@ -83,7 +83,7 @@ priv fn run_file(path: str, sql: str, flags: Options, mut output: Vec<u8>)
     db.readonly = flags.readonly
     let offset: u64 = 0
     while prepare_next(sql, mut offset)? is .Some(prepared) {
-        let rows = db.execute(prepared, [])?
+        let rows = execute_once(mut db, move prepared)?
         persist_changes(mut db, path, mut previous)?
         append_rows(mut output, rows, flags)
     }

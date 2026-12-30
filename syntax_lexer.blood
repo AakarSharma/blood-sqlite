@@ -148,8 +148,14 @@ priv fn sql_token(sql: str, pos: u64) -> Token fails { SqlError } {
         return Token { kind: .Param, start, end }
     }
     if name_byte(c) {
-        while name_byte(sql_byte(sql, end)) { end += 1 }
-        return Token { kind: .Word, start, end, key: std.text.ascii_lower_str(sql[start..end].clone()) }
+        let upper = std.text.is_ascii_upper(c)
+        while name_byte(sql_byte(sql, end)) {
+            if std.text.is_ascii_upper(sql.byte(end)) { upper = true }
+            end += 1
+        }
+        let raw = sql[start..end].clone()
+        let key = if upper { std.text.ascii_lower_str(raw) } else { move raw }
+        return Token { kind: .Word, start, end, key }
     }
     if c == '-' && next == '>' {
         end = start + (if sql_byte(sql, start + 2) == '>' { 3 } else { 2 })
