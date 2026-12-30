@@ -6,7 +6,30 @@ An experimental SQL engine written from scratch in [Blood](https://github.com/an
 
 **Use offline copies of disposable databases.** Blood SQLite loads the database into memory and replaces the whole file on commit. It has no SQLite-compatible locking, WAL or crash-recovery journal. Keep native SQLite connections closed while Blood is working on a file.
 
-[SQL reference](docs/grammar.md) · [Storage compatibility](docs/file-format.md) · [Architecture and API](docs/architecture.md) · [Benchmark method](bench/README.md)
+[All 125 benchmark results](bench/results/apple-m4-pro.md) · [Raw samples](bench/results/apple-m4-pro.json) · [SQL reference](docs/grammar.md) · [Storage compatibility](docs/file-format.md) · [Architecture and API](docs/architecture.md)
+
+GitHub's language chart currently omits `.blood` files. The [CLI](main.blood), [parser](syntax.blood), [query engine](engine/) and [SQLite file codec](storage/) are written in Blood. Python runs the comparison and interoperability tests. The only C source is the [timer for native SQLite](bench/sqlite_timer.c).
+
+## Benchmarks against SQLite 3.51.0
+
+On an Apple M4 Pro with **100,000 events**, Blood recorded lower median times on **3 of 14 in-memory workloads**. These were bounded sorting, grouping and a batch of primary-key hits and misses. SQLite was faster on the other 11, including text filters, joins, indexed updates and rollback.
+
+![Batch times for all 14 in-memory workloads at 100,000 events. Blood leads on bounded sorting, grouping and primary-key probes. SQLite leads on the remaining workloads.](bench/results/apple-m4-pro.svg)
+
+Opening the file changed the sort result. Blood took 10.36 ms for the in-memory batch and 35.31 ms for the file-based CLI batch. SQLite took 17.75 ms and 22.92 ms respectively. Blood reads the file into memory and rewrites the entire image on a dirty commit. **The engines have different locking and recovery guarantees.**
+
+| Selected CLI workloads at 100,000 events | SQLite | Blood SQLite |
+| --- | ---: | ---: |
+| 200 primary-key hits and 200 misses | 5.897 ms | 3.340 ms |
+| 8 grouped sums and counts | 92.379 ms | 77.269 ms |
+| 8 top-32 sorts | 22.915 ms | 35.311 ms |
+| 12 text filters | 47.490 ms | 115.398 ms |
+| Create tables, insert data and build an index | 65.651 ms | 91.024 ms |
+| 4 small write transactions | 5.536 ms | 92.643 ms |
+
+Each time is a **median per batch**. In-memory timings include SQL parsing, execution and result formatting. CLI timings also include startup, file I/O, output and exit. Each case had two warm-up pairs and ten measured pairs in alternating order, with correctness checks against native SQLite.
+
+The [full results](bench/results/apple-m4-pro.md) include median absolute deviations at 1,000, 5,000, 20,000 and 100,000 events. See the [machine configuration and reproduction steps](bench/results/README.md), [workload definitions](bench/README.md) and [exact source revision](https://github.com/AakarSharma/blood-sqlite/commit/1a2363ad1717fa1786b4d09cce587f53f2e02e3d).
 
 ## Build and run
 
@@ -64,6 +87,7 @@ Install Python 3.8+, the SQLite CLI (3.45+ for the full test suite), a C compile
 make test
 make sanitize
 make bench-quick
+python3 bench/verify.py bench/results/apple-m4-pro.json --live
 ```
 
 `make test` runs Blood's checker, linter and release tests plus the CLI, interoperability, transaction and differential suites. `make sanitize` runs native tests under AddressSanitizer and UndefinedBehaviorSanitizer. The [benchmark guide](bench/README.md) explains the workloads, timing boundaries and result validation.

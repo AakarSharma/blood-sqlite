@@ -1,6 +1,6 @@
 # Blood SQLite benchmarks
 
-The suite compares the Blood CLI with SQLite across deterministic workloads at 1,000, 5,000 and 20,000 events. It reports CLI wall time and steady-state SQL time in separate tables. Each comparison runs the same SQL and verifies the results against SQLite before recording timings.
+The [published report](results/README.md) covers 125 cases through 100,000 events. The default local suite compares the Blood CLI with SQLite across deterministic workloads at 1,000, 5,000 and 20,000 events. It reports CLI wall time and steady-state SQL time in separate tables. Each comparison runs the same SQL and verifies the results against SQLite before recording timings.
 
 ## Run
 
