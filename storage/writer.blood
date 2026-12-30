@@ -43,11 +43,16 @@ priv fn available(page: Page) -> u64 {
     page.base + page.tail - page.pointers - 2 * page.count
 }
 
-priv fn append_cell(mut file: Pages, mut page: Page, cell: [u8]) {
-    page.tail -= cell.len()
+priv fn reserve_cell(mut file: Pages, mut page: Page, length: u64) -> u64 {
+    page.tail -= length
     file.bytes.put_u16_be(page.pointers + page.count * 2, page.tail.to_u16())
-    file.bytes.copy_from_slice(page.base + page.tail, cell, 0, cell.len())
     page.count += 1
+    page.base + page.tail
+}
+
+priv fn append_cell(mut file: Pages, mut page: Page, cell: [u8]) {
+    let start = reserve_cell(mut file, mut page, cell.len())
+    file.bytes.copy_from_slice(start, cell, 0, cell.len())
 }
 
 priv fn spill(mut file: Pages, bytes: [u8]) -> u64 fails { bloodsql.SqlError } {
@@ -225,18 +230,32 @@ priv fn next_key(keys: Keys, level: [Key], mut pos: Position) -> Key fails { blo
     key
 }
 
-priv fn pack_index_cell(mut cell: std.bytes.Bytes, mut file: Pages, keys: Keys, key: Key) fails { bloodsql.SqlError } {
-    if keys.lists.is_empty() {
-        return pack_cell(mut cell, mut file, keys.records[key.at.record], key.size, .None, key.left)?
+priv fn put_number(mut dst: std.bytes.Bytes, at: u64, n: i64, tag: u64) {
+    match tag {
+        1 => dst.set(at, n.to_u8()),
+        2 => dst.put_u16_be(at, n.to_u16()),
+        3 => dst.put_u24_be(at, n.to_u32()),
+        4 => dst.put_u32_be(at, n.to_u32()),
+        5 => {
+            dst.put_u16_be(at, (n >> 32).to_u16())
+            dst.put_u32_be(at + 2, n.to_u32())
+        },
+        6 => dst.put_u64_be(at, n.to_u64()),
+        _ => (),
     }
-    // Two integer serial types always fit a three-byte header and never spill to overflow.
-    cell.clear()
-    if key.left != 0 { cell.push_u32_be(key.left.to_u32()) }
-    cell.push_byte(key.size.payload.to_u8())
-    cell.push_byte(3)
-    cell.push_u16_le(key.size.packed_types.to_u16())
-    push_number(mut cell, keys.first + key.at.list.to_i64(), key.size.packed_types & 255)
-    push_number(mut cell, keys.lists[key.at.list][key.at.record], key.size.packed_types >> 8)
+}
+
+priv fn append_integer_key(mut file: Pages, mut page: Page, keys: Keys, key: Key) {
+    // Two integer serial types fit a three-byte header and never spill to overflow.
+    let child: u64 = if key.left != 0 { 4 } else { 0 }
+    let at = reserve_cell(mut file, mut page, key.size.payload + 1 + child)
+    if child != 0 { file.bytes.put_u32_be(at, key.left.to_u32()) }
+    at += child
+    let header = key.size.payload | (3 << 8) | (key.size.packed_types << 16)
+    file.bytes.put_u32_le(at, header.to_u32())
+    let tag = key.size.packed_types & 255
+    put_number(mut file.bytes, at + 4, keys.first + key.at.list.to_i64(), tag)
+    put_number(mut file.bytes, at + 4 + field_size(tag), keys.lists[key.at.list][key.at.record], key.size.packed_types >> 8)
 }
 
 priv fn index_cell_width(usable: u64, key: Key) -> u64 {
@@ -281,8 +300,10 @@ priv fn write_index(
                 finish_page(mut file, page, key.left)
                 parents.push(Key { left: page.number, ..key })
                 page = new_index_page(mut file, leaf)?
+            } else if !keys.lists.is_empty() {
+                append_integer_key(mut file, mut page, keys, key)
             } else {
-                pack_index_cell(mut cell, mut file, keys, key)?
+                pack_cell(mut cell, mut file, keys.records[key.at.record], key.size, .None, key.left)?
                 if cell.len() < 4 { cell.resize(4, 0) }
                 append_cell(mut file, mut page, cell)
             }
