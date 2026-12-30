@@ -19,6 +19,26 @@ def run_cli(*args, script=b""):
 
 
 class CommandLine(unittest.TestCase):
+    def test_batch_boundaries_preserve_utf8_and_exact_eof(self):
+        text = "🍵".encode()
+        for size in (256 * 1024, 4 * 1024 * 1024, 8 * 1024 * 1024):
+            with self.subTest(size=size):
+                result = run_cli(script=b"SELECT 9;".ljust(size))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, b"9\n")
+                script = b"SELECT '".rjust(size - 1) + text + b"';"
+                result = run_cli(script=script)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, text + b"\n")
+
+    def test_invalid_utf8_in_final_block_prevents_earlier_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "invalid.db"
+            script = b"CREATE TABLE t(x);".ljust(4 * 1024 * 1024) + b"\xf0\x9f"
+            result = run_cli(path, script=script)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertFalse(path.exists())
+
     def test_readme_example_and_sqlite_roundtrip(self):
         expected = b"name|sold|revenue_cents\nTea|5|1250\nCoffee|2|800\nCocoa|0|0\n"
         with tempfile.TemporaryDirectory() as directory:

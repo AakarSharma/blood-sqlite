@@ -130,12 +130,32 @@ priv fn run_cli(flags: Options, sql: str, mut output: Vec<u8>)
     std.sys.Stdio.eprintln("elapsed_ns=$elapsed")
 }
 
+priv const SMALL_INPUT: u64 = 256 * 1024
+priv const LARGE_INPUT: u64 = 4 * 1024 * 1024
+
+priv fn read_batch_sql() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let input = std.bytes.Bytes.with_capacity(SMALL_INPUT)
+    let probe = std.bytes.Bytes.new()
+    loop {
+        let spare = input.cap() - input.len()
+        if spare < 4 {
+            // Probe for EOF before growing a full buffer. Request at least one
+            // full UTF-8 scalar even on terminals that transcode to UTF-8.
+            probe.clear()
+            if std.sys.Stdio.read_in_max(mut probe, 32)? == 0 { break }
+            if input.cap() < LARGE_INPUT { input.reserve(LARGE_INPUT - input.len()) }
+            input.push_bytes(probe.view_of())
+        } else if std.sys.Stdio.read_in_max(mut input, spare)? == 0 { break }
+    }
+    std.bytes.Bytes.into_str(move input)?
+}
+
 priv fn launch(flags: Options, mut out: Vec<u8>) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, SqlError } {
     let terminal = flags.sql.is_none() && flags.setup.is_empty() && std.sys.Stdio.is_tty(0)
     let interactive = if flags.interactive is .Some(enabled) { enabled } else { terminal }
     if interactive { return run_shell(flags, terminal)? }
-    let sql = if flags.sql is .Some(s) { s.clone() } else { std.bytes.Bytes.into_str(std.sys.Stdio.read_all_bytes(std.u64.MAX)?)? }
+    let sql = if flags.sql is .Some(s) { s.clone() } else { read_batch_sql()? }
     run_cli(flags, sql, mut out)?
     0
 }
