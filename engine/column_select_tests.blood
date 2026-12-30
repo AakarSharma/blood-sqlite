@@ -1,5 +1,12 @@
 namespace bloodsql
 
+priv fn column_select(tables: [Relation], stmt: Statement, data: [storage.Columns]) -> Option<Rows> fails { SqlError } {
+    let .Some(query) = vector_query(tables, stmt, [])? else { return .None }
+    let VectorQuery { program: p, plan, select } = move query
+    p.vectors = .Some(data[p.sources[0]])
+    .Some(run_vectors(p, select, move plan)?)
+}
+
 test "typed snapshots and rows agree on groups, filters, SQL expressions and result order" {
     let t = demo_table()?
     let data = storage.Columns {
@@ -51,6 +58,6 @@ test "vector reductions preserve overflow errors, empty tables and dynamic filte
     assert count.data == [[.Int(1)]]
     let .Some(filtered) = column_select(tables, queries[3], empty)? else { fail error("expected count") }
     assert filtered.data == [[.Int(0)]]
-    assert !can_column_select(tables, queries[4])?
-    assert !can_column_select(tables, queries[5])?
+    assert vector_query(tables, queries[4], [])?.is_none()
+    assert vector_query(tables, queries[5], [])?.is_none()
 }
