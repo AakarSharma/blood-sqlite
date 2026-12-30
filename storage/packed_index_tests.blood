@@ -1,0 +1,53 @@
+namespace bloodsql.storage
+
+// The final key occupies the six bytes above the first key after a page split.
+priv fn split_index_leaf() -> Vec<u8> fails { bloodsql.SqlError } {
+    let writer = Writer.new(Format { page_size: 512, reserved: 12 })?
+    writer.integer_index("i", "t", "CREATE INDEX i ON t(x)", 7, [[10, 11, 12, 13]])?
+    let bytes = writer.finish(0, 0)?
+    let page: u64 = 512
+    assert std.bytes.load_u16_be(bytes, page + 8) == 494
+    for i in 0..3 { bytes.put_u16_be(page + 8 + 2 * i, (488 - 6 * i).to_u16()) }
+    bytes.put_u16_be(page + 14, 494)
+    bytes[page + 499] = 14
+    bytes
+}
+
+test "packed index leaves retain a wrapped key or a freeblock above the initial run" {
+    let bytes = split_index_leaf()?
+    let page: u64 = 512
+    let keys = decode(bytes, true)?.indexes[0].postings
+    assert keys.lists == [[11i64, 12, 13, 14]]
+    assert keys.records() == decode(bytes)?.indexes[0].records
+
+    bytes.put_u16_be(page + 3, 3)
+    bytes.put_u16_be(page + 1, 494)
+    bytes.put_u16_be(page + 494, 0)
+    bytes.put_u16_be(page + 496, 6)
+    let remaining = decode(bytes, true)?.indexes[0].postings
+    assert remaining.lists == [[11i64, 12, 13]]
+    assert remaining.records() == decode(bytes)?.indexes[0].records
+    bytes.put_u16_be(page + 496, 5)
+    assert (try decode(bytes, true)).is_err()
+    bytes[page + 7] = 1
+    assert decode(bytes, true)?.indexes[0].postings.records() == remaining.records()
+    bytes.put_u16_be(page + 496, 7)
+    assert (try decode(bytes, true)).is_err()
+}
+
+test "packed index prefixes cannot conceal overlaps, invalid pointers or malformed records" {
+    let bytes = split_index_leaf()?
+    let page: u64 = 512
+    for at in [0u16, 475, 476, 482, 488, 497, 65535] {
+        let broken = bytes.clone()
+        broken.put_u16_be(page + 14, at)
+        assert (try decode(broken)).is_err()
+        assert (try decode(broken, true)).is_err()
+    }
+    for offset in 0..4 {
+        let broken = bytes.clone()
+        broken[page + 482 + offset] = 10
+        assert (try decode(broken)).is_err()
+        assert (try decode(broken, true)).is_err()
+    }
+}

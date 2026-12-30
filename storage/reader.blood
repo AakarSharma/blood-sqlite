@@ -181,19 +181,24 @@ priv fn read_node(page: [u8], number: u64, index: bool) -> Node fails { bloodsql
     Node { leaf, count, pointers, tail, right, freeblock, fragments: page[start + 7].to_u64() }
 }
 
+@inline
+priv fn record_pair(mut tree: Tree, expected: Option<ExpectedIndex>, pair: IntegerPair) {
+    if expected is .Some(index) {
+        if accepts_pair(index, tree.last, pair) { tree.matched += 1 }
+        else { tree.gather.supported = false }
+        tree.last = .Some(pair)
+    } else {
+        append_pair(mut tree.entries, pair)
+    }
+}
+
 priv fn read_entry(
     file: Snapshot, mut seen: std.BitSet, mut cell: std.bytes.Reader, mut tree: Tree, at: u64, expected: Option<ExpectedIndex>,
 ) needs { PageRead } fails { bloodsql.SqlError } {
     let size = varint(mut cell)?
     if tree.index {
         if tree.entries.compact && integer_pair(mut cell, size) is .Some(pair) {
-            if expected is .Some(index) {
-                if accepts_pair(index, tree.last, pair) { tree.matched += 1 }
-                else { tree.gather.supported = false }
-                tree.last = .Some(pair)
-            } else {
-                append_pair(mut tree.entries, pair)
-            }
+            record_pair(mut tree, expected, pair)
             return
         }
         if expected.is_some() {
@@ -298,6 +303,27 @@ priv fn packed_prefix(
     i
 }
 
+// An index split may leave a freeblock or the final key above the first
+// cell. Treat the descending run as one extent even when it ends mid-page.
+priv fn packed_index_prefix(
+    page: [u8], node: Node, mut tree: Tree, mut run: Extent, expected: Option<ExpectedIndex>,
+) -> u64 {
+    let i: u64 = 0
+    while i < node.count && tree.entries.compact {
+        let at = std.bytes.load_u16_be(page, node.pointers + 2 * i).to_u64()
+        if at < node.tail || at + 4 > run.start { break }
+        let limit = at + 1 + page[at].to_u64()
+        if limit > run.start || (i != 0 && limit != run.start) { break }
+        let .Some(pair) = integer_pair_payload(page[at + 1..limit]) else { break }
+        record_pair(mut tree, expected, pair)
+        if !tree.gather.supported { return 0 }
+        if i == 0 { run.end = limit }
+        run.start = at
+        i += 1
+    }
+    i
+}
+
 priv fn walk(
     file: Snapshot, mut seen: std.BitSet, number: u64, depth: u64, mut tree: Tree, expected: Option<ExpectedIndex> = .None,
 ) needs { PageRead } fails { bloodsql.SqlError } {
@@ -312,12 +338,19 @@ priv fn walk(
         if tree.leaf_depth != depth { fail bloodsql.error("Unbalanced SQLite tree") }
     }
     let areas: Vec<Extent> = []
-    let packed_start = page.len()
+    let run = Extent { start: page.len(), end: page.len() }
     let first = if node.leaf && tree.gather.plan.is_some() {
-        packed_prefix(page, node, (number - 1) * file.page_size, mut tree, mut packed_start)?
+        packed_prefix(page, node, (number - 1) * file.page_size, mut tree, mut run.start)?
+    } else if node.leaf && tree.index && tree.entries.compact {
+        packed_index_prefix(page, node, mut tree, mut run, expected)
     } else { 0 }
     if !tree.gather.supported { return }
-    let occupied = page.len() - packed_start
+    let occupied = run.end - run.start
+    let packed_start = run.start
+    if run.end != page.len() {
+        areas.push(run)
+        packed_start = page.len()
+    }
     for i in first..node.count {
         let cell = cell_reader(page, node, i)?
         let at = page.len() - cell.remaining()

@@ -25,18 +25,24 @@ priv fn integer_tag(tag: u64) -> bool {
 
 // Only consume an exact pair of integer fields. Other encodings use the full record decoder.
 priv fn integer_pair(mut cell: std.bytes.Reader, size: u64) -> Option<IntegerPair> {
-    if size < 3 || size > 19 { return .None }
+    if size > 19 { return .None }
     let probe = cell
     let .Some(bytes) = probe.take(size) else { return .None }
-    if bytes[0] != 3 { return .None }
+    let .Some(pair) = integer_pair_payload(bytes) else { return .None }
+    let _ = cell.skip(size)
+    .Some(pair)
+}
+
+@inline
+priv fn integer_pair_payload(bytes: [u8]) -> Option<IntegerPair> {
+    if bytes.len() < 3 || bytes[0] != 3 { return .None }
     let a = bytes[1].to_u64()
     let b = bytes[2].to_u64()
     if !integer_tag(a) || !integer_tag(b) { return .None }
     let split = 3 + field_size(a)
-    if split + field_size(b) != size { return .None }
+    if split + field_size(b) != bytes.len() { return .None }
     let key = read_integer(a, bytes[3..split])
     let rowid = read_integer(b, bytes[split..])
-    let _ = cell.skip(size)
     .Some(IntegerPair { key, rowid })
 }
 
