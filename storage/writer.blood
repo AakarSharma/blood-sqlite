@@ -252,6 +252,7 @@ priv fn write_header(mut file: Pages, format: Format, user_version: i64, applica
     file.bytes.put_u32_be(28, (file.bytes.len() / file.stride).to_u32())
     file.bytes.put_u32_be(40, format.schema_cookie)
     file.bytes.put_u32_be(44, 4)
+    file.bytes.put_u32_be(48, format.default_cache_size.to_u32())
     file.bytes.put_u32_be(56, 1)
     file.bytes.put_u32_be(60, user_version.to_u32())
     file.bytes.put_u32_be(68, application_id.to_u32())

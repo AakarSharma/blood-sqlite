@@ -44,6 +44,7 @@ class StorageInterop(unittest.TestCase):
                     db.executescript(f"""
                         PRAGMA page_size={size};
                         PRAGMA user_version=-7;
+                        PRAGMA default_cache_size=567;
                         PRAGMA application_id=921;
                         CREATE TABLE items(id INTEGER PRIMARY KEY, tag TEXT UNIQUE, score REAL, raw BLOB);
                         CREATE INDEX by_score ON items(score, tag);
@@ -57,7 +58,9 @@ class StorageInterop(unittest.TestCase):
                 probes = "SELECT id FROM items WHERE score BETWEEN -1.5 AND -1 ORDER BY id;"
                 self.assertEqual(self.blood(probes), "-12\n-11\n-10\n-9\n-8\n")
                 self.assertEqual(self.blood("SELECT id FROM items WHERE id=-9223372036854775808;"), "-9223372036854775808\n")
+                original_cache = self.path.read_bytes()[48:52]
                 self.blood("INSERT INTO items VALUES (777, 'new', -1.5, X'ff00');")
+                self.assertEqual(self.path.read_bytes()[48:52], original_cache)
                 with closing(sqlite3.connect(self.path)) as db:
                     self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
                     self.assertEqual(db.execute("PRAGMA page_size").fetchone(), (size,))
@@ -142,6 +145,61 @@ class StorageInterop(unittest.TestCase):
                 self.assertEqual(self.blood("PRAGMA auto_vacuum; SELECT * FROM t;"), f"{mode}\n9\n")
                 self.blood("DELETE FROM t;", success=False)
                 self.assertEqual(self.path.read_bytes(), data)
+
+    def test_analyzed_files_allow_reads_and_reject_writes(self):
+        stats = "SELECT tbl, idx, stat FROM sqlite_stat1 ORDER BY tbl, idx;"
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""
+                CREATE TABLE t(id INTEGER PRIMARY KEY, tag TEXT);
+                CREATE INDEX by_tag ON t(tag);
+                CREATE TABLE u(n);
+                INSERT INTO t VALUES(1, 'x'), (2, 'y'), (3, 'x');
+                INSERT INTO u VALUES(2);
+                ANALYZE;
+            """)
+            expected = "".join(f"{tbl}|{idx or ''}|{stat}\n" for tbl, idx, stat in db.execute(stats))
+        original = self.path.read_bytes()
+        self.assertEqual(self.blood(stats, "--readonly"), expected)
+        self.assertEqual(self.blood("SELECT id FROM t WHERE tag='x' ORDER BY id;"), "1\n3\n")
+        self.assertEqual(self.blood("SELECT name FROM sqlite_schema WHERE name='sqlite_stat1';"), "sqlite_stat1\n")
+        self.assertEqual(self.blood("PRAGMA integrity_check;"), "ok\n")
+        for sql in (
+            "INSERT INTO t VALUES(4,'z');",
+            "BEGIN; DELETE FROM u; COMMIT;",
+            "DROP TABLE t;",
+            "UPDATE sqlite_stat1 SET stat='false';",
+            "PRAGMA user_version=2;",
+        ):
+            with self.subTest(sql=sql):
+                self.blood(sql, success=False)
+                self.assertEqual(self.path.read_bytes(), original)
+
+    @unittest.skipIf(sqlite3.sqlite_version_info < (3, 37, 0), "requires SQLite STRICT tables")
+    def test_strict_checks_and_storage_classes_survive_rewrites(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""
+                CREATE TABLE t(id INTEGER PRIMARY KEY, n INT CHECK(n>id), x REAL, v ANY) STRICT;
+                CREATE INDEX by_n ON t(n);
+                INSERT INTO t VALUES(2,3,7,'004');
+                ALTER TABLE t ADD COLUMN bonus REAL CHECK(bonus >= 1) DEFAULT 3;
+            """)
+        self.assertEqual(self.blood("SELECT typeof(x), typeof(v), v FROM t WHERE n=3;"), "real|text|004\n")
+        self.blood("INSERT INTO t(id,n,x,v) VALUES(3,4,8,x'01ff');")
+        valid = self.path.read_bytes()
+        for sql in ("UPDATE t SET n=1;", "INSERT INTO t VALUES(4,'bad',9,10,1);"):
+            self.blood(sql, success=False)
+            self.assertEqual(self.path.read_bytes(), valid)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("SELECT * FROM t ORDER BY id").fetchall(),
+                             [(2, 3, 7.0, "004", 3.0), (3, 4, 8.0, b"\x01\xff", 3.0)])
+            db.executescript("PRAGMA ignore_check_constraints=ON; INSERT INTO t VALUES(4,1,42,NULL,3);")
+        invalid = self.path.read_bytes()
+        for sql in ("SELECT * FROM t;", "SELECT * FROM t WHERE id=4;", "SELECT * FROM t WHERE n=1;",
+                    "DELETE FROM t;"):
+            with self.subTest(sql=sql):
+                self.blood(sql, success=False)
+                self.assertEqual(self.path.read_bytes(), invalid)
 
     def test_savepoint_and_rollback_survive_reopen(self):
         self.blood("""

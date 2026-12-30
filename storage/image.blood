@@ -26,9 +26,11 @@ pub struct Format {
     pub reserved: u64 = 0,
     pub change_counter: u32 = 0,
     pub schema_cookie: u32 = 0,
+    pub default_cache_size: i32 = 0,
     pub auto_vacuum: bool = false,
     pub incremental: bool = false,
     pub extension_data: bool = false,
+    pub analyzed: bool = false,
 }
 
 pub struct Image {
@@ -89,6 +91,9 @@ pub fn check_writable(format: Format) fails { bloodsql.SqlError } {
     }
     if format.auto_vacuum || format.incremental {
         fail bloodsql.error("SQLite auto-vacuum files require read-only access")
+    }
+    if format.analyzed {
+        fail bloodsql.error("SQLite files containing ANALYZE statistics require read-only access")
     }
     if format.extension_data {
         fail bloodsql.error("Refusing to overwrite a database with reserved extension bytes")

@@ -36,6 +36,9 @@ pub fn Snapshot.open(data: [u8]) -> Snapshot fails { bloodsql.SqlError } {
 }
 
 priv fn has_reserved_data(file: Snapshot) -> bool {
+    for byte in file.data[72..92] {
+        if byte != 0 { return true }
+    }
     if file.page_size == file.usable { return false }
     let pos = file.usable
     while pos < file.data.len() {
@@ -52,13 +55,10 @@ priv fn header_format(file: Snapshot) -> Format {
         page_size: file.page_size, reserved: file.page_size - file.usable,
         change_counter: std.bytes.load_u32_be(file.data, 24),
         schema_cookie: std.bytes.load_u32_be(file.data, 40),
+        default_cache_size: std.bytes.load_i32_be(file.data, 48),
         auto_vacuum: std.bytes.load_u32_be(file.data, 52) != 0,
         incremental: std.bytes.load_u32_be(file.data, 64) != 0,
     }
-}
-
-pub fn Snapshot.format(file: Snapshot) -> Format {
-    Format { extension_data: has_reserved_data(file), ..header_format(file) }
 }
 
 priv fn claim(file: Snapshot, mut seen: std.BitSet, number: u64) -> [u8] from { file } fails { bloodsql.SqlError } {
@@ -265,6 +265,7 @@ priv fn read_directory(file: Snapshot, mut seen: std.BitSet) -> Image fails { bl
                 rootpage: entry.root, records: [],
             })
         } else {
+            if entry.name.starts_with("sqlite_stat") { image.format.analyzed = true }
             image.tables.push(Table {
                 name: move entry.name, sql: move entry.sql, rootpage: entry.root, rows: [],
             })
@@ -285,7 +286,7 @@ pub fn decode(data: [u8]) -> Image fails { bloodsql.SqlError } {
     let file = Snapshot.open(data)?
     let seen = std.BitSet.new()
     let image = read_directory(file, mut seen)?
-    image.format = file.format()
+    image.format.extension_data = has_reserved_data(file)
     for table in mut image.tables {
         let tree = Tree { index: false }
         walk(file, mut seen, table.rootpage, 1, mut tree)?

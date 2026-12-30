@@ -127,3 +127,17 @@ test "SQLite page-size sentinels and unsigned counter rollover" {
     assert (try Writer.new(Format { auto_vacuum: true })).is_err()
     assert (try Writer.new(Format { extension_data: true })).is_err()
 }
+
+test "persistent cache size survives rewriting and unrecognized header data prevents it" {
+    let bytes = encode(Image { format: Format { default_cache_size: -123 } })?
+    assert std.bytes.load_i32_be(bytes, 48) == -123
+    let restored = decode(bytes)?
+    assert restored.format.default_cache_size == -123
+    for i in 72..92 {
+        bytes[i] = 1
+        let extended = decode(bytes)?
+        assert extended.format.extension_data
+        assert (try Writer.new(extended.format)).is_err()
+        bytes[i] = 0
+    }
+}

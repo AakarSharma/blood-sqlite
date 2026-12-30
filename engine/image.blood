@@ -51,7 +51,9 @@ priv fn restore_table(move table: storage.Table) -> Relation fails { SqlError } 
 
 priv fn restore_rows(mut relation: Relation, move rows: Vec<storage.Row>) fails { SqlError } {
     let alias = relation.rowid_column
+    let stats = relation.name.starts_with("sqlite_stat")
     for row in mut rows {
+        if stats && row.values.len() != relation.fields.len() { fail error("invalid row in ${relation.name}") }
         if row.values.len() > relation.fields.len() || (alias != NONE && alias >= row.values.len()) {
             fail error("invalid record width in ${relation.name}")
         }
@@ -73,6 +75,7 @@ priv fn restore_rows(mut relation: Relation, move rows: Vec<storage.Row>) fails 
                 row.values[i] = .Real(n.to_f64())
             }
         }
+        let _ = check_constraints(relation, row, "abort")?
     }
     relation.rows = move rows
 }
@@ -127,6 +130,26 @@ priv fn restore_index(mut t: Relation, move index: storage.Index) fails { SqlErr
     t.indexes.push(move idx)
 }
 
+priv fn restore_statistics(move table: storage.Table) -> Relation fails { SqlError } {
+    let columns = match table.name {
+        "sqlite_stat1" => "tbl,idx,stat",
+        "sqlite_stat2" => "tbl,idx,sampleno,sample",
+        "sqlite_stat3" | "sqlite_stat4" => "tbl,idx,nEq,nLt,nDLt,sample",
+        _ => fail error("unknown SQLite statistics table: ${table.name}"),
+    }
+    if !same_name(table.sql, "CREATE TABLE ${table.name}($columns)") {
+        fail error("unsupported schema for ${table.name}")
+    }
+    let relation = Relation {
+        name: move table.name, sql: move table.sql, rootpage: table.rootpage,
+    }
+    for column in move columns.split(",") {
+        relation.fields.push(Field { name: move column, declared: "", affinity: .Blob })
+    }
+    restore_rows(mut relation, move table.rows)?
+    relation
+}
+
 priv fn restore_sequence(mut catalog: Catalog, rows: [storage.Row]) fails { SqlError } {
     for row in rows {
         if row.rowid <= 0 || row.values.len() != 2 { fail error("invalid sqlite_sequence row") }
@@ -158,6 +181,8 @@ priv fn restore_catalog(move image: storage.Image) -> Catalog fails { SqlError }
             catalog.has_sequence = true
             catalog.sequence_rootpage = table.rootpage
             sequences = move table.rows
+        } else if table.name.starts_with("sqlite_stat") {
+            catalog.tables.push(restore_statistics(move table)?)
         } else {
             catalog.tables.push(restore_table(move table)?)
         }
@@ -166,6 +191,9 @@ priv fn restore_catalog(move image: storage.Image) -> Catalog fails { SqlError }
     for index in move image.indexes {
         if !names.insert(std.text.ascii_lower_str(index.name)) { fail error("duplicate index: ${index.name}") }
         let owner = table_number(catalog.tables, index.table)?
+        if catalog.tables[owner].name.starts_with("sqlite_stat") {
+            fail error("unexpected index on ${index.table}")
+        }
         restore_index(mut catalog.tables[owner], move index)?
     }
     for t in catalog.tables {
@@ -207,10 +235,6 @@ priv fn export_catalog(catalog: Catalog) -> Vec<u8> fails { SqlError } {
         writer.table(storage.TableView { name: "sqlite_sequence", sql: SEQUENCE_SQL, rows })?
     }
     writer.finish(catalog.user_version, catalog.application_id)?
-}
-
-priv fn check_writable_image(data: [u8]) fails { SqlError } {
-    if !data.is_empty() { storage.check_writable(storage.Snapshot.open(data)?.format())? }
 }
 
 priv fn restore_roots(mut catalog: Catalog, data: [u8]) fails { SqlError } {
