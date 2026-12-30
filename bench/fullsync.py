@@ -1,0 +1,145 @@
+"""Repeat the file-write workloads with SQLite's macOS fullfsync pragma enabled."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import platform
+import sys
+from tempfile import TemporaryDirectory
+
+import run
+from workloads import WORKLOAD_VERSION, create_database, make_cases
+
+
+class FullSyncSQLite(run.Engine):
+    def command(self, database, setup):
+        if setup is not None:
+            raise run.BenchmarkError("Full sync comparison only supports CLI invocations")
+        command = super().command(database, setup)
+        return [*command[:-1], "-cmd", "PRAGMA fullfsync=ON;", database]
+
+
+def file_cases(scripts):
+    return [
+        case for case in make_cases(scripts)
+        if case.writes and case.database in ("fixture", "new")
+    ]
+
+
+def measure(options):
+    if platform.system() != "Darwin":
+        raise run.BenchmarkError("This experiment measures macOS fullfsync")
+    ordinary = run.Engine("sqlite3", run.executable(options.reference), True)
+    reference = FullSyncSQLite("sqlite3-fullfsync", ordinary.executable, True)
+    candidate = run.Engine("blood-sqlite", run.executable(options.candidate))
+    engines = (reference, candidate)
+    if run.file_hash(candidate.executable) == run.file_hash(reference.executable):
+        raise run.BenchmarkError("Expected separate Blood and SQLite binaries")
+    scripts = {n: create_database(n) for n in options.rows}
+    cases = file_cases(scripts)
+    report = {
+        "kind": "macos-fullfsync-file-writes",
+        "started_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source": run.source_identity(options.timeout),
+        "architecture": platform.machine(),
+        "os": platform.system(),
+        "config": {
+            "warmup_pairs": options.warmups,
+            "measurement_pairs": options.runs,
+            "row_counts": options.rows,
+            "workload_version": WORKLOAD_VERSION,
+            "clock": "perf_counter_ns",
+            "reference_arguments": reference.command("data.sqlite", None)[1:],
+        },
+    }
+    with TemporaryDirectory(prefix="blood-sqlite-sync-") as tmp:
+        root = Path(tmp)
+        for engine, expected in [(ordinary, b"0\n"), (reference, b"1\n")]:
+            result = run.invoke(
+                engine, ":memory:", b"PRAGMA fullfsync;\n", root,
+                options.timeout, "verify SQLite fullfsync",
+            )
+            run.assert_equal(expected, result.stdout, engine.label)
+        report["engines"] = [
+            run.engine_identity(e, root, options.timeout, identify_sqlite=e.sqlite_cli)
+            for e in engines
+        ]
+        fixtures = run.prepare_fixtures(scripts, ordinary, root, options.timeout)
+        report["fixtures"] = [
+            {"rows": n, "sha256": f.sha256, "settings": f.pragmas, "state": f.state}
+            for n, f in fixtures.items()
+        ]
+        inputs = run.Inputs(root, fixtures, {}, options.timeout)
+        expected = run.preflight(cases, engines, inputs)
+        report["cases"] = [
+            run.time_case(case, oracle, engines, inputs, options, i)
+            for i, (case, oracle) in enumerate(zip(cases, expected))
+        ]
+        for engine, meta in zip(engines, report["engines"]):
+            if run.file_hash(engine.executable) != meta["executable_sha256"]:
+                raise run.BenchmarkError("An executable changed during measurement")
+    report["payload_sha256"] = run.payload_sha256(report)
+    return report
+
+
+def markdown(report):
+    config = report["config"]
+    lines = [
+        "# File writes with full flushes requested on macOS",
+        "",
+        "This separate experiment uses the same SQL, fixtures, alternating engine "
+        "order, result checks and file integrity checks as the [default comparison]"
+        "(upstream-m4-pro.md). It changes one SQLite CLI option. "
+        "Each connection runs [`PRAGMA fullfsync=ON`](https://sqlite.org/pragma.html#pragma_fullfsync) "
+        "via `-cmd`, including that startup cost in the measurement. "
+        "Blood keeps its default synced replacement. The two engines still use "
+        "different commit protocols. These timings do not establish equal crash safety.",
+        "",
+        f"SQLite {report['engines'][0]['version']} and Blood on {report['os']} "
+        f"{report['architecture']}. Median milliseconds ± median absolute deviation "
+        f"across {config['measurement_pairs']} measured pairs after "
+        f"{config['warmup_pairs']} warm-ups. Ratios above 1 favor Blood. "
+        "Rollback is included as a control without a commit.",
+        "",
+        "| File workload | Rows | SQLite fullfsync | Blood | SQLite / Blood |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for case in report["cases"]:
+        cells = []
+        for engine in report["engines"]:
+            timing = case["timings"][engine["label"]]
+            cells.append(f"{timing['median_ns']/1e6:.3f} ± {timing['mad_ns']/1e6:.3f}")
+        lines.append(
+            f"| {case['name']} | {case['rows']:,} | {' | '.join(cells)} | "
+            f"{case['reference_over_candidate']:.2f}× |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", default="build/sqlite-3.55.0/sqlite3")
+    parser.add_argument("--candidate", default="build/blood-sqlite")
+    parser.add_argument("--json", type=Path, required=True)
+    parser.add_argument("--rows", nargs="+", type=int, default=[1000, 5000, 20000, 100000])
+    parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--warmups", type=int, default=2)
+    parser.add_argument("--timeout", type=float, default=60.0)
+    options = parser.parse_args()
+    if (options.runs < 2 or options.warmups < 0 or min(options.rows) < 8
+            or len(set(options.rows)) != len(options.rows)
+            or not 0 < options.timeout < float("inf") or options.json.exists()):
+        parser.error("Use unique sizes ≥ 8, ≥ 2 runs, ≥ 0 warm-ups, positive timeout and a new JSON file")
+    try:
+        report = measure(options)
+        with options.json.open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, indent=2)
+            stream.write("\n")
+        print(markdown(report), end="")
+    except (OSError, run.BenchmarkError) as error:
+        sys.exit(f"File benchmark failed — {error}")
+
+
+if __name__ == "__main__":
+    main()
