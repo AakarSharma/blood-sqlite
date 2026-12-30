@@ -44,6 +44,7 @@ pub struct Entries {
     pub records: Vec<Vec<bloodsql.Value>> = [],
     pub postings: Postings = Postings {},
     priv compact: bool = false,
+    priv pair_count: u64 = 0,
 }
 
 priv fn append_record_key(mut out: Entries, move record: Vec<bloodsql.Value>) {
@@ -58,8 +59,10 @@ priv fn append_record_key(mut out: Entries, move record: Vec<bloodsql.Value>) {
 priv fn append_pair(mut out: Entries, pair: IntegerPair) {
     if out.postings.lists.is_empty() { out.postings.first = pair.key }
     let list = pair.key.to_u64().wrapping_sub(out.postings.first.to_u64())
-    // Never regroup a descending input key. The general index validator must see its original position.
-    if !out.compact || pair.key < out.postings.first || list >= POSTING_LIMIT || list + 1 < out.postings.lists.len() {
+    // Bound empty lists by the number of keys seen. Fall back in original order
+    // so descending keys still reach the ordinary validator.
+    if !out.compact || pair.key < out.postings.first || list >= POSTING_LIMIT ||
+        (list >= 64 && list > out.pair_count) || list + 1 < out.postings.lists.len() {
         append_record_key(mut out, [.Int(pair.key), .Int(pair.rowid)])
         return
     }
@@ -68,4 +71,5 @@ priv fn append_pair(mut out: Entries, pair: IntegerPair) {
         while out.postings.lists.len() <= list { out.postings.lists.push([]) }
     }
     out.postings.lists[list].push(pair.rowid)
+    out.pair_count += 1
 }

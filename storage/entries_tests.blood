@@ -30,3 +30,29 @@ test "mixed, descending or wide keys preserve the original input order for valid
         assert image.indexes[0].records == records
     }
 }
+
+test "sparse integer keys cannot allocate a full span of empty posting lists" {
+    let records: Vec<Vec<bloodsql.Value>> = [[.Int(-1), .Int(1)], [.Int(4094), .Int(2)]]
+    let writer = Writer.new(Format { page_size: 512 })?
+    for i in 0..32 {
+        let name = "i$i"
+        writer.index(IndexView { name, table: "t", sql: "", records })?
+    }
+    let image = decode(writer.finish(0, 0)?, true)?
+    assert image.indexes.len() == 32
+    for index in image.indexes {
+        assert index.postings.lists.is_empty()
+        assert index.records == records
+    }
+}
+
+test "dense integer keys past the small-list threshold remain compact" {
+    let records: Vec<Vec<bloodsql.Value>> = []
+    for i in 0..256 { records.push([.Int(i.to_i64() - 128), .Int(i.to_i64())]) }
+    let writer = Writer.new(Format { page_size: 512 })?
+    writer.index(IndexView { name: "i", table: "t", sql: "", records })?
+    let image = decode(writer.finish(0, 0)?, true)?
+    assert image.indexes[0].records.is_empty()
+    assert image.indexes[0].postings.lists.len() == records.len()
+    assert image.indexes[0].postings.records() == records
+}
