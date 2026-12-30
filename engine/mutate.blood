@@ -273,6 +273,12 @@ priv fn matching(p: Program, filter: u64) -> Vec<u64> fails { SqlError } {
     let t = p.tables[p.sources[0]]
     let scan = plan_scan(p, 0, filter, NONE, false)
     let span = scan_span(p, Frame { positions: [], totals: [] }, scan)?
+    let predicate = ScanFilter {}
+    if scan.index == NONE && compile_filter(p, filter, mut predicate) && bounds_cover(t, scan, predicate) {
+        let range = Vec.with_capacity<u64>(span.end - span.start)
+        for pos in span.start..span.end { range.push(pos) }
+        return range
+    }
     let selected: Vec<u64> = []
     for i in span.start..span.end {
         let at = scan_position(t, scan.index, i, span.rowids)?

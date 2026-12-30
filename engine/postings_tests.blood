@@ -69,3 +69,18 @@ test "posting lists handle maximum and minimum integer keys without offset overf
     let _ = batch(mut db, "INSERT INTO t VALUES(-1,-9223372036854775808,9223372036854775807)")?
     assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
 }
+
+test "range edits keep residual predicates and rollback restores sparse rows and posting tails" {
+    let db = posting_fixture()?
+    let _ = batch(mut db, "DELETE FROM t WHERE id = -92 OR id = 91;
+        INSERT INTO t VALUES(-9223372036854775808,2,0),(9223372036854775807,2,0)")?
+    let original = db.to_image()?
+    let _ = batch(mut db, "BEGIN; DELETE FROM t WHERE id <= -60 AND memo > 30;
+        UPDATE t SET memo = -1 WHERE id BETWEEN 100 AND 130 AND memo > 215")?
+    assert batch(mut db, "SELECT count(*) FROM t WHERE id<=-60")?.data == [[.Int(30)]]
+    assert batch(mut db, "SELECT count(*) FROM t WHERE memo=-1")?.data == [[.Int(15)]]
+    let _ = batch(mut db, "DELETE FROM t WHERE id<=-70; DELETE FROM t WHERE id>=120")?
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    let _ = batch(mut db, "ROLLBACK")?
+    assert db.to_image()? == original
+}

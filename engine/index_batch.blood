@@ -103,11 +103,18 @@ priv fn can_delete_range(t: Relation, count: u64) -> bool {
 }
 
 priv fn remove_range(mut t: Relation, first: u64, end: u64) -> Vec<storage.Row> {
-    let removed = t.rows.slice(first, end)
-    for idx in mut t.indexes {
-        for row in removed { remove_index_row(mut idx, row) }
-    }
     let count = end - first
+    let removed = Vec.with_capacity<storage.Row>(count)
+    for i in first..end {
+        removed.push(std.mem.replace(mut t.rows[i], storage.Row { rowid: 0, values: [] }))
+    }
+    for idx in mut t.indexes {
+        if idx.postings.lists.len() <= count {
+            erase_interval(mut idx.postings, removed[0].rowid, removed[count - 1].rowid)
+        } else {
+            for row in removed { remove_index_row(mut idx, row) }
+        }
+    }
     let length = t.rows.len()
     if end < length {
         let rows = t.rows.slice_mut(first, length)

@@ -103,6 +103,18 @@ priv fn insert_posting(mut ids: Vec<i64>, key: i64) {
     }
 }
 
+priv fn erase_interval(mut postings: storage.Postings, first: i64, last: i64) {
+    for ids in mut postings.lists {
+        let start = posting_position(ids, first)
+        let end = start
+        while end < ids.len() && ids[end] <= last { end += 1 }
+        if start == end { continue }
+        let tail = ids.len() - end
+        ids.copy_within(start, end, tail)
+        ids.truncate(start + tail)
+    }
+}
+
 priv fn erase_posting(mut ids: Vec<i64>, key: i64) {
     let pos = posting_position(ids, key)
     let last = ids.len() - 1
