@@ -32,7 +32,7 @@ priv struct Selection {
 
 priv fn select_rows(
     file: Snapshot, page: [u8], node: Node, ranges: [RowRange], mut result: Selection,
-) fails { bloodsql.SqlError } {
+) needs { PageRead } fails { bloodsql.SqlError } {
     let pos: u64 = 0
     let dense = ranges.len() * 8 >= node.count
     for interval in ranges {
@@ -59,9 +59,10 @@ priv fn select_rows(
 
 priv fn seek_rows(
     file: Snapshot, root: u64, ranges: [RowRange], depth: u64, mut result: Selection,
-) fails { bloodsql.SqlError } {
+) needs { PageRead } fails { bloodsql.SqlError } {
     if depth > 32 { fail bloodsql.error("SQLite tree exceeds depth limit") }
-    let page = claim(file, mut result.seen, root)?
+    let buffer = claim_from(file, mut result.seen, root)?
+    let page = buffer.view_of()
     let node = read_node(page, root, false)?
     if depth > 1 && node.count == 0 { fail bloodsql.error("Empty SQLite child page") }
     if node.leaf {
@@ -92,6 +93,11 @@ priv fn seek_rows(
 
 /// Visit sorted disjoint inclusive ranges, reading payloads only for matching keys.
 pub fn Snapshot.read_rows(file: Snapshot, root: u64, ranges: [RowRange]) -> Vec<Row> fails { bloodsql.SqlError } {
+    provide { PageRead.Memory } { file.read_rows_from(root, ranges)? }
+}
+
+pub fn Snapshot.read_rows_from(file: Snapshot, root: u64, ranges: [RowRange]) -> Vec<Row>
+    needs { PageRead } fails { bloodsql.SqlError } {
     if ranges.is_empty() { return [] }
     for i in 0..ranges.len() {
         if ranges[i].first > ranges[i].last || (i > 0 && ranges[i - 1].last >= ranges[i].first) {

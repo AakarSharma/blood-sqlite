@@ -1,0 +1,65 @@
+namespace bloodsql
+
+priv const POSITION_PATH: str = "/positioned.db"
+priv const POSITION_SELECT: str = "SELECT label FROM events WHERE id = 7;"
+
+priv fn prepare_position_file() needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
+    let output: Vec<u8> = []
+    run_file(POSITION_PATH,
+        "CREATE TABLE events(id INTEGER PRIMARY KEY, bucket INT, label TEXT); CREATE INDEX buckets ON events(bucket); INSERT INTO events VALUES(7, 2, 'original');",
+        Options {}, mut output)?
+}
+
+priv fn assert_position_failure(expected: str) needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
+    let output: Vec<u8> = []
+    let rejected = try {
+        run_file(POSITION_PATH, POSITION_SELECT, Options { readonly: true }, mut output)?
+        false
+    } catch {
+        SqlError { message } => message.starts_with(expected),
+        _ => ?,
+    }
+    assert rejected
+    assert output.is_empty()
+}
+
+priv layer PositionShortRead: std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        if at > 0 { return 0 }
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+    ..
+}
+
+priv layer PositionLateSidecar: std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let count = std.sys.Fs.read_at(fd, at, len, mut into)?
+        if at > 0 { std.sys.Fs.write("/positioned.db-wal", b"late sidecar")? }
+        count
+    }
+    ..
+}
+
+priv layer PositionReplaced: std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let count = std.sys.Fs.read_at(fd, at, len, mut into)?
+        if at > 0 { std.sys.Fs.write(POSITION_PATH, b"replacement")? }
+        count
+    }
+    ..
+}
+
+test "positioned reads stage rows before verifying file state" {
+    provide { std.sys.MemFs } {
+        prepare_position_file()?
+        let out: Vec<u8> = []
+        run_file(POSITION_PATH,
+            "SELECT label FROM events WHERE bucket = 2; SELECT label FROM events WHERE id = 7;",
+            Options { readonly: true }, mut out)?
+        assert out == b"original\noriginal\n"
+        provide { PositionShortRead } { assert_position_failure("Short read")? }
+        provide { PositionLateSidecar } { assert_position_failure("refusing database with SQLite sidecar")? }
+        std.sys.Fs.remove("/positioned.db-wal")?
+        provide { PositionReplaced } { assert_position_failure("database changed")? }
+    }
+}

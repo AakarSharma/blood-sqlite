@@ -1,0 +1,31 @@
+namespace bloodsql.storage
+
+pub struct PageBuffer {
+    priv borrowed: [u8] = [],
+    priv owned: std.bytes.Bytes = std.bytes.Bytes.new(),
+}
+
+pub fn PageBuffer.view_of(page: PageBuffer) -> [u8] from { page } {
+    if !page.borrowed.is_empty() { return page.borrowed }
+    page.owned.view_of()
+}
+
+pub service PageRead {
+    fn fetch(offset: u64, len: u64) -> std.bytes.Bytes fails { bloodsql.SqlError };
+}
+
+pub layer PageRead.Memory: PageRead {
+    fn fetch(_offset: u64, _len: u64) -> std.bytes.Bytes fails { bloodsql.SqlError } {
+        fail bloodsql.error("SQLite page is outside memory snapshot")
+    }
+}
+
+pub layer PageRead.File(fd: view std.os.Fd): PageRead needs { std.sys.Fs } {
+    fn fetch(offset: u64, len: u64) -> std.bytes.Bytes fails { bloodsql.SqlError } {
+        let bytes = std.bytes.Bytes.with_capacity(len)
+        let _ = std.sys.Fs.read_at(fd, offset, len, mut bytes) catch {
+            std.sys.IoError { kind, .. } => fail bloodsql.error("Unable to read SQLite page at $offset ($kind)"),
+        }
+        bytes
+    }
+}

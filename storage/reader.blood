@@ -3,13 +3,18 @@ namespace bloodsql.storage
 @derive(Copy)
 pub struct Snapshot {
     priv data: [u8],
+    priv file_len: u64,
     priv page_size: u64,
     priv usable: u64,
     priv pages: u64,
 }
 
 pub fn Snapshot.open(data: [u8]) -> Snapshot fails { bloodsql.SqlError } {
-    if data.len() < 100 || data[..15] != b"SQLite format 3" || data[15] != 0 {
+    Snapshot.open_header(data, data.len())?
+}
+
+pub fn Snapshot.open_header(data: [u8], file_len: u64) -> Snapshot fails { bloodsql.SqlError } {
+    if data.len() < 100 || data.len() > file_len || data[..15] != b"SQLite format 3" || data[15] != 0 {
         fail bloodsql.error("File is not a SQLite 3 database")
     }
     if data[18] == 2 || data[19] == 2 { fail bloodsql.error("SQLite WAL mode is unsupported") }
@@ -18,12 +23,13 @@ pub fn Snapshot.open(data: [u8]) -> Snapshot fails { bloodsql.SqlError } {
     }
     let raw_size = std.bytes.load_u16_be(data, 16).to_u64()
     let size = if raw_size == 1 { 65536 } else { raw_size }
-    if size < 512 || size.popcount() != 1 || data.len() % size != 0 {
+    if size < 512 || size.popcount() != 1 || file_len % size != 0 {
         fail bloodsql.error("Invalid SQLite page size or truncated file")
     }
     let usable = size - data[20].to_u64()
     if usable < 480 { fail bloodsql.error("Invalid SQLite page reserve") }
-    let pages = data.len() / size
+    let pages = file_len / size
+    if pages > std.u32.MAX.to_u64() { fail bloodsql.error("SQLite file has too many pages") }
     let claimed = std.bytes.load_u32_be(data, 28).to_u64()
     if claimed > 0 && std.bytes.load_u32_be(data, 24) == std.bytes.load_u32_be(data, 92) {
         if claimed > pages { fail bloodsql.error("SQLite file is missing pages") }
@@ -32,7 +38,7 @@ pub fn Snapshot.open(data: [u8]) -> Snapshot fails { bloodsql.SqlError } {
     let encoding = std.bytes.load_u32_be(data, 56)
     if encoding > 1 { fail bloodsql.error("Only UTF-8 SQLite files are supported") }
     if std.bytes.load_u32_be(data, 44) > 4 { fail bloodsql.error("Invalid SQLite schema format") }
-    Snapshot { data, page_size: size, usable, pages }
+    Snapshot { data, file_len, page_size: size, usable, pages }
 }
 
 priv fn has_reserved_data(file: Snapshot) -> bool {
@@ -53,7 +59,7 @@ priv fn has_reserved_data(file: Snapshot) -> bool {
 priv fn header_format(file: Snapshot) -> Format {
     Format {
         page_size: file.page_size, reserved: file.page_size - file.usable,
-        trailing_pages: file.pages < file.data.len() / file.page_size,
+        trailing_pages: file.pages < file.file_len / file.page_size,
         change_counter: std.bytes.load_u32_be(file.data, 24),
         schema_cookie: std.bytes.load_u32_be(file.data, 40),
         default_cache_size: std.bytes.load_i32_be(file.data, 48),
@@ -62,19 +68,33 @@ priv fn header_format(file: Snapshot) -> Format {
     }
 }
 
-priv fn claim(file: Snapshot, mut seen: std.BitSet, number: u64) -> [u8] from { file } fails { bloodsql.SqlError } {
+priv fn claim_offset(file: Snapshot, mut seen: std.BitSet, number: u64) -> u64 fails { bloodsql.SqlError } {
     if number == 0 || number > file.pages || number == lock_page(file.page_size) ||
         seen.get(number) || !seen.set(number) {
         fail bloodsql.error("Invalid or repeated SQLite page $number")
     }
-    let start = (number - 1) * file.page_size
+    (number - 1) * file.page_size
+}
+
+priv fn claim(file: Snapshot, mut seen: std.BitSet, number: u64) -> [u8] from { file } fails { bloodsql.SqlError } {
+    let start = claim_offset(file, mut seen, number)?
     file.data[start..start + file.usable]
+}
+
+priv fn claim_from(file: Snapshot, mut seen: std.BitSet, number: u64) -> PageBuffer from { file }
+    needs { PageRead } fails { bloodsql.SqlError } {
+    let start = claim_offset(file, mut seen, number)?
+    let end = start + file.usable
+    if end <= file.data.len() { return PageBuffer { borrowed: file.data[start..end] } }
+    let bytes = PageRead.fetch(start, file.usable)?
+    if bytes.len() != file.usable { fail bloodsql.error("Short read of SQLite page at $start") }
+    PageBuffer { owned: move bytes }
 }
 
 priv fn read_payload(
     file: Snapshot, mut seen: std.BitSet, mut cell: std.bytes.Reader, size: u64, index: bool,
-) -> Vec<bloodsql.Value> fails { bloodsql.SqlError } {
-    if size > MAX_PAYLOAD || size > file.data.len() { fail bloodsql.error("Oversized SQLite record") }
+) -> Vec<bloodsql.Value> needs { PageRead } fails { bloodsql.SqlError } {
+    if size > MAX_PAYLOAD || size > file.file_len { fail bloodsql.error("Oversized SQLite record") }
     let local = local_size(file.usable, size, index)
     let .Some(prefix) = cell.take(local) else { fail bloodsql.error("Truncated SQLite payload") }
     if local == size { return read_record(prefix)? }
@@ -84,7 +104,8 @@ priv fn read_payload(
     let .Some(link) = cell.u32_be() else { fail bloodsql.error("Missing SQLite overflow pointer") }
     let next = link.to_u64()
     while bytes.len() < size {
-        let page = claim(file, mut seen, next)?
+        let buffer = claim_from(file, mut seen, next)?
+        let page = buffer.view_of()
         next = std.bytes.load_u32_be(page, 0).to_u64()
         let count = std.num.min(size - bytes.len(), page.len() - 4)
         bytes.push_bytes(page[4..4 + count])
@@ -140,7 +161,7 @@ priv fn read_node(page: [u8], number: u64, index: bool) -> Node fails { bloodsql
 
 priv fn read_entry(
     file: Snapshot, mut seen: std.BitSet, mut cell: std.bytes.Reader, mut tree: Tree, at: u64, expected: Option<ExpectedIndex>,
-) fails { bloodsql.SqlError } {
+) needs { PageRead } fails { bloodsql.SqlError } {
     let size = varint(mut cell)?
     if tree.index {
         if tree.entries.compact && integer_pair(mut cell, size) is .Some(pair) {
@@ -257,9 +278,10 @@ priv fn packed_prefix(
 
 priv fn walk(
     file: Snapshot, mut seen: std.BitSet, number: u64, depth: u64, mut tree: Tree, expected: Option<ExpectedIndex> = .None,
-) fails { bloodsql.SqlError } {
+) needs { PageRead } fails { bloodsql.SqlError } {
     if depth > 32 { fail bloodsql.error("SQLite tree exceeds depth limit") }
-    let page = claim(file, mut seen, number)?
+    let buffer = claim_from(file, mut seen, number)?
+    let page = buffer.view_of()
     let node = read_node(page, number, tree.index)?
     if depth > 1 && node.count == 0 { fail bloodsql.error("Empty SQLite child page") }
     if node.leaf {
@@ -333,7 +355,7 @@ priv fn read_schema(values: [bloodsql.Value]) -> Schema fails { bloodsql.SqlErro
     Schema { kind: kind.clone(), name: name.clone(), table: table.clone(), sql, root: page.to_u64() }
 }
 
-priv fn read_directory(file: Snapshot, mut seen: std.BitSet) -> Image fails { bloodsql.SqlError } {
+priv fn read_directory(file: Snapshot, mut seen: std.BitSet) -> Image needs { PageRead } fails { bloodsql.SqlError } {
     let schema = Tree { index: false }
     walk(file, mut seen, 1, 1, mut schema)?
     if !schema.rows.is_empty() &&
@@ -372,6 +394,10 @@ priv fn read_directory(file: Snapshot, mut seen: std.BitSet) -> Image fails { bl
 
 /// Read the schema and root page numbers without visiting table or index contents.
 pub fn Snapshot.schema(file: Snapshot) -> Image fails { bloodsql.SqlError } {
+    provide { PageRead.Memory } { file.schema_from()? }
+}
+
+pub fn Snapshot.schema_from(file: Snapshot) -> Image needs { PageRead } fails { bloodsql.SqlError } {
     let seen = std.BitSet.new()
     read_directory(file, mut seen)?
 }
@@ -388,7 +414,7 @@ pub fn decode(data: [u8], compact: bool = false) -> Image fails { bloodsql.SqlEr
 
 priv fn decode_index(
     file: Snapshot, mut seen: std.BitSet, mut index: Index, compact: bool, expected: Option<ExpectedIndex> = .None,
-) -> bool fails { bloodsql.SqlError } {
+) -> bool needs { PageRead } fails { bloodsql.SqlError } {
     let tree = Tree { index: true, entries: Entries { compact } }
     walk(file, mut seen, index.rootpage, 1, mut tree, expected)?
     index.records = move tree.entries.records
@@ -402,6 +428,12 @@ priv fn decode_index(
 priv fn read_image(
     data: [u8], compact: bool, move plans: Vec<EditPlan>, columnar: bool = false,
 ) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
+    provide { PageRead.Memory } { read_image_from(data, compact, move plans, columnar)? }
+}
+
+priv fn read_image_from(
+    data: [u8], compact: bool, move plans: Vec<EditPlan>, columnar: bool = false,
+) -> Option<Overlay> from { data } needs { PageRead } fails { bloodsql.SqlError } {
     let file = Snapshot.open(data)?
     let seen = std.BitSet.new()
     claim_reserved_pages(file, mut seen)?

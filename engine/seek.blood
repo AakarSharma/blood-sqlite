@@ -81,7 +81,7 @@ priv fn coalesce_ranges(mut ranges: Vec<storage.RowRange>) {
     ranges.truncate(last + 1)
 }
 
-priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request: Request) fails { SqlError } {
+priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request: Request) needs { storage.PageRead } fails { SqlError } {
     if request.full {
         restore_rows(mut t, snapshot.read_rows(t.rootpage, [storage.RowRange {}])?)?
         for idx in mut t.indexes {
@@ -94,14 +94,14 @@ priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request:
     if index == NONE {
         coalesce_ranges(mut request.rows)
         t.indexes.clear()
-        restore_rows(mut t, snapshot.read_rows(t.rootpage, request.rows)?)?
+        restore_rows(mut t, snapshot.read_rows_from(t.rootpage, request.rows)?)?
         return
     }
 
     let idx = t.indexes.remove(index) catch { NotFound => fail error("missing planned index") }
     t.indexes.clear()
     let ranges = union_keys(move request.keys)
-    let entries = snapshot.read_entries(idx.rootpage, ranges.len(), !idx.unique && idx.columns.len() == 1,
+    let entries = snapshot.read_entries_from(idx.rootpage, ranges.len(), !idx.unique && idx.columns.len() == 1,
         { key, i => key_position(key, ranges[i]) })?
     idx.entries = move entries.records
     let keys = Vec.with_capacity<i64>(idx.entries.len())
@@ -116,9 +116,27 @@ priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request:
             ids.push(storage.RowRange { first: key, last: key })
         }
     }
-    restore_rows(mut t, snapshot.read_rows(t.rootpage, ids)?)?
+    restore_rows(mut t, snapshot.read_rows_from(t.rootpage, ids)?)?
     restore_keys(mut idx, t.rows, move entries.postings)?
     t.indexes.push(move idx)
+}
+
+priv fn selective_catalog(snapshot: storage.Snapshot, statements: [Prepared], bounded_only: bool)
+    -> Option<Catalog> needs { storage.PageRead } fails { SqlError } {
+    let catalog = restore_catalog(snapshot.schema_from()?)?
+    let requests = Vec.filled<Request>(catalog.tables.len(), Request {})
+    for prepared in statements {
+        // Let execution report a binding or evaluation failure at its original statement boundary.
+        let eligible = request_range(catalog.tables, prepared.statement, mut requests) ?? false
+        if !eligible { return .None }
+    }
+    if bounded_only && requests.any({ request => request.full }) { return .None }
+    let i: u64 = 0
+    for request in move requests {
+        read_relation(snapshot, mut catalog.tables[i], move request)?
+        i += 1
+    }
+    .Some(move catalog)
 }
 
 /// The returned catalog belongs only to this immutable batch. Never persist it or reuse it for other SQL.
@@ -128,17 +146,7 @@ priv fn load_for_read(bytes: [u8], statements: [Prepared]) -> Catalog fails { Sq
         if !simple_read(prepared.statement) { return load_catalog(bytes)? }
     }
     let snapshot = storage.Snapshot.open(bytes)?
-    let catalog = restore_catalog(snapshot.schema()?)?
-    let requests = Vec.filled<Request>(catalog.tables.len(), Request {})
-    for prepared in statements {
-        // Let execution report a binding or evaluation failure at its original statement boundary.
-        let eligible = request_range(catalog.tables, prepared.statement, mut requests) ?? false
-        if !eligible { return load_catalog(bytes)? }
-    }
-    let i: u64 = 0
-    for request in move requests {
-        read_relation(snapshot, mut catalog.tables[i], move request)?
-        i += 1
-    }
-    catalog
+    let selected = provide { storage.PageRead.Memory } { selective_catalog(snapshot, statements, false)? }
+    if selected is .Some(catalog) { return move catalog }
+    load_catalog(bytes)?
 }
