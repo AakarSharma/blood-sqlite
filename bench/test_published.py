@@ -10,6 +10,37 @@ from verify import read_report, verify_report
 
 
 class PublishedReportTests(unittest.TestCase):
+    def test_m4_reports_use_identical_candidates_and_logical_inputs(self):
+        root = Path(__file__).with_name("results")
+        apple = read_report(root / "apple-m4-pro.json")
+        homebrew = read_report(root / "homebrew-m4-pro.json")
+        for key in ("source", "blood_compiler", "environment", "config"):
+            self.assertEqual(apple[key], homebrew[key])
+        for report in (apple, homebrew):
+            cli, steady = report["sections"]
+            self.assertEqual(
+                cli["engines"][0]["source_id"], steady["engines"][0]["source_id"]
+            )
+        for one, two in zip(apple["fixtures"], homebrew["fixtures"]):
+            for key in ("rows", "creation_sql", "state"):
+                self.assertEqual(one[key], two[key])
+        for one, two in zip(apple["sections"], homebrew["sections"]):
+            self.assertEqual(one["engines"][1], two["engines"][1])
+            self.assertNotEqual(
+                one["engines"][0]["source_id"], two["engines"][0]["source_id"]
+            )
+            self.assertEqual(len(one["cases"]), len(two["cases"]))
+            for a, b in zip(one["cases"], two["cases"]):
+                for key in (
+                    "name",
+                    "rows",
+                    "actions",
+                    "sql",
+                    "expected_stdout",
+                    "expected_write_state",
+                ):
+                    self.assertEqual(a[key], b[key], (a["name"], a["rows"], key))
+
     def test_published_tables_and_charts(self):
         reports = sorted(Path(__file__).with_name("results").glob("*.json"))
         self.assertTrue(reports, "Missing benchmark data")
