@@ -224,22 +224,28 @@ priv fn walk(
 priv fn read_schema(values: [bloodsql.Value]) -> Schema fails { bloodsql.SqlError } {
     if values.len() != 5 { fail bloodsql.error("Invalid SQLite schema entry") }
     let .Text(kind) = values[0] else { fail bloodsql.error("Missing SQLite object type") }
-    if kind != "index" && kind != "table" {
+    if kind != "index" && kind != "table" && kind != "view" {
         fail bloodsql.error("Unsupported SQLite schema object $kind")
     }
     let .Text(name) = values[1] else { fail bloodsql.error("Missing SQLite object name") }
     let .Text(table) = values[2] else { fail bloodsql.error("Missing SQLite table name") }
-    if kind == "table" && !std.text.eq_ignore_ascii_case(name, table) {
+    if kind != "index" && !std.text.eq_ignore_ascii_case(name, table) {
         fail bloodsql.error("Mismatched SQLite table name")
     }
-    let .Int(page) = values[3] else { fail bloodsql.error("Missing SQLite root page") }
-    if page < 2 { fail bloodsql.error("Invalid or virtual SQLite table $name") }
+    let page: i64 = match values[3] {
+        .Int(n) => n,
+        .Null if kind == "view" => 0,
+        _ => fail bloodsql.error("Missing SQLite root page"),
+    }
+    if kind == "view" {
+        if page != 0 { fail bloodsql.error("Unexpected root page for SQLite view $name") }
+    } else if page < 2 { fail bloodsql.error("Invalid or virtual SQLite table $name") }
     let sql = match values[4] {
         .Text(text) => text.clone(),
         .Null if kind == "index" => "",
         _ => fail bloodsql.error("Missing SQLite schema SQL for $name"),
     }
-    Schema { name: name.clone(), table: table.clone(), sql, root: page.to_u64(), index: kind == "index" }
+    Schema { kind: kind.clone(), name: name.clone(), table: table.clone(), sql, root: page.to_u64() }
 }
 
 priv fn read_directory(file: Snapshot, mut seen: std.BitSet) -> Image fails { bloodsql.SqlError } {
@@ -257,10 +263,14 @@ priv fn read_directory(file: Snapshot, mut seen: std.BitSet) -> Image fails { bl
     let roots = std.Set.new<u64>()
     for row in schema.rows {
         let entry = read_schema(row.values)?
+        if entry.kind == "view" {
+            image.views.push(View { name: move entry.name, sql: move entry.sql })
+            continue
+        }
         if entry.root > file.pages || seen.get(entry.root) || !roots.insert(entry.root) {
             fail bloodsql.error("Invalid SQLite root page for ${entry.name}")
         }
-        if entry.index {
+        if entry.kind == "index" {
             image.indexes.push(Index {
                 name: move entry.name, table: move entry.table, sql: move entry.sql,
                 rootpage: entry.root, records: [],

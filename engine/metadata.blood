@@ -82,7 +82,7 @@ priv fn read_pragma(catalog: Catalog, name: str, arg: str) -> Rows fails { SqlEr
         },
         "user_version" => pragma_value(name, .Int(catalog.user_version)),
         "application_id" => pragma_value(name, .Int(catalog.application_id)),
-        "table_info" => table_info(catalog.tables, arg),
+        "table_info" => relation_info(catalog, arg)?,
         "index_list" => index_list(catalog.tables, arg),
         "index_info" => index_info(catalog.tables, arg),
         "integrity_check" | "quick_check" => {
@@ -121,6 +121,9 @@ priv fn schema_table(catalog: Catalog, name: str) -> Relation fails { SqlError }
     if catalog.has_sequence {
         rows.data.push([.Text("table"), .Text("sqlite_sequence"), .Text("sqlite_sequence"), root_value(catalog.sequence_rootpage), .Text(SEQUENCE_SQL)])
     }
+    for stored in catalog.views {
+        rows.data.push([.Text("view"), .Text(stored.name.clone()), .Text(stored.name.clone()), .Int(0), .Text(stored.sql.clone())])
+    }
     let table = ephemeral(name, [], move rows)?
     table.sql = "CREATE TABLE sqlite_schema(type text,name text,tbl_name text,rootpage int,sql text)"
     for i in 0..table.fields.len() {
@@ -130,6 +133,8 @@ priv fn schema_table(catalog: Catalog, name: str) -> Relation fails { SqlError }
 }
 
 priv struct QueryCatalog {
+    priv views: Vec<u64> = [],
+    priv active: Vec<u64> = [],
     priv metadata: Vec<Relation> = [],
     priv physical: bool = false,
 }
@@ -139,7 +144,8 @@ priv fn collect_sources(catalog: Catalog, q: Select, mut scope: QueryCatalog) fa
         if same_name(s.table, "sqlite_schema") || same_name(s.table, "sqlite_master") || same_name(s.table, "sqlite_sequence") {
             if !has_object(scope.metadata, s.table) { scope.metadata.push(schema_table(catalog, s.table)?) }
         } else if !s.table.starts_with("\0") {
-            scope.physical = true
+            let id = view_number(catalog, s.table)
+            if id == NONE { scope.physical = true } else { collect_view(catalog, id, mut scope)? }
         }
     }
     for cte in q.ctes { collect_sources(catalog, cte.body.query, mut scope)? }
@@ -152,9 +158,10 @@ priv fn select_catalog(catalog: Catalog, exprs: [Expr], params: [Value], stats: 
                        q: Select, explain: bool) -> Rows fails { SqlError } {
     let scope = QueryCatalog {}
     collect_sources(catalog, q, mut scope)?
-    if !scope.metadata.is_empty() {
-        if scope.physical { scope.metadata.append_cloned(catalog.tables) }
-        return run_select(scope.metadata, exprs, params, stats, q, explain)?
+    let mode = if explain { QueryMode.Explain } else { QueryMode.Run }
+    if scope.metadata.is_empty() && scope.views.is_empty() {
+        return run_select(catalog.tables, exprs, params, stats, q, mode)?
     }
-    run_select(catalog.tables, exprs, params, stats, q, explain)?
+    load_views(catalog, mut scope, stats, if explain { .Describe } else { .Run })?
+    run_select(scope.metadata, exprs, params, stats, q, mode)?
 }

@@ -1,6 +1,6 @@
 # SQL supported by Blood SQLite
 
-The engine implements a subset of SQLite SQL. [File compatibility](file-format.md) also depends on whether the engine can parse every stored table and index definition.
+The engine implements a subset of SQLite SQL. [File compatibility](file-format.md) also depends on whether the engine can parse every stored table, index and view definition.
 
 ## Example
 
@@ -31,7 +31,7 @@ The query returns `Total | 27`, `East | 15` and `West | 12`, in that order.
 
 | Family | Supported forms |
 | --- | --- |
-| Schema | `CREATE TABLE`, `CREATE TABLE ... AS query`, `ALTER TABLE ... ADD [COLUMN]`, `CREATE [UNIQUE] INDEX`, `DROP TABLE`, `DROP INDEX`. Creation accepts `IF NOT EXISTS` and removal accepts `IF EXISTS`. |
+| Schema | `CREATE TABLE`, `CREATE TABLE ... AS query`, `ALTER TABLE ... ADD [COLUMN]`, `CREATE [UNIQUE] INDEX`, `CREATE VIEW`, `DROP TABLE`, `DROP INDEX`, `DROP VIEW`. Creation accepts `IF NOT EXISTS` and removal accepts `IF EXISTS`. |
 | Constraints | Column and table `PRIMARY KEY`, `UNIQUE` and `CHECK`, column `NOT NULL`, `DEFAULT` literals and parenthesized constant expressions. `INTEGER PRIMARY KEY` aliases the rowid and accepts `AUTOINCREMENT`. |
 | Inserts | `INSERT [OR ABORT\|IGNORE\|REPLACE] INTO` with optional column names, followed by one or more `VALUES` rows, `DEFAULT VALUES` or a query. `REPLACE INTO` is a shorthand. |
 | Other writes | `UPDATE table SET column = expression [, ...] [WHERE expression]` and `DELETE FROM table [WHERE expression]`. |
@@ -54,6 +54,18 @@ CREATE TABLE open_orders AS
 `ADD COLUMN` validates the new schema against existing rows and gives them the default value, or NULL if no default was supplied. A populated table requires a literal default for any new non-null column. Parenthesized arithmetic and function defaults require an empty table. The new column cannot be a primary key or have a UNIQUE constraint. Existing indexes, table constraints and STRICT typing remain in effect. Rolling back the change restores the old definition and row widths.
 
 `CREATE TABLE ... AS` creates an ordinary table from a SELECT, WITH query or VALUES list. The rows get consecutive rowids starting at 1 in result order. The new table takes its column names from the result, adding numeric suffixes to repeated names. Aliases make these names predictable. Source columns and CAST expressions provide declared types even when a query returns no rows. The possible declarations are `INT`, `REAL`, `NUM`, `TEXT` or no type. Keys, constraints, indexes and defaults stay with the original table.
+
+## Stored views
+
+```sql
+CREATE VIEW revenue_by_region(region, revenue) AS
+  SELECT region, sum(amount) FROM orders GROUP BY region;
+SELECT * FROM revenue_by_region ORDER BY revenue DESC;
+```
+
+A [view](https://www.sqlite.org/lang_createview.html) stores the query definition. New reads reflect changes to the source tables. The optional column list fixes the output names. A view can reference other views, CTEs and subqueries. An unresolved dependency, a cycle or a wrong column count fails on use. Each statement materializes the views it references once in dependency order, with a limit of 24 nested views. A filter outside the view applies after materialization.
+
+Views are read-only and have no implicit rowid. Parameter slots and temporary views are unsupported. `DROP VIEW` and `CREATE VIEW` participate in transactions and savepoints. `PRAGMA table_info` describes a view without reading its result rows. The engine preserves direct column types and derives types for casts. Other computed expressions can have an empty type.
 
 ## Data validation
 
@@ -171,4 +183,4 @@ Bind slots are one-based in SQL and zero-based in the Blood parameter array. `?N
 
 The parser limits expressions to 96 levels, nested queries to 24 levels, compound queries to 500 terms and parameters to 32,766 slots. The binder limits a join to 64 sources.
 
-The subset excludes column removal, table and column renaming, views, triggers, cascading or deferred foreign keys, generated columns, descending or expression indexes, custom collations, `WITHOUT ROWID`, window functions, correlated subqueries and `ATTACH`. Time-dependent defaults are unsupported.
+The subset excludes column removal, table and column renaming, temporary views, triggers, cascading or deferred foreign keys, generated columns, descending or expression indexes, custom collations, `WITHOUT ROWID`, window functions, correlated subqueries and `ATTACH`. Time-dependent defaults are unsupported.

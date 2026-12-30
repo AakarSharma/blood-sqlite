@@ -104,7 +104,7 @@ priv fn ordered_scan(p: Program, plan: Plan) -> bool {
     idx.columns.len() == 1 && col == t.rowid_column && scan.bounds.any({ b => b.kind is .Equal })
 }
 
-priv fn make_plan(p: Program, q: Select) -> Plan fails { SqlError } {
+priv fn make_plan(p: Program, q: Select, describe: bool = false) -> Plan fails { SqlError } {
     let plan = Plan { grouped: !p.aggregates.is_empty() || !q.groups.is_empty() }
     for item in q.items { expand_item(p, q, item, mut plan)? }
     if q.filter != NONE && p.slots[q.filter].grouped { fail error("misuse of aggregate in WHERE") }
@@ -130,6 +130,7 @@ priv fn make_plan(p: Program, q: Select) -> Plan fails { SqlError } {
         plan.reverse = plan.orders[0].desc
         plan.orders.clear()
     }
+    if describe { return plan }
     if q.offset != NONE { plan.offset = std.num.max(0, limit_integer(p, q.offset)?).to_u64() }
     if q.limit != NONE {
         let limit = limit_integer(p, q.limit)?
@@ -257,10 +258,14 @@ priv fn explain_plan(p: Program, plan: Plan) -> Rows {
     rows
 }
 
-priv fn simple_select(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, explain: bool) -> Rows fails { SqlError } {
+@derive(Copy, Eq)
+priv enum QueryMode { Run, Describe, Explain }
+
+priv fn simple_select(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, mode: QueryMode) -> Rows fails { SqlError } {
     let p = bind_program(tables, exprs, params, counters, q.sources, q.items, true)?
-    let plan = make_plan(p, q)?
-    if explain { return explain_plan(p, plan) }
+    let plan = make_plan(p, q, mode == .Describe)?
+    if mode == .Explain { return explain_plan(p, plan) }
+    if mode == .Describe { return describe_projection(p, plan) }
     let state = Pipeline {}
     if plan.stop != plan.offset {
         let positions = Vec.filled(p.sources.len(), NONE)

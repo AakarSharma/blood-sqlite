@@ -26,7 +26,8 @@ priv fn ephemeral(name: str, columns: [str], move rows: Rows) -> Relation fails 
             output_name(mut names, columns[i])
         }
         let kind = if i < rows.affinities.len() { rows.affinities[i] } else { Affinity.None }
-        table.fields.push(Field { name: move field, declared: "", affinity: kind })
+        let declared = if i < rows.declared.len() { rows.declared[i].clone() } else { "" }
+        table.fields.push(Field { name: move field, declared, affinity: kind })
     }
     for values in move rows.data {
         table.rows.push(storage.Row { rowid: table.rows.len().to_i64() + 1, values: move values })
@@ -70,8 +71,8 @@ priv fn resolve_output_names(mut exprs: Vec<Expr>, orders: [OrderTerm], labels: 
     }
 }
 
-priv fn run_nested(tables: [Relation], params: [Value], counters: Counters, nested: NestedQuery) -> Rows fails { SqlError } {
-    run_select(tables, nested.exprs, params, counters, nested.query, false)?
+priv fn run_nested(tables: [Relation], params: [Value], counters: Counters, nested: NestedQuery, mode: QueryMode) -> Rows fails { SqlError } {
+    run_select(tables, nested.exprs, params, counters, nested.query, mode)?
 }
 
 @derive(Copy) priv struct CompoundColumn {
@@ -111,15 +112,15 @@ priv fn include_arm(mut columns: Vec<CompoundColumn>, body: NestedQuery, types: 
     }
 }
 
-priv fn run_compound(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select) -> Rows fails { SqlError } {
+priv fn run_compound(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, mode: QueryMode) -> Rows fails { SqlError } {
     let tail = exprs.to_vec()
-    let rows = run_nested(tables, params, counters, q.compounds[0].body)?
+    let rows = run_nested(tables, params, counters, q.compounds[0].body, mode)?
     let types = Vec.filled(rows.columns.len(), CompoundColumn {})
     include_arm(mut types, q.compounds[0].body, rows.affinities, true)?
     resolve_output_names(mut tail, q.orders, rows.columns)
     for i in 1..q.compounds.len() {
         let arm = q.compounds[i]
-        let right = run_nested(tables, params, counters, arm.body)?
+        let right = run_nested(tables, params, counters, arm.body, mode)?
         resolve_output_names(mut tail, q.orders, right.columns)
         include_arm(mut types, arm.body, right.affinities, false)?
         merge_rows(mut rows, arm.op, move right)
@@ -134,36 +135,36 @@ priv fn run_compound(tables: [Relation], exprs: [Expr], params: [Value], counter
     }
     let columns = rows.columns.clone()
     let result = ephemeral(q.sources[0].table, [], move rows)?
-    let out = simple_select([result], tail, params, counters, q, false)?
+    let out = simple_select([result], tail, params, counters, q, mode)?
     out.columns = move columns
     out
 }
 
-priv fn select_scoped(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select) -> Rows fails { SqlError } {
+priv fn select_scoped(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, mode: QueryMode) -> Rows fails { SqlError } {
     let scope = tables.to_vec()
     for cte in q.ctes {
         let key = cte_key(cte.name)
         scope.retain { t => !same_name(t.name, key) }
         let rows = if cte.recursive {
-            recursive_rows(mut scope, params, counters, cte)?
+            recursive_rows(mut scope, params, counters, cte, mode)?
         } else {
-            run_nested(scope, params, counters, cte.body)?
+            run_nested(scope, params, counters, cte.body, mode)?
         }
         scope.push(ephemeral(key, cte.columns, move rows)?)
     }
     let inherited = scope.len()
     for derived in q.derived {
-        let rows = run_nested(scope.view_of()[0..inherited], params, counters, derived.body)?
+        let rows = run_nested(scope.view_of()[0..inherited], params, counters, derived.body, mode)?
         scope.push(ephemeral(q.sources[derived.source].table, [], move rows)?)
     }
-    select_resolved(scope, exprs, params, counters, q)?
+    select_resolved(scope, exprs, params, counters, q, mode)?
 }
 
-priv fn run_select(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, explain: bool) -> Rows fails { SqlError } {
+priv fn run_select(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, mode: QueryMode) -> Rows fails { SqlError } {
     if q.ctes.is_empty() && q.derived.is_empty() && q.compounds.is_empty() && q.subqueries.is_empty() {
-        return simple_select(tables, exprs, params, counters, q, explain)?
+        return simple_select(tables, exprs, params, counters, q, mode)?
     }
-    if explain { fail error("EXPLAIN requires a simple SELECT") }
-    if q.ctes.is_empty() && q.derived.is_empty() { return select_resolved(tables, exprs, params, counters, q)? }
-    select_scoped(tables, exprs, params, counters, q)?
+    if mode == .Explain { fail error("EXPLAIN requires a simple SELECT") }
+    if q.ctes.is_empty() && q.derived.is_empty() { return select_resolved(tables, exprs, params, counters, q, mode)? }
+    select_scoped(tables, exprs, params, counters, q, mode)?
 }

@@ -19,13 +19,13 @@ priv fn store_subquery(mut exprs: Vec<Expr>, sub: Subquery, move rows: Rows) fai
     exprs[sub.target] = .InQuery(sub.lhs, move values, kind)
 }
 
-priv fn select_resolved(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select) -> Rows fails { SqlError } {
+priv fn select_resolved(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, mode: QueryMode) -> Rows fails { SqlError } {
     let resolved: Vec<Expr> = if q.subqueries.is_empty() { [] } else { exprs.to_vec() }
     for sub in q.subqueries {
-        let rows = run_nested(tables, params, counters, sub.body)?
+        let rows = run_nested(tables, params, counters, sub.body, mode)?
         store_subquery(mut resolved, sub, move rows)?
     }
     let program = if q.subqueries.is_empty() { exprs } else { resolved.view_of() }
-    if !q.compounds.is_empty() { return run_compound(tables, program, params, counters, q)? }
-    simple_select(tables, program, params, counters, q, false)?
+    if !q.compounds.is_empty() { return run_compound(tables, program, params, counters, q, mode)? }
+    simple_select(tables, program, params, counters, q, mode)?
 }

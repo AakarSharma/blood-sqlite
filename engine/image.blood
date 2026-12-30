@@ -17,12 +17,14 @@ priv fn schema_sql(sql: str) -> str fails { SqlError } {
     expect(mut p, "create")?
     let unique = eat(mut p, "unique")?
     let table = !unique && eat(mut p, "table")?
-    if !table { expect(mut p, "index")? }
+    let is_view = !unique && !table && eat(mut p, "view")?
+    if !table && !is_view { expect(mut p, "index")? }
     if eat(mut p, "if")? {
         expect(mut p, "not")?
         expect(mut p, "exists")?
     }
     let object = stored_name(mut p)?
+    if is_view { return "CREATE VIEW ${sql[object..]}" }
     if table { return "CREATE TABLE ${sql[object..]}" }
     let name = sql[object..p.last]
     let prefix = if unique { "CREATE UNIQUE INDEX" } else { "CREATE INDEX" }
@@ -188,6 +190,17 @@ priv fn restore_catalog(move image: storage.Image) -> Catalog fails { SqlError }
         }
     }
     restore_sequence(mut catalog, sequences)?
+    for stored in move image.views {
+        if !names.insert(std.text.ascii_lower_str(stored.name)) { fail error("duplicate view: ${stored.name}") }
+        let stmt = definition(stored.sql)?
+        let .CreateView(def) = move stmt.kind else { fail error("expected CREATE VIEW for ${stored.name}") }
+        if !same_name(stored.name, def.name) { fail error("mismatched view name: ${stored.name}") }
+        check_name(def.name)?
+        catalog.views.push(StoredView {
+            name: move def.name, columns: move def.columns, sql: move stored.sql,
+            body: NestedQuery { query: move def.query, exprs: move stmt.exprs },
+        })
+    }
     for index in move image.indexes {
         if !names.insert(std.text.ascii_lower_str(index.name)) { fail error("duplicate index: ${index.name}") }
         let owner = table_number(catalog.tables, index.table)?
@@ -234,6 +247,7 @@ priv fn export_catalog(catalog: Catalog) -> Vec<u8> fails { SqlError } {
         let rows = sequence_rows(catalog)
         writer.table(storage.TableView { name: "sqlite_sequence", sql: SEQUENCE_SQL, rows })?
     }
+    for stored in catalog.views { writer.stored_view(stored.name, stored.sql)? }
     writer.finish(catalog.user_version, catalog.application_id)?
 }
 

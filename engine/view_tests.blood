@@ -1,0 +1,99 @@
+namespace bloodsql
+
+test "view columns, nested views and aliases use live rows with original affinity" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE VIEW names(k, alias) AS SELECT id, name FROM t WHERE id > 0;
+        CREATE VIEW labels AS WITH source AS (SELECT * FROM names)
+        SELECT k, upper(alias) AS label FROM source;
+        CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT);
+        INSERT INTO t VALUES(-1,'omit'),(1,'one'),(2,'two')")?
+    let result = batch(mut db, "WITH names AS (SELECT 77 AS k)
+        SELECT n.k, label, (SELECT k FROM names) AS extra
+        FROM main.names n JOIN labels l ON n.k=l.k WHERE l.k='01'")?
+    assert result.data == [[.Int(1), .Text("ONE"), .Int(77)]]
+    let _ = batch(mut db, "BEGIN; UPDATE t SET name='changed' WHERE id=1")?
+    assert batch(mut db, "SELECT label FROM labels WHERE k=1")?.data == [[.Text("CHANGED")]]
+    assert batch(mut db, "ROLLBACK; SELECT label FROM labels WHERE k=1")?.data == [[.Text("ONE")]]
+    let _ = batch(mut db, "CREATE TABLE archive AS SELECT * FROM labels;
+        INSERT INTO archive SELECT * FROM labels WHERE k=2")?
+    assert batch(mut db, "SELECT count(*) FROM archive WHERE k='02'")?.data == [[.Int(2)]]
+}
+
+test "view creation and drop participate in savepoints and preserve the schema cookie" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE VIEW IF NOT EXISTS main.v AS SELECT 10 AS x;
+        CREATE TABLE IF NOT EXISTS v(a);
+        CREATE VIEW IF NOT EXISTS v AS SELECT 20 AS x")?
+    assert batch(mut db, "SELECT type,tbl_name,rootpage,sql FROM sqlite_master WHERE name='v'")?.data ==
+        [[.Text("view"),.Text("v"),.Int(0),.Text("CREATE VIEW v AS SELECT 10 AS x")]]
+    assert batch(mut db, "PRAGMA schema_version")?.data == [[.Int(1)]]
+    let _ = batch(mut db, "BEGIN; CREATE VIEW w AS SELECT x FROM v; SAVEPOINT s;
+        DROP VIEW V; CREATE VIEW v AS SELECT 42 AS x")?
+    assert batch(mut db, "SELECT * FROM w")?.data == [[.Int(42)]]
+    assert batch(mut db, "ROLLBACK TO s; SELECT * FROM w")?.data == [[.Int(10)]]
+    assert batch(mut db, "ROLLBACK; DROP VIEW IF EXISTS w; PRAGMA schema_version")?.data == [[.Int(1)]]
+    assert (try batch(mut db, "SELECT * FROM w")).is_err()
+    let reopened = Database.from_image(db.to_image()?)?
+    assert batch(mut reopened, "SELECT * FROM v")?.data == [[.Int(10)]]
+    let _ = batch(mut reopened, "DROP VIEW v; CREATE TABLE v(x)")?
+    assert batch(mut reopened, "PRAGMA schema_version")?.data == [[.Int(3)]]
+}
+
+test "view cycles, dangling names and invalid widths fail only when referenced" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE VIEW a AS SELECT * FROM B;
+        CREATE VIEW b AS SELECT * FROM (SELECT * FROM a);
+        CREATE VIEW c AS SELECT (SELECT x FROM c) AS x;
+        CREATE VIEW d AS SELECT * FROM missing;
+        CREATE VIEW bad(x,y) AS SELECT 1;
+        CREATE VIEW single AS SELECT 7 AS n")?
+    let reopened = Database.from_image(db.to_image()?)?
+    for sql in ["SELECT * FROM a", "PRAGMA table_info(b)", "SELECT * FROM c",
+                "SELECT * FROM d", "SELECT * FROM bad", "SELECT rowid FROM single"] {
+        assert (try batch(mut reopened, sql)).is_err()
+    }
+    assert batch(mut reopened, "SELECT sum(n) FROM single WHERE n IN (SELECT n FROM single)")?.data == [[.Int(7)]]
+    assert batch(mut reopened, "CREATE TABLE missing(x); INSERT INTO missing VALUES(4); SELECT * FROM d")?.data == [[.Int(4)]]
+}
+
+test "view definitions never permit parameters, direct changes, wrong object types or name collisions" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(x); CREATE INDEX ix ON t(x); CREATE VIEW v AS SELECT * FROM t")?
+    for sql in ["CREATE VIEW i AS SELECT ?1", "CREATE VIEW i AS SELECT (SELECT :n)", "CREATE VIEW t AS SELECT 1",
+                "CREATE VIEW sqlite_user AS SELECT 1", "CREATE VIEW IF NOT EXISTS ix AS SELECT 1",
+                "CREATE INDEX IF NOT EXISTS v ON t(x)", "DROP TABLE IF EXISTS v", "DROP VIEW IF EXISTS t",
+                "CREATE TABLE v(y)", "ALTER TABLE v ADD y", "CREATE INDEX idx ON v(x)", "INSERT INTO v VALUES(4)",
+                "UPDATE v SET x=1", "DELETE FROM v"] {
+        assert (try batch(mut db, sql)).is_err()
+    }
+    assert batch(mut db, "SELECT count(*) FROM v")?.data == [[.Int(0)]]
+    assert batch(mut db, "PRAGMA schema_version")?.data == [[.Int(3)]]
+}
+
+test "table_info describes views without evaluating rows and follows schema changes" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, label TEXT NOT NULL);
+        INSERT INTO t VALUES(1,'no');
+        CREATE VIEW v AS SELECT *, CAST(id AS INT) AS k, abs(-9223372036854775808) AS bad FROM t;
+        CREATE VIEW w AS WITH src AS (SELECT * FROM v) SELECT * FROM src")?
+    assert (try batch(mut db, "SELECT * FROM v")).is_err()
+    let info = batch(mut db, "PRAGMA table_info(w)")?
+    assert info.data == [
+        [.Int(0),.Text("id"),.Text("INTEGER"),.Int(0),.Null,.Int(0)],
+        [.Int(1),.Text("label"),.Text("TEXT"),.Int(0),.Null,.Int(0)],
+        [.Int(2),.Text("k"),.Text("INT"),.Int(0),.Null,.Int(0)],
+        [.Int(3),.Text("bad"),.Text(""),.Int(0),.Null,.Int(0)],
+    ]
+    assert batch(mut db, "ALTER TABLE t ADD COLUMN changed NUMERIC; PRAGMA table_info(w)")?.data[2][1] == .Text("changed")
+    assert !batch(mut db, "EXPLAIN QUERY PLAN SELECT * FROM w")?.data.is_empty()
+}
+
+test "stored views require a single matching definition with no bound parameters" {
+    for bad in ["CREATE VIEW other AS SELECT 1", "CREATE TABLE t(x)", "CREATE VIEW t AS SELECT ?",
+                "CREATE VIEW t AS SELECT 1; DROP TABLE t"] {
+        let writer = storage.Writer.new()?
+        writer.stored_view("t", bad)?
+        let image = writer.finish(0, 0)?
+        assert (try Database.from_image(image)).is_err()
+    }
+}

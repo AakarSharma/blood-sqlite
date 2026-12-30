@@ -1,0 +1,107 @@
+namespace bloodsql
+
+priv struct StoredView {
+    priv name: str,
+    priv columns: Vec<str>,
+    priv sql: str,
+    priv body: NestedQuery,
+}
+
+priv fn view_number(catalog: Catalog, name: str) -> u64 {
+    for i in 0..catalog.views.len() {
+        if same_name(catalog.views[i].name, name) { return i }
+    }
+    NONE
+}
+
+priv fn can_create_relation(catalog: Catalog, name: str, if_absent: bool) -> bool fails { SqlError } {
+    check_name(name)?
+    if view_number(catalog, name) != NONE || catalog.tables.any({ t => same_name(t.name, name) }) {
+        if if_absent { return false }
+        fail error("object already exists: $name")
+    }
+    if has_object(catalog.tables, name) { fail error("index already exists: $name") }
+    true
+}
+
+priv fn create_view(mut catalog: Catalog, def: ViewDef, stmt: Statement) -> Revision fails { SqlError } {
+    if !can_create_relation(catalog, def.name, def.if_absent)? { return .Unchanged }
+    let sql = schema_sql(stmt.sql)?
+    catalog.views.push(StoredView {
+        name: def.name.clone(), columns: def.columns.clone(), sql,
+        body: NestedQuery { query: def.query.clone(), exprs: stmt.exprs.clone() },
+    })
+    .CreatedView
+}
+
+priv fn drop_view(mut catalog: Catalog, name: str, if_exists: bool) -> Revision fails { SqlError } {
+    let i = view_number(catalog, name)
+    if i == NONE {
+        if catalog.tables.any({ t => same_name(t.name, name) }) { fail error("use DROP TABLE to delete table $name") }
+        if if_exists { return .Unchanged }
+        fail error("no such view: $name")
+    }
+    let stored = catalog.views.remove(i) catch { NotFound => fail error("missing view: $name") }
+    .DroppedView(i, move stored)
+}
+
+priv fn collect_view(catalog: Catalog, id: u64, mut scope: QueryCatalog) fails { SqlError } {
+    if scope.views.contains(id) { return }
+    let stored = catalog.views[id]
+    if scope.active.contains(id) { fail error("view ${stored.name} is circularly defined") }
+    if scope.active.len() >= MAX_QUERY_DEPTH { fail error("too many nested views") }
+    scope.active.push(id)
+    collect_sources(catalog, stored.body.query, mut scope)?
+    let _ = scope.active.try_pop()
+    scope.views.push(id)
+}
+
+priv fn load_views(catalog: Catalog, mut scope: QueryCatalog, stats: Counters, mode: QueryMode) fails { SqlError } {
+    if scope.physical {
+        for t in catalog.tables {
+            if mode == .Run {
+                scope.metadata.push(t.clone())
+            } else {
+                scope.metadata.push(Relation {
+                    name: t.name.clone(), sql: t.sql.clone(), fields: t.fields.clone(), rowid_column: t.rowid_column,
+                })
+            }
+        }
+    }
+    for id in scope.views {
+        let stored = catalog.views[id]
+        let rows = run_nested(scope.metadata, [], stats, stored.body, mode)?
+        if !stored.columns.is_empty() && stored.columns.len() != rows.columns.len() {
+            fail error("wrong number of columns in view ${stored.name}")
+        }
+        scope.metadata.push(ephemeral(stored.name, stored.columns, move rows)?)
+    }
+}
+
+priv fn relation_info(catalog: Catalog, name: str) -> Rows fails { SqlError } {
+    let id = view_number(catalog, name)
+    if id == NONE { return table_info(catalog.tables, name) }
+    let scope = QueryCatalog {}
+    collect_view(catalog, id, mut scope)?
+    load_views(catalog, mut scope, Counters {}, .Describe)?
+    table_info(scope.metadata, name)
+}
+
+priv fn describe_projection(p: Program, plan: Plan) -> Rows {
+    let rows = Rows { columns: plan.columns.clone(), affinities: projection_affinities(p, plan.projections) }
+    for col in plan.projections {
+        let declared = if col.source != NONE {
+            if col.column == NONE { "INTEGER" } else { p.tables[p.sources[col.source]].fields[col.column].declared.clone() }
+        } else if col.expr != NONE && p.exprs[col.expr] is .Cast(_, kind) {
+            match affinity(kind) {
+                .Integer => "INT",
+                .Text => "TEXT",
+                .Numeric => "NUM",
+                .Real => "REAL",
+                _ => "BLOB",
+            }
+        } else { "" }
+        rows.declared.push(move declared)
+    }
+    rows
+}

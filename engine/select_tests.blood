@@ -31,7 +31,7 @@ priv fn demo_table() -> Relation fails { SqlError } {
 priv fn sample_query(sql: str) -> Rows fails { SqlError } {
     let stmts = parse(sql)?
     let .Select(q) = stmts[0].kind else { fail error("expected select") }
-    simple_select([demo_table()?], stmts[0].exprs, [], Counters {}, q, stmts[0].explain)?
+    simple_select([demo_table()?], stmts[0].exprs, [], Counters {}, q, if stmts[0].explain { .Explain } else { .Run })?
 }
 
 test "index equality, reverse scan, projection, range and slicing" {

@@ -228,12 +228,11 @@ priv fn write_index(
 }
 
 priv fn schema_entry(move entry: Schema, rowid: u64) -> Row {
-    let kind = if entry.index { "index" } else { "table" }
     let sql: bloodsql.Value = if entry.sql.is_empty() { .Null } else { .Text(move entry.sql) }
     Row {
         rowid: rowid.to_i64(),
         values: [
-            .Text(kind), .Text(move entry.name), .Text(move entry.table), .Int(entry.root.to_i64()), sql,
+            .Text(move entry.kind), .Text(move entry.name), .Text(move entry.table), .Int(entry.root.to_i64()), sql,
         ],
     }
 }
@@ -276,14 +275,21 @@ pub fn Writer.table(mut w: Writer, move table: TableView) fails { bloodsql.SqlEr
     if table.sql.is_empty() { fail bloodsql.error("Missing SQLite table definition") }
     let root = write_table(mut w.file, table.rows, false, table.alias)?
     w.schema.push(schema_entry(Schema {
-        name: table.name.to_owned(), table: table.name.to_owned(), sql: move table.sql, root, index: false,
+        kind: "table", name: table.name.to_owned(), table: table.name.to_owned(), sql: move table.sql, root,
     }, w.schema.len() + 1))
 }
 
 pub fn Writer.index(mut w: Writer, move index: IndexView) fails { bloodsql.SqlError } {
     let root = write_index(mut w.file, index.records)?
     w.schema.push(schema_entry(Schema {
-        name: index.name.to_owned(), table: index.table.to_owned(), sql: move index.sql, root, index: true,
+        kind: "index", name: index.name.to_owned(), table: index.table.to_owned(), sql: move index.sql, root,
+    }, w.schema.len() + 1))
+}
+
+pub fn Writer.stored_view(mut w: Writer, name: str, sql: str) fails { bloodsql.SqlError } {
+    if sql.is_empty() { fail bloodsql.error("Missing SQLite view definition") }
+    w.schema.push(schema_entry(Schema {
+        kind: "view", name: name.clone(), table: name.clone(), sql: sql.clone(), root: 0,
     }, w.schema.len() + 1))
 }
 

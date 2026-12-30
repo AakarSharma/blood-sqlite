@@ -69,6 +69,42 @@ class StorageInterop(unittest.TestCase):
             "1|tea\n3|cocoa\nok\n",
         )
 
+    def test_persistent_views_keep_their_definitions_and_rebind_after_writes(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""
+                PRAGMA page_size=512;
+                CREATE TABLE items(id INTEGER PRIMARY KEY, item TEXT, qty INT);
+                INSERT INTO items VALUES (1,'tea',3), (2,'tea',4), (3,'coffee',1);
+                CREATE VIEW totals(name,units) AS
+                  SELECT item, sum(qty) FROM items GROUP BY item;
+                CREATE VIEW "top sellers" AS SELECT * FROM totals WHERE units > 2;
+            """)
+            original = dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE type='view'"))
+        self.assertEqual(self.blood('SELECT * FROM "top sellers";', "--readonly"), "tea|7\n")
+        self.blood("""
+            BEGIN;
+            UPDATE items SET qty=8 WHERE item='coffee';
+            CREATE VIEW IF NOT EXISTS main.popular AS
+                SELECT name FROM "top sellers" WHERE units>=8;
+            COMMIT;
+        """)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("SELECT * FROM popular").fetchall(), [("coffee",)])
+            views = dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE type='view' AND rootpage=0"))
+            self.assertTrue(views.pop("popular").startswith("CREATE VIEW popular AS"))
+            self.assertEqual(views, original)
+            db.execute("UPDATE items SET qty=5 WHERE item='tea'")
+            db.commit()
+        self.assertEqual(self.blood("SELECT name FROM popular ORDER BY name;"), "coffee\ntea\n")
+        before = self.path.read_bytes()
+        self.blood("DELETE FROM popular;", success=False)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.blood('DROP VIEW popular; DROP VIEW "top sellers";')
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("SELECT name FROM sqlite_schema WHERE type='view'").fetchall(), [("totals",)])
+
     def test_sqlite_pages_and_indexed_overflow_records(self):
         ids = [-(2**63), *range(-160, 161), 2**63 - 1]
         rows = [
@@ -396,7 +432,7 @@ class StorageInterop(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("CREATE TABLE t(a)")
             original = self.path.read_bytes()
-            db.execute("CREATE VIEW v AS SELECT * FROM t")
+            db.execute("CREATE TRIGGER log AFTER INSERT ON t BEGIN SELECT 1; END")
         unsupported = self.path.read_bytes()
         wal = original[:18] + b"\x02\x02" + original[20:]
         for image in (unsupported, original[:-1], wal, b"broken"):

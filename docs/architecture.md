@@ -20,6 +20,8 @@ LIMIT 10;
 4. [Execution](../engine/select.blood) binary searches the bounds, looks up matching rows by rowid and applies the remaining conditions. After ten passing rows the scan can stop. If the requested order requires a sort, a bounded query keeps the best rows for small limits. Larger sorts materialize the result. Grouped queries use [hash aggregation](../engine/aggregate.blood).
 5. The engine returns column labels and a matrix of [typed values](../value.blood). [The CLI](../main.blood) serializes them to delimited bytes. The embedding API keeps NULL, integers, reals, strings and blobs distinct.
 
+[Stored views](../engine/views.blood) live separately from the rowid tables. The catalog follows only the dependencies of the current statement and resolves them in order. It rejects circular definitions on use. A separate query mode describes projected columns for view metadata without evaluating expressions or traversing result rows.
+
 The planner is rule-based. Joins use nested loops in source order and can seek into the inner source using the current outer row. There is no cost model based on SQLite statistics. `EXPLAIN QUERY PLAN` shows Blood's decisions.
 
 ## Storage and transactions

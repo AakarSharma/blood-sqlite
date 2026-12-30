@@ -3,7 +3,7 @@ namespace bloodsql
 priv fn query_rows(sql: str, params: [Value]) -> Rows fails { SqlError } {
     let s = parse(sql)?
     let .Select(q) = s[0].kind else { fail error("expected SELECT") }
-    run_select([], s[0].exprs, params, Counters {}, q, false)?
+    run_select([], s[0].exprs, params, Counters {}, q, .Run)?
 }
 
 test "compound set operations compare NULLs, integers, reals and text" {
@@ -56,7 +56,7 @@ test "CTEs shadow unqualified tables and sibling subqueries have independent sco
     }
     let s = parse("WITH t AS (SELECT a+1 AS a FROM main.t) SELECT t.a, u.a FROM t, main.t u")?
     let .Select(q) = s[0].kind else { fail error("expected SELECT") }
-    let result = run_select([base], s[0].exprs, [], Counters {}, q, false)?
+    let result = run_select([base], s[0].exprs, [], Counters {}, q, .Run)?
     assert result.data == [[.Int(4), .Int(3)]]
     let sql = "select a.x, b.x from (select 1 as x) a, (select * from (select 2 as x)) b"
     assert query_rows(sql, [])?.data == [[.Int(1), .Int(2)]]

@@ -45,6 +45,7 @@ priv struct Catalog {
     priv format: storage.Format = storage.Format {},
     priv sequence_rootpage: u64 = 0,
     priv tables: Vec<Relation> = [],
+    priv views: Vec<StoredView> = [],
     priv has_sequence: bool = false,
     priv user_version: i64 = 0,
     priv application_id: i64 = 0,
@@ -57,6 +58,7 @@ priv struct Catalog {
 }
 
 pub struct Rows {
+    priv declared: Vec<str> = [],
     priv affinities: Vec<Affinity> = [],
     pub columns: Vec<str> = [],
     pub data: Vec<Vec<Value>> = [],
@@ -202,7 +204,9 @@ priv fn check_name(name: str) fails { SqlError } {
 }
 
 priv fn drop_object(mut catalog: Catalog, kind: str, name: str, if_exists: bool) -> Revision fails { SqlError } {
+    if kind == "view" { return drop_view(mut catalog, name, if_exists)? }
     if kind == "table" {
+        if view_number(catalog, name) != NONE { fail error("use DROP VIEW to delete view $name") }
         for i in 0..catalog.tables.len() {
             if same_name(catalog.tables[i].name, name) {
                 let table = catalog.tables.remove(i) catch { NotFound => fail error("missing table") }

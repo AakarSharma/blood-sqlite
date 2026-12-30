@@ -58,17 +58,17 @@ priv fn enqueue(mut queue: RecursiveQueue, move data: Vec<Vec<Value>>) fails { S
     }
 }
 
-priv fn recursive_rows(mut scope: Vec<Relation>, params: [Value], counters: Counters, cte: Cte) -> Rows fails { SqlError } {
+priv fn recursive_rows(mut scope: Vec<Relation>, params: [Value], counters: Counters, cte: Cte, mode: QueryMode) -> Rows fails { SqlError } {
     recursive_shape(cte)?
     let arms = cte.body.query.compounds
     let step = arms[1].body
-    let limit = recursive_limit(cte.body, params, counters)?
-    let seed = run_nested(scope, params, counters, arms[0].body)?
-    let queue = RecursiveQueue { rows: Rows { columns: move seed.columns, affinities: move seed.affinities }, limit, distinct: arms[1].op == "union" }
+    let limit = if mode == .Describe { 0 } else { recursive_limit(cte.body, params, counters)? }
+    let seed = run_nested(scope, params, counters, arms[0].body, mode)?
+    let queue = RecursiveQueue { rows: Rows { columns: move seed.columns, declared: move seed.declared, affinities: move seed.affinities }, limit, distinct: arms[1].op == "union" }
     let at = scope.len()
     scope.push(ephemeral(cte_key(cte.name), cte.columns, queue.rows.clone())?)
     let p = bind_program(scope, step.exprs, params, counters, step.query.sources, step.query.items, false)?
-    let plan = make_plan(p, step.query)?
+    let plan = make_plan(p, step.query, mode == .Describe)?
     if plan.columns.len() != queue.rows.columns.len() {
         fail error("recursive term and seed must return the same number of columns")
     }
@@ -79,7 +79,7 @@ priv fn recursive_rows(mut scope: Vec<Relation>, params: [Value], counters: Coun
         scope[at].rows.clear()
         let values = queue.rows.data[cursor].clone()
         scope[at].rows.push(storage.Row { rowid: cursor.to_i64() + 1, values: move values })
-        let next = simple_select(scope, step.exprs, params, counters, step.query, false)?
+        let next = simple_select(scope, step.exprs, params, counters, step.query, .Run)?
         enqueue(mut queue, move next.data)?
         cursor += 1
     }

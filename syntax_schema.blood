@@ -196,7 +196,8 @@ priv fn parse_create_table(mut p: Parser, if_absent: bool) -> TableDef fails { S
 priv fn parse_create(mut p: Parser) -> Stmt fails { SqlError } {
     let unique = eat(mut p, "unique")?
     let table_def = !unique && eat(mut p, "table")?
-    if !table_def { expect(mut p, "index")? }
+    let view_def = !unique && !table_def && eat(mut p, "view")?
+    if !table_def && !view_def { expect(mut p, "index")? }
     let if_absent = eat(mut p, "if")?
     if if_absent {
         expect(mut p, "not")?
@@ -204,6 +205,13 @@ priv fn parse_create(mut p: Parser) -> Stmt fails { SqlError } {
     }
     if table_def { return .CreateTable(parse_create_table(mut p, if_absent)?) }
     let name = object_name(mut p)?
+    if view_def {
+        let columns: Vec<str> = if p.token.key == "(" { name_list(mut p, false)? } else { [] }
+        expect(mut p, "as")?
+        let query = parse_query(mut p)?
+        if p.params != 0 { fail error("parameters are not allowed in views") }
+        return .CreateView(ViewDef { name, columns, query, if_absent })
+    }
     expect(mut p, "on")?
     let table = object_name(mut p)?
     let columns = name_list(mut p, true)?
@@ -212,7 +220,7 @@ priv fn parse_create(mut p: Parser) -> Stmt fails { SqlError } {
 
 priv fn parse_drop(mut p: Parser) -> Stmt fails { SqlError } {
     let kind = p.token.key.clone()
-    if kind != "table" && kind != "index" { fail unexpected(p, "TABLE or INDEX") }
+    if kind != "table" && kind != "index" && kind != "view" { fail unexpected(p, "TABLE, INDEX or VIEW") }
     advance(mut p)?
     let if_exists = eat(mut p, "if")?
     if if_exists { expect(mut p, "exists")? }

@@ -7,6 +7,8 @@ priv enum Revision {
     Rows(u64, Vec<Undo>),
     Deleted(u64, Vec<storage.Row>),
     CreatedTable(bool),
+    CreatedView,
+    DroppedView(u64, StoredView),
     AddedColumn(u64, ColumnUndo),
     DroppedTable(u64, Relation),
     CreatedIndex(u64),
@@ -38,6 +40,8 @@ priv fn revert(mut catalog: Catalog, move revision: Revision) {
             catalog.has_sequence = sequence
         },
         .DroppedTable(at, table) => insert_ordered(mut catalog.tables, at, move table),
+        .CreatedView => { let _ = catalog.views.try_pop() },
+        .DroppedView(at, stored) => insert_ordered(mut catalog.views, at, move stored),
         .AddedColumn(at, undo) => revert_column(mut catalog.tables[at], move undo),
         .CreatedIndex(at) => { let _ = catalog.tables[at].indexes.try_pop() },
         .DroppedIndex(at, i, idx) => insert_ordered(mut catalog.tables[at].indexes, i, move idx),

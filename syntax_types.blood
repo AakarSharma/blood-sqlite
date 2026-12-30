@@ -13,6 +13,7 @@ pub struct Statement {
 
 pub enum Stmt {
     CreateTable(TableDef),
+    CreateView(ViewDef),
     CreateIndex(IndexDef),
     AddColumn(AddColumn),
     Drop(str, str, bool),
@@ -49,6 +50,13 @@ pub struct CheckDef {
 pub struct AddColumn {
     pub table: str,
     pub sql: str,
+}
+
+pub struct ViewDef {
+    pub name: str,
+    pub columns: Vec<str>,
+    pub query: Select,
+    pub if_absent: bool,
 }
 
 pub struct ForeignDef {

@@ -4,17 +4,18 @@ Use a local, offline copy of the database. Close every SQLite connection before 
 
 ## Supported snapshots
 
-Blood reads standalone, UTF-8 SQLite 3 main files with power-of-two page sizes from 512 through 65,536 bytes. The CLI reads and writes files up to 1 GiB and treats zero-length files as empty databases. The SQL engine must also understand every table and index definition in the file.
+Blood reads standalone, UTF-8 SQLite 3 main files with power-of-two page sizes from 512 through 65,536 bytes. The CLI reads and writes files up to 1 GiB and treats zero-length files as empty databases. The SQL engine must also understand every table, index and view definition in the file.
 
 | Feature | Handling |
 | --- | --- |
 | Rowid tables | Signed 64-bit keys, including negative rowids, and integer primary key aliases |
 | Records | NULL, signed integers, binary64 reals, UTF-8 text and arbitrary BLOBs |
 | Indexes | Ordinary ascending indexes and automatic indexes for supported UNIQUE and PRIMARY KEY constraints |
+| Views | Persistent [view definitions](grammar.md#stored-views) in the schema with no B-tree of their own |
 | Large data | Multiple B-tree levels, multi-page schemas and overflow chains for table and index records |
 | Metadata | Page size, zero-filled page reserves, change counter, schema cookie, persistent cache size, user version, application ID and AUTOINCREMENT state in `sqlite_sequence` |
 | Read-only inputs | Auto-vacuum and incremental-vacuum databases, files with SQLite statistics tables, trailing physical pages or data in reserved header or page space |
-| Unsupported inputs | WAL mode, UTF-16, WITHOUT ROWID, virtual tables, triggers, views and unsupported SQL definitions |
+| Unsupported inputs | WAL mode, UTF-16, WITHOUT ROWID, virtual tables, triggers and unsupported SQL definitions |
 
 SQLite's `ANALYZE` can create [statistics tables](https://sqlite.org/fileformat2.html#the_sqlite_stat1_table). Blood accepts the standard definitions for `sqlite_stat1` through `sqlite_stat4`. You can query these tables, run read-only PRAGMAs and read the application data. The planner does not use or maintain the statistics, so Blood refuses writes and image export for the entire database.
 
