@@ -1,0 +1,4564 @@
+{
+  "kind": "macos-fullfsync-file-writes",
+  "started_at_utc": "2026-12-30T13:59:26+00:00",
+  "source": {
+    "git_revision": "d6acbda205e1489e8417c089d5a8c1301fb5a38f",
+    "working_tree_dirty": false
+  },
+  "architecture": "arm64",
+  "os": "Darwin",
+  "config": {
+    "warmup_pairs": 2,
+    "measurement_pairs": 10,
+    "row_counts": [
+      1000,
+      5000,
+      20000,
+      100000
+    ],
+    "workload_version": 2,
+    "clock": "perf_counter_ns",
+    "reference_arguments": [
+      "-batch",
+      "-bail",
+      "-init",
+      "/dev/null",
+      "-cmd",
+      "PRAGMA fullfsync=ON;",
+      "data.sqlite"
+    ],
+    "candidate_arguments": [
+      "data.sqlite"
+    ]
+  },
+  "engines": [
+    {
+      "label": "sqlite3-fullfsync",
+      "executable_sha256": "34fc8403d2db2a8ccb1f9126acf017aaf4a282c8e1460a51715ee881937fb719",
+      "version": "3.55.0",
+      "source_id": "2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985",
+      "sqlite_compiler": "clang-21.0.0"
+    },
+    {
+      "label": "blood-sqlite",
+      "executable_sha256": "4eb6c418d800483682d5c5bf40efcec1f9613f44ab84f8ee82e7ead6b62d863d"
+    }
+  ],
+  "fixtures": [
+    {
+      "rows": 1000,
+      "sha256": "bc4995f18dba525e47dc588465e9cf9fa5b91838fe99b1ae1203bbf37061db40",
+      "settings": {
+        "journal_mode": "delete",
+        "synchronous": 2,
+        "page_size": 4096
+      },
+      "state": {
+        "bytes": 26314,
+        "sha256": "ef00c2fe0bb125e8d25a4cb5b66cb08abcfb57ff70abb551d11d46d4bdada4ae",
+        "lines": 1032
+      }
+    },
+    {
+      "rows": 5000,
+      "sha256": "d62f40a66f983bd4ac5e39263f4ec820d0b164b3f069102d747d92c29da05ee2",
+      "settings": {
+        "journal_mode": "delete",
+        "synchronous": 2,
+        "page_size": 4096
+      },
+      "state": {
+        "bytes": 134634,
+        "sha256": "6ed21cabb6b8930a457369040207cfc567c25e0951f5222f5a13e0dcef2dc5f9",
+        "lines": 5032
+      }
+    },
+    {
+      "rows": 20000,
+      "sha256": "bb429fdf0fdcb99f20db1394ea3fe03ee6d3c98059feaa1ffb555facb55a30ec",
+      "settings": {
+        "journal_mode": "delete",
+        "synchronous": 2,
+        "page_size": 4096
+      },
+      "state": {
+        "bytes": 550889,
+        "sha256": "f7da12c128a58c07d8955fd8811f34b2e6198b8791bb92223160a4217adc4b2c",
+        "lines": 20032
+      }
+    },
+    {
+      "rows": 100000,
+      "sha256": "86e9bb887065dcefb9ee8326cb3bce14cb43795ecba14f21a013038ac406975b",
+      "settings": {
+        "journal_mode": "delete",
+        "synchronous": 2,
+        "page_size": 4096
+      },
+      "state": {
+        "bytes": 2797481,
+        "sha256": "699df9efee1bf3ad997559580a47e3702d378ab4d88e2b938980611e39de8f60",
+        "lines": 100032
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "File bulk create",
+      "rows": 1000,
+      "database": "new",
+      "actions": {
+        "events_inserted": 1000,
+        "teams_inserted": 32,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 36982,
+        "sha256": "5a64526b2d028a5996d5509b27146fa4d08cb9c70c08604c2e289db41cc12d66",
+        "statements": 14
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 26314,
+        "sha256": "ef00c2fe0bb125e8d25a4cb5b66cb08abcfb57ff70abb551d11d46d4bdada4ae",
+        "lines": 1032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15916584,
+            "blood-sqlite": 10525208
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11120083,
+            "sqlite3-fullfsync": 15131625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17507209,
+            "blood-sqlite": 11404500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11866583,
+            "sqlite3-fullfsync": 17494875
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16942875,
+            "blood-sqlite": 12202542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11718500,
+            "sqlite3-fullfsync": 17116667
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16755209,
+            "blood-sqlite": 11980750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11177250,
+            "sqlite3-fullfsync": 17558541
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16414791,
+            "blood-sqlite": 11598750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11744459,
+            "sqlite3-fullfsync": 17001125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17237375,
+            "blood-sqlite": 11748959
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10852917,
+            "sqlite3-fullfsync": 15922625
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 17058896.0,
+          "mad_ns": 369833.0,
+          "min_ns": 15922625,
+          "max_ns": 17558541
+        },
+        "blood-sqlite": {
+          "median_ns": 11731479.5,
+          "mad_ns": 192187.0,
+          "min_ns": 10852917,
+          "max_ns": 12202542
+        }
+      },
+      "reference_over_candidate": 1.4541129275297289
+    },
+    {
+      "name": "File bulk append",
+      "rows": 1000,
+      "database": "fixture",
+      "actions": {
+        "events_inserted": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 9553,
+        "sha256": "18f01ce97304e9fd3cca3823edb2e24b65f1129f314ed337b118c69e2434e7d8",
+        "statements": 4
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 33240,
+        "sha256": "62815991ee98a596e0b069f629a274ed7658932def9efd9cdd7b4308b3606903",
+        "lines": 1288
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11234208,
+            "sqlite3-fullfsync": 15985416
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15576417,
+            "blood-sqlite": 11247208
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11169042,
+            "sqlite3-fullfsync": 14797625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15335041,
+            "blood-sqlite": 12021500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10603417,
+            "sqlite3-fullfsync": 14804041
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 14974500,
+            "blood-sqlite": 11977042
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11527625,
+            "sqlite3-fullfsync": 15107917
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15703625,
+            "blood-sqlite": 10797875
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10767417,
+            "sqlite3-fullfsync": 15850334
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15771958,
+            "blood-sqlite": 10862416
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10541625,
+            "sqlite3-fullfsync": 15192750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15646625,
+            "blood-sqlite": 10967750
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 15263895.5,
+          "mad_ns": 411229.5,
+          "min_ns": 14797625,
+          "max_ns": 15850334
+        },
+        "blood-sqlite": {
+          "median_ns": 10915083.0,
+          "mad_ns": 282812.5,
+          "min_ns": 10541625,
+          "max_ns": 12021500
+        }
+      },
+      "reference_over_candidate": 1.39842230242317
+    },
+    {
+      "name": "File small commits",
+      "rows": 1000,
+      "database": "fixture",
+      "actions": {
+        "events_inserted": 4,
+        "events_updated": 4,
+        "events_deleted": 4,
+        "commits": 4
+      },
+      "sql": {
+        "bytes": 640,
+        "sha256": "f540fb95dae1765722f8a1ed0d366fcedeb043dd8380c481052859f5af4c7020",
+        "statements": 20
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 26330,
+        "sha256": "81525bfde1024fa675244994b4ae3e7b126ee273efac7c7cbb93815feab7b20e",
+        "lines": 1032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 50850458,
+            "blood-sqlite": 37204625
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 42040292,
+            "sqlite3-fullfsync": 52986375
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 53431958,
+            "blood-sqlite": 45495375
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 42076584,
+            "sqlite3-fullfsync": 55211458
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 65943667,
+            "blood-sqlite": 36772458
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 40549542,
+            "sqlite3-fullfsync": 51536542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 53063250,
+            "blood-sqlite": 35043084
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 36055792,
+            "sqlite3-fullfsync": 51527458
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 62391000,
+            "blood-sqlite": 36116917
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 35152208,
+            "sqlite3-fullfsync": 51702875
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 52055167,
+            "blood-sqlite": 36567875
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 35762834,
+            "sqlite3-fullfsync": 54190708
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 53247604.0,
+          "mad_ns": 1627895.5,
+          "min_ns": 51527458,
+          "max_ns": 65943667
+        },
+        "blood-sqlite": {
+          "median_ns": 36342396.0,
+          "mad_ns": 884875.0,
+          "min_ns": 35043084,
+          "max_ns": 45495375
+        }
+      },
+      "reference_over_candidate": 1.4651649274857936
+    },
+    {
+      "name": "File indexed update commit",
+      "rows": 1000,
+      "database": "fixture",
+      "actions": {
+        "events_updated": 125,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 77,
+        "sha256": "4dfbdb05d21e03a2504fcd901fc64b9b0956f382c94c94b6e5c326b03a1ccc9a",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 26421,
+        "sha256": "32a687b18c494fa3c4cc85e51d4012e5090342db9123382163dfe7acfc756fe1",
+        "lines": 1032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11929208,
+            "sqlite3-fullfsync": 15951666
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15436916,
+            "blood-sqlite": 11300375
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11302292,
+            "sqlite3-fullfsync": 15664208
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15833916,
+            "blood-sqlite": 11381083
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10446458,
+            "sqlite3-fullfsync": 14917167
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15059417,
+            "blood-sqlite": 10645833
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10852791,
+            "sqlite3-fullfsync": 15249833
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15027750,
+            "blood-sqlite": 10923458
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10820750,
+            "sqlite3-fullfsync": 15047875
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15299416,
+            "blood-sqlite": 10940791
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11162875,
+            "sqlite3-fullfsync": 14818083
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15140250,
+            "blood-sqlite": 10951750
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 15099833.5,
+          "mad_ns": 166333.0,
+          "min_ns": 14818083,
+          "max_ns": 15833916
+        },
+        "blood-sqlite": {
+          "median_ns": 10932124.5,
+          "mad_ns": 171062.5,
+          "min_ns": 10446458,
+          "max_ns": 11381083
+        }
+      },
+      "reference_over_candidate": 1.381235047222523
+    },
+    {
+      "name": "File range delete commit",
+      "rows": 1000,
+      "database": "fixture",
+      "actions": {
+        "events_deleted": 125,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 65,
+        "sha256": "7365ad6ffa1e9a2efa496439ad701a7b7a79fbd864b3460e4b7219d3804239fd",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 23053,
+        "sha256": "f7ab7303bee43567d607980a04e3ae3e8e9abc10918e0bc51479d579e6b260ad",
+        "lines": 907
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15009500,
+            "blood-sqlite": 11247167
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10913291,
+            "sqlite3-fullfsync": 14524917
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15243667,
+            "blood-sqlite": 10922417
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10219541,
+            "sqlite3-fullfsync": 14466417
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15336208,
+            "blood-sqlite": 11088791
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10211208,
+            "sqlite3-fullfsync": 17307041
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15082584,
+            "blood-sqlite": 11013750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11004625,
+            "sqlite3-fullfsync": 15160000
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15027166,
+            "blood-sqlite": 11199250
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10499875,
+            "sqlite3-fullfsync": 14950166
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 20918542,
+            "blood-sqlite": 10682750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11167791,
+            "sqlite3-fullfsync": 15253416
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 15201833.5,
+          "mad_ns": 154521.0,
+          "min_ns": 14466417,
+          "max_ns": 20918542
+        },
+        "blood-sqlite": {
+          "median_ns": 10963521.0,
+          "mad_ns": 219999.5,
+          "min_ns": 10211208,
+          "max_ns": 11199250
+        }
+      },
+      "reference_over_candidate": 1.3865831515258646
+    },
+    {
+      "name": "File update and delete rollback",
+      "rows": 1000,
+      "database": "fixture",
+      "actions": {
+        "events_updated": 32,
+        "events_deleted": 32,
+        "rollbacks": 1
+      },
+      "sql": {
+        "bytes": 303,
+        "sha256": "8d07aef1f918f305457011f9a316eca068facc65437fbdab55c8b5089b36558e",
+        "statements": 8
+      },
+      "expected_stdout": {
+        "bytes": 24,
+        "sha256": "c34846e96a5328985bb04c06c9e558d19e35bac8c3550c9b8088faa031089b78",
+        "lines": 4
+      },
+      "expected_write_state": {
+        "bytes": 26314,
+        "sha256": "ef00c2fe0bb125e8d25a4cb5b66cb08abcfb57ff70abb551d11d46d4bdada4ae",
+        "lines": 1032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2669084,
+            "sqlite3-fullfsync": 3006167
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2886000,
+            "blood-sqlite": 2480208
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2375958,
+            "sqlite3-fullfsync": 2670292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2534667,
+            "blood-sqlite": 2401125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2212042,
+            "sqlite3-fullfsync": 2503709
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2476250,
+            "blood-sqlite": 2416833
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2253541,
+            "sqlite3-fullfsync": 2666292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2818125,
+            "blood-sqlite": 2419541
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2268292,
+            "sqlite3-fullfsync": 2701625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2660209,
+            "blood-sqlite": 2389167
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2414333,
+            "sqlite3-fullfsync": 2836166
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2779667,
+            "blood-sqlite": 2324000
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 2668292.0,
+          "mad_ns": 122500.0,
+          "min_ns": 2476250,
+          "max_ns": 2836166
+        },
+        "blood-sqlite": {
+          "median_ns": 2382562.5,
+          "mad_ns": 35624.5,
+          "min_ns": 2212042,
+          "max_ns": 2419541
+        }
+      },
+      "reference_over_candidate": 1.1199252905222843
+    },
+    {
+      "name": "File bulk create",
+      "rows": 5000,
+      "database": "new",
+      "actions": {
+        "events_inserted": 5000,
+        "teams_inserted": 32,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 186134,
+        "sha256": "da8c8b7e3ddc7fa16d9e3823a02202b7cef3d1c27b95976224b561f0ac688755",
+        "statements": 46
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 134634,
+        "sha256": "6ed21cabb6b8930a457369040207cfc567c25e0951f5222f5a13e0dcef2dc5f9",
+        "lines": 5032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 18888375,
+            "blood-sqlite": 12642916
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11956167,
+            "sqlite3-fullfsync": 25262375
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17456625,
+            "blood-sqlite": 12252459
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11861500,
+            "sqlite3-fullfsync": 16913917
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17626875,
+            "blood-sqlite": 12264375
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11875459,
+            "sqlite3-fullfsync": 16859458
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17529958,
+            "blood-sqlite": 12338459
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12620666,
+            "sqlite3-fullfsync": 18883625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17326292,
+            "blood-sqlite": 12311292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11889958,
+            "sqlite3-fullfsync": 17004292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17426084,
+            "blood-sqlite": 12117917
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11664125,
+            "sqlite3-fullfsync": 16939459
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 17376188.0,
+          "mad_ns": 311291.5,
+          "min_ns": 16859458,
+          "max_ns": 18883625
+        },
+        "blood-sqlite": {
+          "median_ns": 12185188.0,
+          "mad_ns": 224250.5,
+          "min_ns": 11664125,
+          "max_ns": 12620666
+        }
+      },
+      "reference_over_candidate": 1.4260090201316549
+    },
+    {
+      "name": "File bulk append",
+      "rows": 5000,
+      "database": "fixture",
+      "actions": {
+        "events_inserted": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 9567,
+        "sha256": "8562c0c55c334c20e7575c2eb9595a5c408b068eaa053ccf249193e15a35dcf6",
+        "statements": 4
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 141574,
+        "sha256": "646e0f1ed164d793f9a424191a631655a8fc4823ff6837c10e5d018c8f387c9a",
+        "lines": 5288
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10880917,
+            "sqlite3-fullfsync": 15637917
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16037417,
+            "blood-sqlite": 11618625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10999000,
+            "sqlite3-fullfsync": 15567500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15869000,
+            "blood-sqlite": 11598250
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11516625,
+            "sqlite3-fullfsync": 16715292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16358208,
+            "blood-sqlite": 11064541
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11611000,
+            "sqlite3-fullfsync": 15675333
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16395459,
+            "blood-sqlite": 11143417
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10734709,
+            "sqlite3-fullfsync": 16069916
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15507291,
+            "blood-sqlite": 11156750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11959000,
+            "sqlite3-fullfsync": 15489625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15289958,
+            "blood-sqlite": 11009459
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 15772166.5,
+          "mad_ns": 290145.5,
+          "min_ns": 15289958,
+          "max_ns": 16715292
+        },
+        "blood-sqlite": {
+          "median_ns": 11150083.5,
+          "mad_ns": 258812.5,
+          "min_ns": 10734709,
+          "max_ns": 11959000
+        }
+      },
+      "reference_over_candidate": 1.4145334875743307
+    },
+    {
+      "name": "File small commits",
+      "rows": 5000,
+      "database": "fixture",
+      "actions": {
+        "events_inserted": 4,
+        "events_updated": 4,
+        "events_deleted": 4,
+        "commits": 4
+      },
+      "sql": {
+        "bytes": 641,
+        "sha256": "ad1649194bafc2c9743cef9cb233509956d9502816a7bd79b4ea3e5d899d5a47",
+        "statements": 20
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 134641,
+        "sha256": "ab25408ab79131c42cd0421726adcab9cebfda67bbfceb2fb4187804e7fb221f",
+        "lines": 5032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 50789083,
+            "blood-sqlite": 35560125
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 35552917,
+            "sqlite3-fullfsync": 51889542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 54167333,
+            "blood-sqlite": 36737084
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 34631042,
+            "sqlite3-fullfsync": 52694750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 51261542,
+            "blood-sqlite": 34743291
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 35621166,
+            "sqlite3-fullfsync": 50886542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 51780292,
+            "blood-sqlite": 36245167
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 35822625,
+            "sqlite3-fullfsync": 51174000
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 51734375,
+            "blood-sqlite": 36014416
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 37759167,
+            "sqlite3-fullfsync": 51854792
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 56414375,
+            "blood-sqlite": 42760250
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 36064792,
+            "sqlite3-fullfsync": 54806709
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 51817542.0,
+          "mad_ns": 760375.0,
+          "min_ns": 50886542,
+          "max_ns": 56414375
+        },
+        "blood-sqlite": {
+          "median_ns": 36039604.0,
+          "mad_ns": 557959.0,
+          "min_ns": 34631042,
+          "max_ns": 42760250
+        }
+      },
+      "reference_over_candidate": 1.4377944330353907
+    },
+    {
+      "name": "File indexed update commit",
+      "rows": 5000,
+      "database": "fixture",
+      "actions": {
+        "events_updated": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 79,
+        "sha256": "27c3cbac47864bf66e924923c64a7075c9aac631293bea11ead74b7ef89d4a70",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 134854,
+        "sha256": "3bb63b478ac9f52498aa3bce5dfc2042de48c1423307cddd983a537baf05c531",
+        "lines": 5032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12059791,
+            "sqlite3-fullfsync": 16185083
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16180375,
+            "blood-sqlite": 12356250
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12019708,
+            "sqlite3-fullfsync": 16650750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15877167,
+            "blood-sqlite": 12094792
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11043666,
+            "sqlite3-fullfsync": 15382541
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15854250,
+            "blood-sqlite": 12449709
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11894292,
+            "sqlite3-fullfsync": 18198500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16680083,
+            "blood-sqlite": 11749125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10531500,
+            "sqlite3-fullfsync": 14593125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 19636042,
+            "blood-sqlite": 12168417
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11703708,
+            "sqlite3-fullfsync": 17650458
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16680333,
+            "blood-sqlite": 13608375
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 16665416.5,
+          "mad_ns": 898104.0,
+          "min_ns": 14593125,
+          "max_ns": 19636042
+        },
+        "blood-sqlite": {
+          "median_ns": 11957000.0,
+          "mad_ns": 232354.5,
+          "min_ns": 10531500,
+          "max_ns": 13608375
+        }
+      },
+      "reference_over_candidate": 1.3937790833821193
+    },
+    {
+      "name": "File range delete commit",
+      "rows": 5000,
+      "database": "fixture",
+      "actions": {
+        "events_deleted": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 67,
+        "sha256": "1b769cf5e4270660f5d45bd03b2b775daea3ff3b7a999e22159f3532ac5a4959",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 127708,
+        "sha256": "76dd02276ffed718e4c0f83503572fe58919c621838d268650fb08857e17fa2c",
+        "lines": 4776
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15488584,
+            "blood-sqlite": 12505500
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12523500,
+            "sqlite3-fullfsync": 15458167
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 14957375,
+            "blood-sqlite": 11130833
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11950458,
+            "sqlite3-fullfsync": 14910291
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15337042,
+            "blood-sqlite": 11254333
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10561458,
+            "sqlite3-fullfsync": 14857750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15220167,
+            "blood-sqlite": 11675833
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11294375,
+            "sqlite3-fullfsync": 15671459
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 14877000,
+            "blood-sqlite": 11320000
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 10597750,
+            "sqlite3-fullfsync": 14594791
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16700417,
+            "blood-sqlite": 14790000
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 13074916,
+            "sqlite3-fullfsync": 15511125
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 15088771.0,
+          "mad_ns": 239646.0,
+          "min_ns": 14594791,
+          "max_ns": 16700417
+        },
+        "blood-sqlite": {
+          "median_ns": 11307187.5,
+          "mad_ns": 505958.0,
+          "min_ns": 10561458,
+          "max_ns": 14790000
+        }
+      },
+      "reference_over_candidate": 1.3344406820882735
+    },
+    {
+      "name": "File update and delete rollback",
+      "rows": 5000,
+      "database": "fixture",
+      "actions": {
+        "events_updated": 32,
+        "events_deleted": 32,
+        "rollbacks": 1
+      },
+      "sql": {
+        "bytes": 306,
+        "sha256": "ba714a8c752c55511a861fe8a4f05a6364f1895d369511e2f7b68f1e82142cb3",
+        "statements": 8
+      },
+      "expected_stdout": {
+        "bytes": 24,
+        "sha256": "c34846e96a5328985bb04c06c9e558d19e35bac8c3550c9b8088faa031089b78",
+        "lines": 4
+      },
+      "expected_write_state": {
+        "bytes": 134634,
+        "sha256": "6ed21cabb6b8930a457369040207cfc567c25e0951f5222f5a13e0dcef2dc5f9",
+        "lines": 5032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 3353958,
+            "sqlite3-fullfsync": 3664250
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3367625,
+            "blood-sqlite": 3088792
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2815500,
+            "sqlite3-fullfsync": 3142542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3203708,
+            "blood-sqlite": 2956542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2884333,
+            "sqlite3-fullfsync": 3000750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2993292,
+            "blood-sqlite": 2945292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2913458,
+            "sqlite3-fullfsync": 3171584
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3086708,
+            "blood-sqlite": 2851959
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2940916,
+            "sqlite3-fullfsync": 3169667
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3264583,
+            "blood-sqlite": 2868625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2757500,
+            "sqlite3-fullfsync": 3171500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 5031542,
+            "blood-sqlite": 4412750
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 3170583.5,
+          "mad_ns": 58500.0,
+          "min_ns": 2993292,
+          "max_ns": 5031542
+        },
+        "blood-sqlite": {
+          "median_ns": 2898895.5,
+          "mad_ns": 46666.5,
+          "min_ns": 2757500,
+          "max_ns": 4412750
+        }
+      },
+      "reference_over_candidate": 1.0937212120961242
+    },
+    {
+      "name": "File bulk create",
+      "rows": 20000,
+      "database": "new",
+      "actions": {
+        "events_inserted": 20000,
+        "teams_inserted": 32,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 755431,
+        "sha256": "b6965b1eb67853747fdeef2ff7213560e7413183ff2eab5c92c9e632e35999aa",
+        "statements": 163
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 550889,
+        "sha256": "f7da12c128a58c07d8955fd8811f34b2e6198b8791bb92223160a4217adc4b2c",
+        "lines": 20032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 25092708,
+            "blood-sqlite": 17753958
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 17277500,
+            "sqlite3-fullfsync": 27312083
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 28076792,
+            "blood-sqlite": 19416083
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 19457333,
+            "sqlite3-fullfsync": 26610750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 28131666,
+            "blood-sqlite": 18952875
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 19666541,
+            "sqlite3-fullfsync": 27025584
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 26485667,
+            "blood-sqlite": 19690500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 18104166,
+            "sqlite3-fullfsync": 25757916
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 26033875,
+            "blood-sqlite": 17127250
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 19071375,
+            "sqlite3-fullfsync": 25605250
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 26283875,
+            "blood-sqlite": 18684750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 19211833,
+            "sqlite3-fullfsync": 26823334
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 26548208.5,
+          "mad_ns": 495854.5,
+          "min_ns": 25605250,
+          "max_ns": 28131666
+        },
+        "blood-sqlite": {
+          "median_ns": 19141604.0,
+          "mad_ns": 386291.5,
+          "min_ns": 17127250,
+          "max_ns": 19690500
+        }
+      },
+      "reference_over_candidate": 1.3869375053417676
+    },
+    {
+      "name": "File bulk append",
+      "rows": 20000,
+      "database": "fixture",
+      "actions": {
+        "events_inserted": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 9809,
+        "sha256": "9bdc29699f3e42f3a0748747f6291fabf965fa5eac2f7512d91b8fb503de91cb",
+        "statements": 4
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 558071,
+        "sha256": "52a93d8a32481fdd79e6fc4f742f6522f00decc6c3a20126d7aaf9567315f031",
+        "lines": 20288
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 13863500,
+            "sqlite3-fullfsync": 17432250
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17031875,
+            "blood-sqlite": 13769000
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 13158958,
+            "sqlite3-fullfsync": 28556917
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16552291,
+            "blood-sqlite": 12800375
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 13308250,
+            "sqlite3-fullfsync": 21502625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17401125,
+            "blood-sqlite": 12966500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11777041,
+            "sqlite3-fullfsync": 16674625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16480375,
+            "blood-sqlite": 13315750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 13044459,
+            "sqlite3-fullfsync": 16488000
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16413833,
+            "blood-sqlite": 13424250
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12893125,
+            "sqlite3-fullfsync": 16168792
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15641042,
+            "blood-sqlite": 13257916
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 16520145.5,
+          "mad_ns": 252916.5,
+          "min_ns": 15641042,
+          "max_ns": 28556917
+        },
+        "blood-sqlite": {
+          "median_ns": 13101708.5,
+          "mad_ns": 207562.5,
+          "min_ns": 11777041,
+          "max_ns": 13424250
+        }
+      },
+      "reference_over_candidate": 1.2609153607714596
+    },
+    {
+      "name": "File small commits",
+      "rows": 20000,
+      "database": "fixture",
+      "actions": {
+        "events_inserted": 4,
+        "events_updated": 4,
+        "events_deleted": 4,
+        "commits": 4
+      },
+      "sql": {
+        "bytes": 650,
+        "sha256": "ef725a849690e1a2227daeadc519a77034d32672e693f0f9b6d31e6e34acadd2",
+        "statements": 20
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 550896,
+        "sha256": "8b709395c9788f54353761a64755c45d76a2eedee5c31d35afde4e0923f07c34",
+        "lines": 20032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 50832625,
+            "blood-sqlite": 36865041
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 36696417,
+            "sqlite3-fullfsync": 51696500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 51685250,
+            "blood-sqlite": 39038708
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 36891750,
+            "sqlite3-fullfsync": 51638333
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 52352834,
+            "blood-sqlite": 39341000
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 36193166,
+            "sqlite3-fullfsync": 51377584
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 52782375,
+            "blood-sqlite": 36864875
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 36398583,
+            "sqlite3-fullfsync": 52740833
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 58145166,
+            "blood-sqlite": 38136750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 36838292,
+            "sqlite3-fullfsync": 60445083
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 52513583,
+            "blood-sqlite": 38424916
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 38301708,
+            "sqlite3-fullfsync": 51469625
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 52433208.5,
+          "mad_ns": 771417.0,
+          "min_ns": 51377584,
+          "max_ns": 60445083
+        },
+        "blood-sqlite": {
+          "median_ns": 37514250.0,
+          "mad_ns": 849062.0,
+          "min_ns": 36193166,
+          "max_ns": 39341000
+        }
+      },
+      "reference_over_candidate": 1.397687771979981
+    },
+    {
+      "name": "File indexed update commit",
+      "rows": 20000,
+      "database": "fixture",
+      "actions": {
+        "events_updated": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 80,
+        "sha256": "34d13e43538d285f80175ae16fa6c9c9223eca60c1abc4b24849e7582861c788",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 551109,
+        "sha256": "e47822c5a6c285f7f22053c82e70e6f00e148e48c8fac74e57cc8050461f8356",
+        "lines": 20032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12972334,
+            "sqlite3-fullfsync": 15432958
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15062708,
+            "blood-sqlite": 12194958
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12413417,
+            "sqlite3-fullfsync": 15614542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15999541,
+            "blood-sqlite": 12684500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12336250,
+            "sqlite3-fullfsync": 15048083
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 14932375,
+            "blood-sqlite": 12866750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12663209,
+            "sqlite3-fullfsync": 14868125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16405333,
+            "blood-sqlite": 11953459
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12171750,
+            "sqlite3-fullfsync": 19964292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15539000,
+            "blood-sqlite": 12322834
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12249750,
+            "sqlite3-fullfsync": 15393125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 14959417,
+            "blood-sqlite": 13033500
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 15466062.5,
+          "mad_ns": 520062.0,
+          "min_ns": 14868125,
+          "max_ns": 19964292
+        },
+        "blood-sqlite": {
+          "median_ns": 12374833.5,
+          "mad_ns": 245729.5,
+          "min_ns": 11953459,
+          "max_ns": 13033500
+        }
+      },
+      "reference_over_candidate": 1.2497996437689445
+    },
+    {
+      "name": "File range delete commit",
+      "rows": 20000,
+      "database": "fixture",
+      "actions": {
+        "events_deleted": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 68,
+        "sha256": "b19e1603b2296712ae9c5bbcb266179b979fee956d1a2178a9b8d48be409d5f8",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 543835,
+        "sha256": "b17e0115e6bd34323d3f840e30d031ab5f71940c223d1b37e2449fcd9e3813f4",
+        "lines": 19776
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 14925417,
+            "blood-sqlite": 13205709
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11332791,
+            "sqlite3-fullfsync": 15228000
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15172709,
+            "blood-sqlite": 11970750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11577042,
+            "sqlite3-fullfsync": 15267458
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15184583,
+            "blood-sqlite": 12551500
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12485042,
+            "sqlite3-fullfsync": 15588375
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15105000,
+            "blood-sqlite": 12106083
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12084042,
+            "sqlite3-fullfsync": 15526208
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15090708,
+            "blood-sqlite": 12281416
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 11044250,
+            "sqlite3-fullfsync": 14610333
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 15276375,
+            "blood-sqlite": 12197166
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 12643250,
+            "sqlite3-fullfsync": 16097833
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 15226020.5,
+          "mad_ns": 128166.5,
+          "min_ns": 14610333,
+          "max_ns": 16097833
+        },
+        "blood-sqlite": {
+          "median_ns": 12151624.5,
+          "mad_ns": 257146.0,
+          "min_ns": 11044250,
+          "max_ns": 12643250
+        }
+      },
+      "reference_over_candidate": 1.2530028803967732
+    },
+    {
+      "name": "File update and delete rollback",
+      "rows": 20000,
+      "database": "fixture",
+      "actions": {
+        "events_updated": 32,
+        "events_deleted": 32,
+        "rollbacks": 1
+      },
+      "sql": {
+        "bytes": 309,
+        "sha256": "ea999e65def5403072136d5c6bcc7e9fa85358733cdaac8c5cebf2ba3fecc0cb",
+        "statements": 8
+      },
+      "expected_stdout": {
+        "bytes": 24,
+        "sha256": "c34846e96a5328985bb04c06c9e558d19e35bac8c3550c9b8088faa031089b78",
+        "lines": 4
+      },
+      "expected_write_state": {
+        "bytes": 550889,
+        "sha256": "f7da12c128a58c07d8955fd8811f34b2e6198b8791bb92223160a4217adc4b2c",
+        "lines": 20032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 3337916,
+            "sqlite3-fullfsync": 2984666
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2907542,
+            "blood-sqlite": 2979791
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 3014583,
+            "sqlite3-fullfsync": 3837292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3314750,
+            "blood-sqlite": 3179875
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 3092625,
+            "sqlite3-fullfsync": 2909959
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2798333,
+            "blood-sqlite": 3169750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 3092875,
+            "sqlite3-fullfsync": 3910459
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3223500,
+            "blood-sqlite": 3191708
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2990459,
+            "sqlite3-fullfsync": 3094125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 2908834,
+            "blood-sqlite": 3061542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 2982292,
+            "sqlite3-fullfsync": 3205792
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3706500,
+            "blood-sqlite": 3258792
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 3214646.0,
+          "mad_ns": 305249.5,
+          "min_ns": 2798333,
+          "max_ns": 3910459
+        },
+        "blood-sqlite": {
+          "median_ns": 3092750.0,
+          "mad_ns": 82646.0,
+          "min_ns": 2982292,
+          "max_ns": 3258792
+        }
+      },
+      "reference_over_candidate": 1.0394134669792257
+    },
+    {
+      "name": "File bulk create",
+      "rows": 100000,
+      "database": "new",
+      "actions": {
+        "events_inserted": 100000,
+        "teams_inserted": 32,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 3818273,
+        "sha256": "bdb9ad59ab24ddc0028c740ff31536698c3d0dfc67789a910c02e88832435a2d",
+        "statements": 788
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 2797481,
+        "sha256": "699df9efee1bf3ad997559580a47e3702d378ab4d88e2b938980611e39de8f60",
+        "lines": 100032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 80596292,
+            "blood-sqlite": 52383666
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 48975292,
+            "sqlite3-fullfsync": 82107541
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 82650500,
+            "blood-sqlite": 46996042
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 47218708,
+            "sqlite3-fullfsync": 79437834
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 77939083,
+            "blood-sqlite": 50153750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 54596583,
+            "sqlite3-fullfsync": 79826041
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 80302750,
+            "blood-sqlite": 48024584
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 45742250,
+            "sqlite3-fullfsync": 80477583
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 78336625,
+            "blood-sqlite": 48455250
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 46417958,
+            "sqlite3-fullfsync": 80250709
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 79017334,
+            "blood-sqlite": 47327083
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 48173333,
+            "sqlite3-fullfsync": 79917125
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 79871583.0,
+          "mad_ns": 519874.5,
+          "min_ns": 77939083,
+          "max_ns": 82650500
+        },
+        "blood-sqlite": {
+          "median_ns": 47675833.5,
+          "mad_ns": 729604.0,
+          "min_ns": 45742250,
+          "max_ns": 54596583
+        }
+      },
+      "reference_over_candidate": 1.6753054354047108
+    },
+    {
+      "name": "File bulk append",
+      "rows": 100000,
+      "database": "fixture",
+      "actions": {
+        "events_inserted": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 10077,
+        "sha256": "8652ad73c389948cb3292a03ec56e3c0505640ee44c8ed054d4baee7ebb9bb08",
+        "statements": 4
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 2804931,
+        "sha256": "0e992cd15d91649f05900dcf571d52be795954225338ea1677453a335d2a0779",
+        "lines": 100288
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 22701375,
+            "sqlite3-fullfsync": 20933084
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 20520208,
+            "blood-sqlite": 20138083
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 21084875,
+            "sqlite3-fullfsync": 20556958
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 18932333,
+            "blood-sqlite": 21791333
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 21116208,
+            "sqlite3-fullfsync": 25829958
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 20882375,
+            "blood-sqlite": 20356209
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 20574000,
+            "sqlite3-fullfsync": 21440833
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 19790709,
+            "blood-sqlite": 21721792
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 20202167,
+            "sqlite3-fullfsync": 18940208
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 19678875,
+            "blood-sqlite": 20357875
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 19607584,
+            "sqlite3-fullfsync": 19434458
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 21829125,
+            "blood-sqlite": 22060542
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 20173833.5,
+          "mad_ns": 986500.5,
+          "min_ns": 18932333,
+          "max_ns": 25829958
+        },
+        "blood-sqlite": {
+          "median_ns": 20829437.5,
+          "mad_ns": 550249.5,
+          "min_ns": 19607584,
+          "max_ns": 22060542
+        }
+      },
+      "reference_over_candidate": 0.968525122197851
+    },
+    {
+      "name": "File small commits",
+      "rows": 100000,
+      "database": "fixture",
+      "actions": {
+        "events_inserted": 4,
+        "events_updated": 4,
+        "events_deleted": 4,
+        "commits": 4
+      },
+      "sql": {
+        "bytes": 656,
+        "sha256": "02f20ee118eaf40f47095cb26b2a685329ce22e8eaffb19a29347185428a6da2",
+        "statements": 20
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 2797496,
+        "sha256": "6354e99abafd745d65bed3c5beb9f5931dc4d4a9d62524ffa2e4cf9404e3117b",
+        "lines": 100032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 57570333,
+            "blood-sqlite": 58349500
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 57653459,
+            "sqlite3-fullfsync": 53070625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 52483916,
+            "blood-sqlite": 56766250
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 63487167,
+            "sqlite3-fullfsync": 54956458
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 57764125,
+            "blood-sqlite": 57532542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 58925959,
+            "sqlite3-fullfsync": 54510625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 54808667,
+            "blood-sqlite": 56708750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 56192125,
+            "sqlite3-fullfsync": 52241667
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 52108542,
+            "blood-sqlite": 56942333
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 57311375,
+            "sqlite3-fullfsync": 53379292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 51899000,
+            "blood-sqlite": 54430792
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 57976250,
+            "sqlite3-fullfsync": 57777792
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 53944958.5,
+          "mad_ns": 1582167.0,
+          "min_ns": 51899000,
+          "max_ns": 57777792
+        },
+        "blood-sqlite": {
+          "median_ns": 57126854.0,
+          "mad_ns": 633750.0,
+          "min_ns": 54430792,
+          "max_ns": 63487167
+        }
+      },
+      "reference_over_candidate": 0.9443012300309763
+    },
+    {
+      "name": "File indexed update commit",
+      "rows": 100000,
+      "database": "fixture",
+      "actions": {
+        "events_updated": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 81,
+        "sha256": "eb22f8f0cf01d074d370d2e37015c926f0d94cb80682c4c012fe4a6974a00cf4",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 2797701,
+        "sha256": "1403546e707d911177f09c00a0cf39ccf56cb6156145cb4f9f9d6c5e27629ce6",
+        "lines": 100032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 22503042,
+            "sqlite3-fullfsync": 16442667
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17415167,
+            "blood-sqlite": 21703167
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 20678750,
+            "sqlite3-fullfsync": 16644583
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16385792,
+            "blood-sqlite": 19483375
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 22033834,
+            "sqlite3-fullfsync": 16593792
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16618167,
+            "blood-sqlite": 21480541
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 21017291,
+            "sqlite3-fullfsync": 16801000
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 18566917,
+            "blood-sqlite": 21106333
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 31681625,
+            "sqlite3-fullfsync": 16031583
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 21895959,
+            "blood-sqlite": 19262292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 19740375,
+            "sqlite3-fullfsync": 16260834
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16117125,
+            "blood-sqlite": 19501042
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 16605979.5,
+          "mad_ns": 282666.5,
+          "min_ns": 16031583,
+          "max_ns": 21895959
+        },
+        "blood-sqlite": {
+          "median_ns": 20848020.5,
+          "mad_ns": 1146729.5,
+          "min_ns": 19262292,
+          "max_ns": 31681625
+        }
+      },
+      "reference_over_candidate": 0.7965254782822186
+    },
+    {
+      "name": "File range delete commit",
+      "rows": 100000,
+      "database": "fixture",
+      "actions": {
+        "events_deleted": 256,
+        "commits": 1
+      },
+      "sql": {
+        "bytes": 69,
+        "sha256": "c9ad693302d94943838ec6e1454a61c497ffb5afa19969455e001fefd29977f1",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "expected_write_state": {
+        "bytes": 2790292,
+        "sha256": "0eabc033bf896f6c8392fa4b0dcd060659c90f5277988ad13d3ef20e0f1d0dcf",
+        "lines": 99776
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16093792,
+            "blood-sqlite": 19703459
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 21188958,
+            "sqlite3-fullfsync": 19873417
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 17446916,
+            "blood-sqlite": 19052542
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 21838291,
+            "sqlite3-fullfsync": 16085125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 18145250,
+            "blood-sqlite": 19867166
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 25531125,
+            "sqlite3-fullfsync": 16538167
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16291167,
+            "blood-sqlite": 19656334
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 19927292,
+            "sqlite3-fullfsync": 17789292
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16613834,
+            "blood-sqlite": 19076583
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 20576917,
+            "sqlite3-fullfsync": 17619666
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 16689375,
+            "blood-sqlite": 19691416
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 19224750,
+            "sqlite3-fullfsync": 15931792
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 16651604.5,
+          "mad_ns": 643146.0,
+          "min_ns": 15931792,
+          "max_ns": 18145250
+        },
+        "blood-sqlite": {
+          "median_ns": 19779291.0,
+          "mad_ns": 628624.5,
+          "min_ns": 19052542,
+          "max_ns": 25531125
+        }
+      },
+      "reference_over_candidate": 0.8418706464250918
+    },
+    {
+      "name": "File update and delete rollback",
+      "rows": 100000,
+      "database": "fixture",
+      "actions": {
+        "events_updated": 32,
+        "events_deleted": 32,
+        "rollbacks": 1
+      },
+      "sql": {
+        "bytes": 309,
+        "sha256": "336b6246bd6db2478eacb58f4e6d4fc7cba7de169da51e32e11372c422448820",
+        "statements": 8
+      },
+      "expected_stdout": {
+        "bytes": 24,
+        "sha256": "c34846e96a5328985bb04c06c9e558d19e35bac8c3550c9b8088faa031089b78",
+        "lines": 4
+      },
+      "expected_write_state": {
+        "bytes": 2797481,
+        "sha256": "699df9efee1bf3ad997559580a47e3702d378ab4d88e2b938980611e39de8f60",
+        "lines": 100032
+      },
+      "pairs": [
+        {
+          "phase": "warmup",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 6491167,
+            "sqlite3-fullfsync": 3625625
+          }
+        },
+        {
+          "phase": "warmup",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3572333,
+            "blood-sqlite": 6316625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 1,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 6637917,
+            "sqlite3-fullfsync": 3873541
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 2,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 4137750,
+            "blood-sqlite": 7246125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 3,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 7192334,
+            "sqlite3-fullfsync": 3997958
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 4,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 4001875,
+            "blood-sqlite": 6620750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 5,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 6857459,
+            "sqlite3-fullfsync": 3808750
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 6,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3515167,
+            "blood-sqlite": 6521125
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 7,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 6528750,
+            "sqlite3-fullfsync": 3570625
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 8,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3349333,
+            "blood-sqlite": 6336958
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 9,
+          "order": [
+            "blood-sqlite",
+            "sqlite3-fullfsync"
+          ],
+          "ns": {
+            "blood-sqlite": 6654084,
+            "sqlite3-fullfsync": 3602584
+          }
+        },
+        {
+          "phase": "measurement",
+          "pair": 10,
+          "order": [
+            "sqlite3-fullfsync",
+            "blood-sqlite"
+          ],
+          "ns": {
+            "sqlite3-fullfsync": 3423792,
+            "blood-sqlite": 6829750
+          }
+        }
+      ],
+      "timings": {
+        "sqlite3-fullfsync": {
+          "median_ns": 3705667.0,
+          "mad_ns": 236187.5,
+          "min_ns": 3349333,
+          "max_ns": 4137750
+        },
+        "blood-sqlite": {
+          "median_ns": 6646000.5,
+          "mad_ns": 154312.5,
+          "min_ns": 6336958,
+          "max_ns": 7246125
+        }
+      },
+      "reference_over_candidate": 0.5575785015363751
+    }
+  ],
+  "payload_sha256": "bf88fcea4b84499397b8509202fd0af220ae209c0b78588478ea260211e71bbf"
+}

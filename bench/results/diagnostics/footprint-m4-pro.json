@@ -1,0 +1,1974 @@
+{
+  "kind": "macos-cli-peak-rss",
+  "started_at_utc": "2026-12-30T14:00:14+00:00",
+  "source": {
+    "git_revision": "d6acbda205e1489e8417c089d5a8c1301fb5a38f",
+    "working_tree_dirty": false
+  },
+  "os": "Darwin",
+  "architecture": "arm64",
+  "workload_version": 2,
+  "rows": 100000,
+  "runs": 6,
+  "cases": [
+    {
+      "name": "Startup and constant query",
+      "rows": null,
+      "sql": {
+        "bytes": 10,
+        "sha256": "b4e0497804e46e0a0b0b8c31975b062152d551bac49c3c2e80932567b4085dcd",
+        "statements": 1
+      },
+      "expected_stdout": {
+        "bytes": 2,
+        "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+        "lines": 1
+      },
+      "samples": [
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 2834432,
+            "blood-sqlite-earlier": 2228224,
+            "blood-sqlite": 2392064
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 2834432,
+            "blood-sqlite": 2392064,
+            "blood-sqlite-earlier": 2228224
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 2228224,
+            "sqlite3": 2834432,
+            "blood-sqlite": 2392064
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 2228224,
+            "blood-sqlite": 2392064,
+            "sqlite3": 2834432
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 2392064,
+            "sqlite3": 2834432,
+            "blood-sqlite-earlier": 2228224
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 2392064,
+            "blood-sqlite-earlier": 2228224,
+            "sqlite3": 2834432
+          }
+        }
+      ]
+    },
+    {
+      "name": "Memory bulk insert",
+      "rows": 100000,
+      "sql": {
+        "bytes": 3818323,
+        "sha256": "40c49e5711753be57389a4f140262fa8c4179874ea4acd71ac0a8c3bbf1b58e0",
+        "statements": 789
+      },
+      "expected_stdout": {
+        "bytes": 28,
+        "sha256": "bcc0969764bc2718177fcc9606ff655485a3af6bf38c4a3cbc85170ce60dfaad",
+        "lines": 1
+      },
+      "samples": [
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 9879552,
+            "blood-sqlite": 11370496,
+            "blood-sqlite-earlier": 52903936
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 52903936,
+            "sqlite3": 9879552,
+            "blood-sqlite": 11354112
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 52903936,
+            "blood-sqlite": 11370496,
+            "sqlite3": 9879552
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 11370496,
+            "sqlite3": 9863168,
+            "blood-sqlite-earlier": 52903936
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 11370496,
+            "blood-sqlite-earlier": 52920320,
+            "sqlite3": 9879552
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 9863168,
+            "blood-sqlite-earlier": 52903936,
+            "blood-sqlite": 11370496
+          }
+        }
+      ]
+    },
+    {
+      "name": "File bulk create",
+      "rows": 100000,
+      "sql": {
+        "bytes": 3818273,
+        "sha256": "bdb9ad59ab24ddc0028c740ff31536698c3d0dfc67789a910c02e88832435a2d",
+        "statements": 788
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 56508416,
+            "sqlite3": 7864320,
+            "blood-sqlite": 18186240
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 56508416,
+            "blood-sqlite": 18169856,
+            "sqlite3": 7831552
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 18186240,
+            "sqlite3": 7864320,
+            "blood-sqlite-earlier": 56508416
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 18169856,
+            "blood-sqlite-earlier": 56508416,
+            "sqlite3": 7864320
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 7864320,
+            "blood-sqlite-earlier": 56508416,
+            "blood-sqlite": 18169856
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 7946240,
+            "blood-sqlite": 18169856,
+            "blood-sqlite-earlier": 56508416
+          }
+        }
+      ]
+    },
+    {
+      "name": "File bulk append",
+      "rows": 100000,
+      "sql": {
+        "bytes": 10077,
+        "sha256": "8652ad73c389948cb3292a03ec56e3c0505640ee44c8ed054d4baee7ebb9bb08",
+        "statements": 4
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 50003968,
+            "blood-sqlite": 11616256,
+            "sqlite3": 4702208
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 11616256,
+            "sqlite3": 4702208,
+            "blood-sqlite-earlier": 50003968
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 11632640,
+            "blood-sqlite-earlier": 49987584,
+            "sqlite3": 4702208
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 4702208,
+            "blood-sqlite-earlier": 50003968,
+            "blood-sqlite": 11649024
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 4702208,
+            "blood-sqlite": 11616256,
+            "blood-sqlite-earlier": 50003968
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 50003968,
+            "sqlite3": 4702208,
+            "blood-sqlite": 11632640
+          }
+        }
+      ]
+    },
+    {
+      "name": "File small commits",
+      "rows": 100000,
+      "sql": {
+        "bytes": 656,
+        "sha256": "02f20ee118eaf40f47095cb26b2a685329ce22e8eaffb19a29347185428a6da2",
+        "statements": 20
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 11534336,
+            "sqlite3": 3047424,
+            "blood-sqlite-earlier": 49856512
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 11517952,
+            "blood-sqlite-earlier": 49856512,
+            "sqlite3": 3047424
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 3047424,
+            "blood-sqlite-earlier": 49856512,
+            "blood-sqlite": 11517952
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 3047424,
+            "blood-sqlite": 11534336,
+            "blood-sqlite-earlier": 49856512
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 49856512,
+            "sqlite3": 3047424,
+            "blood-sqlite": 11517952
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 49840128,
+            "blood-sqlite": 11534336,
+            "sqlite3": 3047424
+          }
+        }
+      ]
+    },
+    {
+      "name": "File indexed update commit",
+      "rows": 100000,
+      "sql": {
+        "bytes": 81,
+        "sha256": "eb22f8f0cf01d074d370d2e37015c926f0d94cb80682c4c012fe4a6974a00cf4",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 11714560,
+            "blood-sqlite-earlier": 49905664,
+            "sqlite3": 3670016
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 3670016,
+            "blood-sqlite-earlier": 49905664,
+            "blood-sqlite": 11714560
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 3670016,
+            "blood-sqlite": 11714560,
+            "blood-sqlite-earlier": 49905664
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 49905664,
+            "sqlite3": 3670016,
+            "blood-sqlite": 11714560
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 49905664,
+            "blood-sqlite": 11698176,
+            "sqlite3": 3670016
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 11698176,
+            "sqlite3": 3670016,
+            "blood-sqlite-earlier": 49905664
+          }
+        }
+      ]
+    },
+    {
+      "name": "File range delete commit",
+      "rows": 100000,
+      "sql": {
+        "bytes": 69,
+        "sha256": "c9ad693302d94943838ec6e1454a61c497ffb5afa19969455e001fefd29977f1",
+        "statements": 3
+      },
+      "expected_stdout": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lines": 0
+      },
+      "samples": [
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 3571712,
+            "blood-sqlite-earlier": 47644672,
+            "blood-sqlite": 11501568
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 3571712,
+            "blood-sqlite": 11468800,
+            "blood-sqlite-earlier": 46546944
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46563328,
+            "sqlite3": 3571712,
+            "blood-sqlite": 11485184
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46563328,
+            "blood-sqlite": 11485184,
+            "sqlite3": 3571712
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 11485184,
+            "sqlite3": 3571712,
+            "blood-sqlite-earlier": 46563328
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 11485184,
+            "blood-sqlite-earlier": 46563328,
+            "sqlite3": 3571712
+          }
+        }
+      ]
+    },
+    {
+      "name": "File update and delete rollback",
+      "rows": 100000,
+      "sql": {
+        "bytes": 309,
+        "sha256": "336b6246bd6db2478eacb58f4e6d4fc7cba7de169da51e32e11372c422448820",
+        "statements": 8
+      },
+      "expected_stdout": {
+        "bytes": 24,
+        "sha256": "c34846e96a5328985bb04c06c9e558d19e35bac8c3550c9b8088faa031089b78",
+        "lines": 4
+      },
+      "samples": [
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 3145728,
+            "blood-sqlite": 7979008,
+            "blood-sqlite-earlier": 49430528
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 49430528,
+            "sqlite3": 3162112,
+            "blood-sqlite": 7979008
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 49430528,
+            "blood-sqlite": 7962624,
+            "sqlite3": 3145728
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 7979008,
+            "sqlite3": 3162112,
+            "blood-sqlite-earlier": 49430528
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 7979008,
+            "blood-sqlite-earlier": 49430528,
+            "sqlite3": 3145728
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 3145728,
+            "blood-sqlite-earlier": 49430528,
+            "blood-sqlite": 7979008
+          }
+        }
+      ]
+    },
+    {
+      "name": "File key hits and misses",
+      "rows": 100000,
+      "sql": {
+        "bytes": 21770,
+        "sha256": "9414cc1b44eb73cb5d25649a31c0ebe61e417d3704878dbf0839b3a51a687816",
+        "statements": 400
+      },
+      "expected_stdout": {
+        "bytes": 4003,
+        "sha256": "8ec833aa742c79db604f0f26ad5b855587f4d4bf97d7cbdd83d31d7decd5c844",
+        "lines": 200
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 7290880,
+            "sqlite3": 3801088,
+            "blood-sqlite": 3850240
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 7290880,
+            "blood-sqlite": 3850240,
+            "sqlite3": 3817472
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 3850240,
+            "sqlite3": 3801088,
+            "blood-sqlite-earlier": 7290880
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3850240,
+            "blood-sqlite-earlier": 7290880,
+            "sqlite3": 3801088
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 3817472,
+            "blood-sqlite-earlier": 7290880,
+            "blood-sqlite": 3850240
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 3801088,
+            "blood-sqlite": 3850240,
+            "blood-sqlite-earlier": 7290880
+          }
+        }
+      ]
+    },
+    {
+      "name": "File secondary index",
+      "rows": 100000,
+      "sql": {
+        "bytes": 1923,
+        "sha256": "f52b9dc319a2868f1a323901dbbd4a340b8ec4f81de1f4d370bec93746448768",
+        "statements": 32
+      },
+      "expected_stdout": {
+        "bytes": 269484,
+        "sha256": "372b42c81109bd57a35aac5bbeacb3d31c71d5c0f14b89912fa7d83f8abce61f",
+        "lines": 25000
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 16269312,
+            "blood-sqlite": 10846208,
+            "sqlite3": 5423104
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 10846208,
+            "sqlite3": 5423104,
+            "blood-sqlite-earlier": 16285696
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 10829824,
+            "blood-sqlite-earlier": 16285696,
+            "sqlite3": 5423104
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5439488,
+            "blood-sqlite-earlier": 16285696,
+            "blood-sqlite": 10846208
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 5439488,
+            "blood-sqlite": 10846208,
+            "blood-sqlite-earlier": 16285696
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 16285696,
+            "sqlite3": 5423104,
+            "blood-sqlite": 10829824
+          }
+        }
+      ]
+    },
+    {
+      "name": "File primary key ranges",
+      "rows": 100000,
+      "sql": {
+        "bytes": 1820,
+        "sha256": "8292b3fb7dd0b108ae44d3c9869bcc6551edab8629f9144f523dc20384244729",
+        "statements": 24
+      },
+      "expected_stdout": {
+        "bytes": 33230,
+        "sha256": "4b8222aa8bea835afa025fe22b6ad688d58186203bfb4c0a271e7d121b52e593",
+        "lines": 3072
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 3833856,
+            "sqlite3": 3129344,
+            "blood-sqlite-earlier": 7192576
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3833856,
+            "blood-sqlite-earlier": 7192576,
+            "sqlite3": 3129344
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 3129344,
+            "blood-sqlite-earlier": 7176192,
+            "blood-sqlite": 3833856
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 3129344,
+            "blood-sqlite": 3833856,
+            "blood-sqlite-earlier": 7192576
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 7192576,
+            "sqlite3": 3129344,
+            "blood-sqlite": 3833856
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 7192576,
+            "blood-sqlite": 3833856,
+            "sqlite3": 3129344
+          }
+        }
+      ]
+    },
+    {
+      "name": "File aggregate",
+      "rows": 100000,
+      "sql": {
+        "bytes": 520,
+        "sha256": "2f7323b83d38983f0b63e91a9b9b8850c9de2a62a490133ae9a5831dd4bb9b05",
+        "statements": 8
+      },
+      "expected_stdout": {
+        "bytes": 200,
+        "sha256": "87d7692c08176c1f8850658ed7ca80d220499e1ae7b16d83aafce7d08d929c8d",
+        "lines": 8
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3424256,
+            "blood-sqlite-earlier": 46219264,
+            "sqlite3": 5439488
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5439488,
+            "blood-sqlite-earlier": 46219264,
+            "blood-sqlite": 3424256
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 5439488,
+            "blood-sqlite": 3440640,
+            "blood-sqlite-earlier": 46202880
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46219264,
+            "sqlite3": 5439488,
+            "blood-sqlite": 3424256
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46219264,
+            "blood-sqlite": 3440640,
+            "sqlite3": 5439488
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 3424256,
+            "sqlite3": 5439488,
+            "blood-sqlite-earlier": 46219264
+          }
+        }
+      ]
+    },
+    {
+      "name": "File numeric filter",
+      "rows": 100000,
+      "sql": {
+        "bytes": 1123,
+        "sha256": "2211402c29a34a4bfb4d7b6d4bf2870bc588193cbb3cc9b5057429aa23b87e42",
+        "statements": 12
+      },
+      "expected_stdout": {
+        "bytes": 164,
+        "sha256": "4cf031e2c9b19753a955e3653899c8ab2d729a079eb79543edc9034f2d8dda73",
+        "lines": 12
+      },
+      "samples": [
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5439488,
+            "blood-sqlite-earlier": 46252032,
+            "blood-sqlite": 3735552
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 5423104,
+            "blood-sqlite": 3735552,
+            "blood-sqlite-earlier": 46268416
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46252032,
+            "sqlite3": 5439488,
+            "blood-sqlite": 3735552
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46252032,
+            "blood-sqlite": 3735552,
+            "sqlite3": 5439488
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 3735552,
+            "sqlite3": 5423104,
+            "blood-sqlite-earlier": 46268416
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3735552,
+            "blood-sqlite-earlier": 46252032,
+            "sqlite3": 5423104
+          }
+        }
+      ]
+    },
+    {
+      "name": "File text filter",
+      "rows": 100000,
+      "sql": {
+        "bytes": 958,
+        "sha256": "bea684c935e14a8b0161679f3a84fcf2beee730552a934b355bb425659541683",
+        "statements": 12
+      },
+      "expected_stdout": {
+        "bytes": 156,
+        "sha256": "96468cb3fa5c12338b9ac8e5692e32a56edbba9feef6599a18b62931c51505c8",
+        "lines": 12
+      },
+      "samples": [
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 5455872,
+            "blood-sqlite": 4980736,
+            "blood-sqlite-earlier": 46268416
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46268416,
+            "sqlite3": 5439488,
+            "blood-sqlite": 4980736
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46268416,
+            "blood-sqlite": 4980736,
+            "sqlite3": 5439488
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 4980736,
+            "sqlite3": 5439488,
+            "blood-sqlite-earlier": 46268416
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 4980736,
+            "blood-sqlite-earlier": 46268416,
+            "sqlite3": 5455872
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5439488,
+            "blood-sqlite-earlier": 46268416,
+            "blood-sqlite": 4964352
+          }
+        }
+      ]
+    },
+    {
+      "name": "File group by",
+      "rows": 100000,
+      "sql": {
+        "bytes": 672,
+        "sha256": "58512464b073c3dc4d58e3bdb240709ac7bd897cc5616dfa3f05bbff2e80c9dd",
+        "statements": 8
+      },
+      "expected_stdout": {
+        "bytes": 4280,
+        "sha256": "ab277b6a0a7d87d4bd21462308d72897d8c8351240f4c23f8db5293969de127d",
+        "lines": 256
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46333952,
+            "sqlite3": 7585792,
+            "blood-sqlite": 3735552
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46333952,
+            "blood-sqlite": 3751936,
+            "sqlite3": 7602176
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 3735552,
+            "sqlite3": 7602176,
+            "blood-sqlite-earlier": 46301184
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3751936,
+            "blood-sqlite-earlier": 46333952,
+            "sqlite3": 7585792
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 7602176,
+            "blood-sqlite-earlier": 46317568,
+            "blood-sqlite": 3751936
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 7602176,
+            "blood-sqlite": 3751936,
+            "blood-sqlite-earlier": 46317568
+          }
+        }
+      ]
+    },
+    {
+      "name": "File inner join",
+      "rows": 100000,
+      "sql": {
+        "bytes": 2718,
+        "sha256": "345abf441baf34a68374b3deedd6bba40b27dc5d919f6f0913c7757856e026be",
+        "statements": 16
+      },
+      "expected_stdout": {
+        "bytes": 38581,
+        "sha256": "6966db1375adb7e27e7db239a6f58e862fcb8b2c5135e4cdc70ab828fa4f3bcb",
+        "lines": 2048
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 6930432,
+            "blood-sqlite": 3588096,
+            "sqlite3": 3080192
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 3588096,
+            "sqlite3": 3080192,
+            "blood-sqlite-earlier": 6930432
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3588096,
+            "blood-sqlite-earlier": 6930432,
+            "sqlite3": 3080192
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 3096576,
+            "blood-sqlite-earlier": 6930432,
+            "blood-sqlite": 3588096
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 3096576,
+            "blood-sqlite": 3588096,
+            "blood-sqlite-earlier": 6930432
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 6930432,
+            "sqlite3": 3080192,
+            "blood-sqlite": 3588096
+          }
+        }
+      ]
+    },
+    {
+      "name": "File sort with limit",
+      "rows": 100000,
+      "sql": {
+        "bytes": 592,
+        "sha256": "780c1d2bdb217661b7200cb8e0f4f5e437b1d94a231e4d3cd5bf24bec9c7aed4",
+        "statements": 8
+      },
+      "expected_stdout": {
+        "bytes": 5408,
+        "sha256": "c08583e55f874246be6d1ee378151ca96ad194e90a0309fe07ebb2089884e60c",
+        "lines": 256
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 5193728,
+            "sqlite3": 5636096,
+            "blood-sqlite-earlier": 46268416
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 5144576,
+            "blood-sqlite-earlier": 46284800,
+            "sqlite3": 5636096
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5636096,
+            "blood-sqlite-earlier": 46268416,
+            "blood-sqlite": 5193728
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 5636096,
+            "blood-sqlite": 5160960,
+            "blood-sqlite-earlier": 46284800
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46268416,
+            "sqlite3": 5636096,
+            "blood-sqlite": 5160960
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46284800,
+            "blood-sqlite": 5193728,
+            "sqlite3": 5636096
+          }
+        }
+      ]
+    },
+    {
+      "name": "File top 3 per team",
+      "rows": 100000,
+      "sql": {
+        "bytes": 222,
+        "sha256": "88c92fa733e3a476f0c8604e1eb9f4d7489a593116ece08c8e40f2c11b8d4a08",
+        "statements": 1
+      },
+      "expected_stdout": {
+        "bytes": 1375,
+        "sha256": "67e9f8f8e3ed4a1fd8fa3d6533f35db1a0ab9b0047027c671557d7d33676b949",
+        "lines": 96
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3686400,
+            "blood-sqlite-earlier": 142524416,
+            "sqlite3": 7716864
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 7700480,
+            "blood-sqlite-earlier": 142524416,
+            "blood-sqlite": 3686400
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 7700480,
+            "blood-sqlite": 3686400,
+            "blood-sqlite-earlier": 142557184
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 144162816,
+            "sqlite3": 7700480,
+            "blood-sqlite": 3686400
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 142524416,
+            "blood-sqlite": 3686400,
+            "sqlite3": 7700480
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 3686400,
+            "sqlite3": 7716864,
+            "blood-sqlite-earlier": 142573568
+          }
+        }
+      ]
+    },
+    {
+      "name": "File filtered aggregate",
+      "rows": 100000,
+      "sql": {
+        "bytes": 256,
+        "sha256": "03461ff7335a518a05d00a46ac800963d2cfb201e46f85b9344c926fb551711b",
+        "statements": 2
+      },
+      "expected_stdout": {
+        "bytes": 1070,
+        "sha256": "0d1e2a66b8ecd356ef1140fdbec27f73e8ba06662255d24479cfd06ca6de9f45",
+        "lines": 64
+      },
+      "samples": [
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 7585792,
+            "blood-sqlite-earlier": 46252032,
+            "blood-sqlite": 3883008
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 7602176,
+            "blood-sqlite": 3883008,
+            "blood-sqlite-earlier": 46252032
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46252032,
+            "sqlite3": 7602176,
+            "blood-sqlite": 3883008
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46235648,
+            "blood-sqlite": 3883008,
+            "sqlite3": 7618560
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 3883008,
+            "sqlite3": 7602176,
+            "blood-sqlite-earlier": 46235648
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3883008,
+            "blood-sqlite-earlier": 46235648,
+            "sqlite3": 7602176
+          }
+        }
+      ]
+    },
+    {
+      "name": "File date bucketing",
+      "rows": 100000,
+      "sql": {
+        "bytes": 112,
+        "sha256": "1f4ece32e89d483f4d28546b36aba4a4aafa08af3a324a486f0604267d4e9784",
+        "statements": 1
+      },
+      "expected_stdout": {
+        "bytes": 21882,
+        "sha256": "a32748cbbfd84801857d252b25dcf7cac3c8bd96394435b557b8db199fb0f68f",
+        "lines": 1042
+      },
+      "samples": [
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 7585792,
+            "blood-sqlite": 4947968,
+            "blood-sqlite-earlier": 47742976
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 47497216,
+            "sqlite3": 7602176,
+            "blood-sqlite": 4947968
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 47497216,
+            "blood-sqlite": 4947968,
+            "sqlite3": 7602176
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 4947968,
+            "sqlite3": 7602176,
+            "blood-sqlite-earlier": 47513600
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 4947968,
+            "blood-sqlite-earlier": 47497216,
+            "sqlite3": 7585792
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 7602176,
+            "blood-sqlite-earlier": 47497216,
+            "blood-sqlite": 4947968
+          }
+        }
+      ]
+    },
+    {
+      "name": "File json extraction",
+      "rows": 100000,
+      "sql": {
+        "bytes": 124,
+        "sha256": "071bd056e750a5bf9fe5036ee4f3e6b1c2963a0d90199a47ce0b31e0862e4f73",
+        "statements": 1
+      },
+      "expected_stdout": {
+        "bytes": 10,
+        "sha256": "4dc5a7b7a8ddfe0ff8cfa21a11501143a41b51af674502d5ccaaf43c60d7d4fc",
+        "lines": 1
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46153728,
+            "sqlite3": 5455872,
+            "blood-sqlite": 3588096
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 46153728,
+            "blood-sqlite": 3588096,
+            "sqlite3": 5455872
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 3588096,
+            "sqlite3": 5455872,
+            "blood-sqlite-earlier": 46137344
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3588096,
+            "blood-sqlite-earlier": 46153728,
+            "sqlite3": 5455872
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5472256,
+            "blood-sqlite-earlier": 46153728,
+            "blood-sqlite": 3588096
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 5455872,
+            "blood-sqlite": 3588096,
+            "blood-sqlite-earlier": 46153728
+          }
+        }
+      ]
+    },
+    {
+      "name": "File reopen and key hit",
+      "rows": 100000,
+      "sql": {
+        "bytes": 55,
+        "sha256": "54fdba931ba78f162512ceb61563ed7374bc5734d2333ee5c102198bf495c624",
+        "statements": 1
+      },
+      "expected_stdout": {
+        "bytes": 21,
+        "sha256": "a6f112002381203564e9c49f0bc354d761d658ab4f0e373ae951649a3f6df6b3",
+        "lines": 1
+      },
+      "samples": [
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 5996544,
+            "blood-sqlite": 2703360,
+            "sqlite3": 2998272
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "blood-sqlite": 2703360,
+            "sqlite3": 2998272,
+            "blood-sqlite-earlier": 5996544
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "blood-sqlite-earlier",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 2703360,
+            "blood-sqlite-earlier": 5980160,
+            "sqlite3": 2998272
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite-earlier",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 2998272,
+            "blood-sqlite-earlier": 5996544,
+            "blood-sqlite": 2703360
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite",
+            "blood-sqlite-earlier"
+          ],
+          "bytes": {
+            "sqlite3": 2998272,
+            "blood-sqlite": 2703360,
+            "blood-sqlite-earlier": 5996544
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite-earlier",
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "blood-sqlite-earlier": 5996544,
+            "sqlite3": 2998272,
+            "blood-sqlite": 2703360
+          }
+        }
+      ]
+    }
+  ],
+  "earlier_source": {
+    "git_revision": "fb1f45d9a2fd9f26d9f2ee8c9688ad8038c0c92a",
+    "working_tree_dirty": false
+  },
+  "engines": [
+    {
+      "label": "sqlite3",
+      "executable_sha256": "34fc8403d2db2a8ccb1f9126acf017aaf4a282c8e1460a51715ee881937fb719",
+      "version": "3.55.0",
+      "source_id": "2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985",
+      "sqlite_compiler": "clang-21.0.0"
+    },
+    {
+      "label": "blood-sqlite-earlier",
+      "executable_sha256": "69ae6aa057bfff48094df6fc25e5dde00bac17498d8667e37dcfb7c0df173b5f"
+    },
+    {
+      "label": "blood-sqlite",
+      "executable_sha256": "4eb6c418d800483682d5c5bf40efcec1f9613f44ab84f8ee82e7ead6b62d863d"
+    }
+  ],
+  "fixture_sha256": "86e9bb887065dcefb9ee8326cb3bce14cb43795ecba14f21a013038ac406975b",
+  "payload_sha256": "53f35ff5b6f2d7b4a98902cf80f279461e81103e76a50e7a1ab293e12c12f1d9"
+}
