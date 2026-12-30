@@ -122,7 +122,7 @@ priv fn cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
         return 0
     }
     if !args.is_empty() && args[0] == "--version" {
-        std.sys.Stdio.write_out("blood-sqlite 0.2.0\n")?
+        std.sys.Stdio.write_out("blood-sqlite 0.3.0\n")?
         return 0
     }
     let out: Vec<u8> = []
