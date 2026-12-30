@@ -1,0 +1,90 @@
+namespace bloodsql
+
+priv fn json_constructor(name: str) -> bool {
+    name == "json_quote" || name == "json_array" || name == "json_object"
+}
+
+priv fn json_escape(mut out: str, s: str) fails { SqlError } {
+    json_append(mut out, "\"")?
+    let part: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 32 && c != '"' && c != '\\' { continue }
+        json_append(mut out, s[part..i])?
+        let escape = match c {
+            8 => "\\b",
+            12 => "\\f",
+            '\n' => "\\n",
+            '\t' => "\\t",
+            '\r' => "\\r",
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            _ => {
+                let digits = "0123456789abcdef"
+                let hi = (c / 16).to_u64()
+                let lo = (c % 16).to_u64()
+                "\\u00${digits[hi..hi + 1]}${digits[lo..lo + 1]}"
+            },
+        }
+        json_append(mut out, escape)?
+        part = i + 1
+    }
+    json_append(mut out, s[part..])?
+    json_append(mut out, "\"")?
+}
+
+priv fn json_encode(mut out: str, v: Value, raw: bool) fails { SqlError } {
+    match v {
+        .Text(s) if raw => json_append(mut out, s)?,
+        .Text(s) => json_escape(mut out, s)?,
+        .Null => json_append(mut out, "null")?,
+        .Blob(_) => fail error("JSON cannot hold BLOB values"),
+        .Real(x) if x.is_infinite() => json_append(mut out, quote_real(x))?,
+        _ => json_append(mut out, v.to_text())?,
+    }
+}
+
+priv fn json_construct(name: str, args: [Value], raw: [bool]) -> Value fails { SqlError } {
+    let object = name == "json_object"
+    let quote = name == "json_quote"
+    let out = if quote { "" } else if object { "{" } else { "[" }
+    for i in 0..args.len() {
+        let key = object && i % 2 == 0
+        if i > 0 { json_append(mut out, if object && !key { ":" } else { "," })? }
+        if key {
+            let .Text(label) = args[i] else { fail error("json_object() labels must be TEXT") }
+            json_escape(mut out, label)?
+        } else {
+            json_encode(mut out, args[i], !raw.is_empty() && raw[i])?
+        }
+    }
+    if !quote { json_append(mut out, if object { "}" } else { "]" })? }
+    .Text(move out)
+}
+
+// Track JSON provenance only across direct expression calls. Stored text is ordinary SQL text.
+priv fn json_argument(p: Program, frame: Frame, id: u64) -> JsonResult fails { SqlError } {
+    let raw = false
+    if p.exprs[id] is .Call(call) {
+        if call.name == "json_extract" {
+            let values: Vec<Value> = Vec.with_capacity(call.args.len())
+            for arg in call.args { values.push(evaluate(p, frame, arg)?) }
+            return json_extract(values)?
+        }
+        raw = call.name == "json" || json_constructor(call.name)
+    } else if p.exprs[id] is .Binary("->", _, _) {
+        raw = true
+    }
+    JsonResult { value: evaluate(p, frame, id)?, raw }
+}
+
+priv fn json_construct_call(p: Program, frame: Frame, name: str, args: [u64]) -> Value fails { SqlError } {
+    let values: Vec<Value> = Vec.with_capacity(args.len())
+    let raw: Vec<bool> = Vec.with_capacity(args.len())
+    for id in args {
+        let arg = json_argument(p, frame, id)?
+        raw.push(arg.raw)
+        values.push(move arg.value)
+    }
+    json_construct(name, values, raw)?
+}

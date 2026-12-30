@@ -13,7 +13,8 @@ priv fn validate_scalar(name: str, argc: u64) fails { SqlError } {
         "min" | "max" | "concat_ws" => argc >= 2,
         "concat" => argc >= 1,
         "char" => true,
-        _ => fail error("no such function: $name"),
+        "date" | "time" | "datetime" | "strftime" | "julianday" | "unixepoch" => true,
+        _ => json_arity(name, argc)?,
     }
     if !ok { fail error("wrong number of arguments to function $name()") }
 }
@@ -251,6 +252,9 @@ priv fn scalar(name: str, args: [Value]) -> Value fails { SqlError } {
         "hex" => return .Text(sql_hex(args[0])?),
         "quote" => return .Text(sql_quote(args[0])?),
         "char" => return sql_char(args),
+        "json" | "json_valid" | "json_type" | "json_quote" | "json_extract"
+        | "json_array_length" | "json_array" | "json_object" => return json_scalar(name, args)?,
+        "date" | "time" | "datetime" | "strftime" | "julianday" | "unixepoch" => return sql_datetime(name, args)?,
         "concat" | "concat_ws" => return sql_concat(args, name == "concat_ws")?,
         "nullif" => return if compare(args[0], args[1]) == .Equal { .Null } else { args[0].clone() },
         "zeroblob" => {

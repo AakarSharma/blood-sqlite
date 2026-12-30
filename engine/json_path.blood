@@ -1,0 +1,119 @@
+namespace bloodsql
+
+priv fn json_member(doc: JsonDoc, parent: u64, name: str) -> u64 {
+    if doc.nodes[parent].kind != .Object { return NONE }
+    let i = parent + 1
+    while i < doc.nodes[parent].next {
+        if doc.nodes[i].key == name { return i }
+        i = doc.nodes[i].next
+    }
+    NONE
+}
+
+priv fn json_index(doc: JsonDoc, parent: u64, index: u64, back: bool) -> u64 {
+    let array = doc.nodes[parent]
+    if array.kind != .Array || index > array.count { return NONE }
+    let offset = if back { array.count - index } else { index }
+    if offset >= array.count { return NONE }
+    let i = parent + 1
+    for _ in 0..offset { i = doc.nodes[i].next }
+    i
+}
+
+priv fn bad_json_path(path: str) -> SqlError {
+    error("bad JSON path: '$path'")
+}
+
+priv fn json_path(doc: JsonDoc, path: str) -> u64 fails { SqlError } {
+    if !path.starts_with("$$") { fail bad_json_path(path) }
+    let node: u64 = 0
+    let i: u64 = 1
+    while i < path.len() && node != NONE {
+        let step = path.byte(i)
+        i += 1
+        if step == '.' {
+            let start = i
+            if sql_byte(path, i) == '"' {
+                let .Ok(end) = try json_string_end(path, i) else { fail bad_json_path(path) }
+                node = json_member(doc, node, json_string(path, i, end)?)
+                i = end
+            } else {
+                while i < path.len() && path.byte(i) != '.' && path.byte(i) != '[' { i += 1 }
+                if start == i { fail bad_json_path(path) }
+                node = json_member(doc, node, path[start..i])
+            }
+        } else if step == '[' {
+            if doc.nodes[node].kind != .Array { return NONE }
+            let back = sql_byte(path, i) == '#'
+            if back {
+                i += 1
+                if sql_byte(path, i) == ']' { return NONE }
+                if sql_byte(path, i) != '-' { fail bad_json_path(path) }
+                i += 1
+            }
+            let start = i
+            let n: u32 = 0
+            while i < path.len() && std.text.is_ascii_digit(path.byte(i)) {
+                n = n.wrapping_mul(10).wrapping_add((path.byte(i) - '0').to_u32())
+                i += 1
+            }
+            if start == i || sql_byte(path, i) != ']' { fail bad_json_path(path) }
+            i += 1
+            node = json_index(doc, node, n.to_u64(), back)
+        } else {
+            fail bad_json_path(path)
+        }
+    }
+    node
+}
+
+priv fn json_name(kind: JsonKind) -> str {
+    match kind {
+        .Null => "null",
+        .True => "true",
+        .False => "false",
+        .Integer => "integer",
+        .Real => "real",
+        .Text => "text",
+        .Array => "array",
+        .Object => "object",
+    }
+}
+
+priv fn json_sql_value(doc: JsonDoc, id: u64) -> Value fails { SqlError } {
+    if id == NONE { return .Null }
+    let node = doc.nodes[id]
+    let token: view str = doc.compact[node.start..node.end]
+    match node.kind {
+        .Null => .Null,
+        .True => .Int(1),
+        .False => .Int(0),
+        .Text => .Text(json_string(token, 0, token.len())?),
+        .Integer => parse_number(token),
+        .Real => real(std.num.parse_f64(token) ?? 0.0),
+        .Object | .Array => .Text(token.to_owned()),
+    }
+}
+
+priv fn json_target(document: Value, target: Value, text: bool) -> Value fails { SqlError } {
+    if document is .Null || target is .Null { return .Null }
+    let doc = json_document(document)?
+    let id = if target is .Int(n) {
+        json_index(doc, 0, n.unsigned_abs(), n < 0)
+    } else {
+        let path = target.to_text()
+        if path.starts_with("$$") {
+            json_path(doc, path)?
+        } else if path.starts_with("[") {
+            json_path(doc, "$$$path")?
+        } else if path.is_empty() {
+            fail bad_json_path(path)
+        } else {
+            json_member(doc, 0, path)
+        }
+    }
+    if id == NONE { return .Null }
+    if text { return json_sql_value(doc, id)? }
+    let node = doc.nodes[id]
+    .Text(doc.compact[node.start..node.end].clone())
+}

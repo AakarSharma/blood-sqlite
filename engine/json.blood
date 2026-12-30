@@ -1,0 +1,86 @@
+namespace bloodsql
+
+priv fn json_document(v: Value) -> JsonDoc fails { SqlError } {
+    match v {
+        .Text(s) => json_parse(s)?,
+        .Blob(b) => {
+            let text = std.text.from_utf8_slice(b) catch {
+                std.Malformed { .. } => fail error("malformed JSON"),
+            }
+            json_parse(text)?
+        },
+        .Real(x) if x.is_infinite() => json_parse(if x < 0.0 { "-9e999" } else { "9e999" })?,
+        _ => json_parse(v.to_text())?,
+    }
+}
+
+priv fn json_arity(name: str, argc: u64) -> bool fails { SqlError } {
+    match name {
+        "json" | "json_quote" => argc == 1,
+        "json_type" | "json_array_length" | "json_valid" => argc == 1 || argc == 2,
+        "json_extract" | "json_array" => true,
+        "json_object" => {
+            if argc % 2 != 0 { fail error("json_object() requires an even number of arguments") }
+            true
+        },
+        _ => fail error("no such function: $name"),
+    }
+}
+
+priv fn json_append(mut out: str, text: str) fails { SqlError } {
+    if out.len() + text.len() > MAX_JSON_BYTES { fail error("JSON result too large") }
+    out.push(text)
+}
+
+priv struct JsonResult {
+    priv value: Value = .Null,
+    priv raw: bool = false,
+}
+
+priv fn json_extract(args: [Value]) -> JsonResult fails { SqlError } {
+    if args.len() < 2 || args[0] is .Null { return JsonResult {} }
+    let doc = json_document(args[0])?
+    let out = "["
+    for i in 1..args.len() {
+        if args[i] is .Null { return JsonResult {} }
+        let id = json_path(doc, args[i].to_text())?
+        if args.len() == 2 {
+            let raw = id != NONE && doc.nodes[id].kind is .Array | .Object
+            return JsonResult { value: json_sql_value(doc, id)?, raw }
+        }
+        if i > 1 { json_append(mut out, ",")? }
+        if id == NONE {
+            json_append(mut out, "null")?
+        } else {
+            let node = doc.nodes[id]
+            json_append(mut out, doc.compact[node.start..node.end])?
+        }
+    }
+    json_append(mut out, "]")?
+    JsonResult { value: .Text(move out), raw: true }
+}
+
+priv fn json_scalar(name: str, args: [Value]) -> Value fails { SqlError } {
+    if json_constructor(name) { return json_construct(name, args, [])? }
+    if name == "json_extract" {
+        let result = json_extract(args)?
+        return move result.value
+    }
+    if name == "json_valid" {
+        if args.len() == 2 && to_integer(args[1]) != 1 {
+            fail error("json_valid supports only strict JSON text (flag 1)")
+        }
+        if args[0] is .Null { return .Null }
+        if args[0] is .Real(x) && x.is_infinite() { return .Int(0) }
+        return boolean((try json_document(args[0])).is_ok())
+    }
+    if args[0] is .Null { return .Null }
+    let doc = json_document(args[0])?
+    if name == "json" { return .Text(move doc.compact) }
+    if args.len() == 2 && args[1] is .Null { return .Null }
+    let id: u64 = if args.len() == 1 { 0 } else { json_path(doc, args[1].to_text())? }
+    if id == NONE { return .Null }
+    let node = doc.nodes[id]
+    if name == "json_type" { return .Text(json_name(node.kind)) }
+    if node.kind == .Array { .Int(node.count.to_i64()) } else { .Int(0) }
+}

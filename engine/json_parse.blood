@@ -1,0 +1,199 @@
+namespace bloodsql
+
+priv const MAX_JSON_DEPTH: u64 = 1000
+priv const MAX_JSON_NODES: u64 = 1000000
+priv const MAX_JSON_BYTES: u64 = 64 * 1024 * 1024
+
+@derive(Copy, Eq)
+priv enum JsonKind { Null, True, False, Integer, Real, Text, Array, Object }
+
+priv struct JsonNode {
+    priv kind: JsonKind,
+    priv start: u64,
+    priv end: u64,
+    priv next: u64,
+    priv count: u64 = 0,
+    priv key: str,
+}
+
+priv struct JsonDoc {
+    priv compact: str = "",
+    priv nodes: Vec<JsonNode> = [],
+}
+
+priv fn json_space(s: str, pos: u64) -> u64 {
+    let i = pos
+    while i < s.len() {
+        match s.byte(i) {
+            ' ' | '\t' | '\n' | '\r' => i += 1,
+            _ => break,
+        }
+    }
+    i
+}
+
+priv fn json_hex(s: str, start: u64) -> u32 fails { SqlError } {
+    if start + 4 > s.len() { fail error("malformed JSON") }
+    let n: u32 = 0
+    for i in start..start + 4 {
+        let .Some(d) = std.enc.hex_nibble(s.byte(i)) else { fail error("malformed JSON") }
+        n = n * 16 + d.to_u32()
+    }
+    n
+}
+
+priv fn json_string_end(s: str, start: u64) -> u64 fails { SqlError } {
+    let i = start + 1
+    while i < s.len() {
+        let c = s.byte(i)
+        i += 1
+        if c == '"' { return i }
+        if c < 32 { fail error("malformed JSON") }
+        if c == '\\' {
+            match sql_byte(s, i) {
+                '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => i += 1,
+                'u' => {
+                    let _ = json_hex(s, i + 1)?
+                    i += 5
+                },
+                _ => fail error("malformed JSON"),
+            }
+        }
+    }
+    fail error("malformed JSON")
+}
+
+priv fn json_string(s: str, start: u64, end: u64) -> str fails { SqlError } {
+    let out = ""
+    let part = start + 1
+    let i = part
+    while i < end - 1 {
+        if s.byte(i) != '\\' {
+            i += 1
+            continue
+        }
+        out.push(s[part..i])
+        let c = s.byte(i + 1)
+        i += 2
+        match c {
+            'b' => out.push_char(std.text.Char(8)),
+            'f' => out.push_char(std.text.Char(12)),
+            't' => out.push("\t"),
+            'n' => out.push("\n"),
+            'r' => out.push("\r"),
+            'u' => {
+                let code = json_hex(s, i)?
+                i += 4
+                if code >= 0xd800 && code <= 0xdbff && i + 6 < end && s.byte(i) == '\\' && s.byte(i + 1) == 'u' {
+                    let low = json_hex(s, i + 2)?
+                    if low >= 0xdc00 && low <= 0xdfff {
+                        code = 0x10000 + (code - 0xd800) * 1024 + low - 0xdc00
+                        i += 6
+                    }
+                }
+                if code >= 0xd800 && code <= 0xdfff { code = 0xfffd }
+                out.push_char(std.text.Char(code))
+            },
+            _ => out.push_char(std.text.Char(c.to_u32())),
+        }
+        part = i
+    }
+    out.push(s[part..end - 1])
+    out
+}
+
+priv fn json_digits(s: str, pos: u64) -> u64 fails { SqlError } {
+    let i = pos
+    while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+    if i == pos { fail error("malformed JSON") }
+    i
+}
+
+priv fn json_atom(s: str, pos: u64) -> (JsonKind, u64) fails { SqlError } {
+    let c = sql_byte(s, pos)
+    if c == '"' { return (JsonKind.Text, json_string_end(s, pos)?) }
+    if c == 'n' && s[pos..].starts_with("null") { return (JsonKind.Null, pos + 4) }
+    if c == 'f' && s[pos..].starts_with("false") { return (JsonKind.False, pos + 5) }
+    if c == 't' && s[pos..].starts_with("true") { return (JsonKind.True, pos + 4) }
+    let i = if c == '-' { pos + 1 } else { pos }
+    i = if sql_byte(s, i) == '0' { i + 1 } else { json_digits(s, i)? }
+    let kind = JsonKind.Integer
+    if sql_byte(s, i) == '.' {
+        kind = .Real
+        i = json_digits(s, i + 1)?
+    }
+    if std.text.ascii_lower(sql_byte(s, i)) == 'e' {
+        kind = .Real
+        i += 1
+        if sql_byte(s, i) == '+' || sql_byte(s, i) == '-' { i += 1 }
+        i = json_digits(s, i)?
+    }
+    (kind, i)
+}
+
+priv fn json_close(kind: JsonKind) -> u8 {
+    if kind == .Array { ']' } else { '}' }
+}
+
+// Preorder spans preserve duplicate keys and let a lookup skip any subtree in one step.
+priv fn json_parse(s: str) -> JsonDoc fails { SqlError } {
+    if s.len() > MAX_JSON_BYTES { fail error("JSON document too large") }
+    let doc = JsonDoc {}
+    let stack: Vec<u64> = []
+    let i = json_space(s, 0)
+    let complete = false
+    loop {
+        if complete {
+            if stack.is_empty() {
+                if i != s.len() { fail error("malformed JSON") }
+                return doc
+            }
+            let parent = stack[stack.len() - 1]
+            if sql_byte(s, i) == json_close(doc.nodes[parent].kind) {
+                doc.compact.push(s[i..i + 1])
+                doc.nodes[parent].end = doc.compact.len()
+                doc.nodes[parent].next = doc.nodes.len()
+                let _ = stack.try_pop()
+                i = json_space(s, i + 1)
+                continue
+            }
+            if sql_byte(s, i) != ',' { fail error("malformed JSON") }
+            doc.compact.push(",")
+            i = json_space(s, i + 1)
+        }
+        if doc.nodes.len() >= MAX_JSON_NODES { fail error("too many JSON values") }
+        let key = ""
+        if !stack.is_empty() {
+            let parent = stack[stack.len() - 1]
+            if doc.nodes[parent].kind == .Object {
+                if sql_byte(s, i) != '"' { fail error("malformed JSON") }
+                let end = json_string_end(s, i)?
+                key = json_string(s, i, end)?
+                doc.compact.push(s[i..end])
+                i = json_space(s, end)
+                if sql_byte(s, i) != ':' { fail error("malformed JSON") }
+                doc.compact.push(":")
+                i = json_space(s, i + 1)
+            }
+            doc.nodes[parent].count += 1
+        }
+        let id = doc.nodes.len()
+        let start = doc.compact.len()
+        let c = sql_byte(s, i)
+        if c == '[' || c == '{' {
+            if stack.len() >= MAX_JSON_DEPTH { fail error("malformed JSON") }
+            let kind = if c == '[' { JsonKind.Array } else { JsonKind.Object }
+            doc.compact.push(s[i..i + 1])
+            doc.nodes.push(JsonNode { kind, key, start, end: 0, next: 0 })
+            stack.push(id)
+            i = json_space(s, i + 1)
+            complete = sql_byte(s, i) == json_close(kind)
+        } else {
+            let atom = json_atom(s, i)?
+            doc.compact.push(s[i..atom.1])
+            doc.nodes.push(JsonNode { kind: atom.0, key, start, end: doc.compact.len(), next: id + 1 })
+            i = json_space(s, atom.1)
+            complete = true
+        }
+    }
+}

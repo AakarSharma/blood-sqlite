@@ -1,0 +1,179 @@
+namespace bloodsql
+
+priv fn date_number(text: str) -> Option<f64> {
+    let at: u64 = 0
+    date_skip_space(text, mut at)
+    let end = text.len()
+    while end > at && std.text.is_ascii_space(text.byte(end - 1)) { end -= 1 }
+    let number = text[at..end]
+    if number.is_empty() || numeric_end(number, false) != number.len() { return .None }
+    let first: u64 = if number.starts_with("+") { 1 } else { 0 }
+    try std.num.parse_f64(number[first..number.len()])
+}
+
+priv fn date_numeric_input(value: Value) -> Option<f64> {
+    match value {
+        .Int(n) => .Some(n.to_f64()),
+        .Real(n) => .Some(n),
+        .Text(s) => date_number(date_text(s)),
+        .Blob(_) => date_number(date_text(value.to_text())),
+        .Null => .None,
+    }
+}
+
+priv fn date_valid_ms(ms: i64) -> bool {
+    ms >= DATE_MIN_MS && ms <= DATE_MAX_MS
+}
+
+priv fn date_initial(value: Value, mode: str) -> Option<DateMoment> fails { SqlError } {
+    if date_numeric_input(value) is .Some(n) {
+        let julian = mode != "unixepoch"
+        if !n.is_finite() || (julian && (n < 0.0 || n >= 5373484.5)) { return .None }
+        let shifted = if julian { n * DATE_DAY_MS.to_f64() } else { n * 1000.0 + DATE_EPOCH_JD_MS.to_f64() }
+        if shifted < 0.0 || shifted > (DATE_MAX_MS + DATE_EPOCH_JD_MS).to_f64() + 1.0 { return .None }
+        let ms = (shifted + 0.5).to_i64() - DATE_EPOCH_JD_MS
+        return if date_valid_ms(ms) { .Some(DateMoment { ms }) } else { .None }
+    }
+    if mode != "" || value is .Null { return .None }
+    let text = value.to_text()
+    let token = date_text(text)
+    let lowercase = std.text.ascii_lower_str(token)
+    if lowercase == "now" || lowercase == "subsec" || lowercase == "subsecond" {
+        fail error("current-time requests are unsupported; supply an explicit date/time value")
+    }
+    date_parse_text(token)
+}
+
+priv fn date_set_ms(mut moment: DateMoment, ms: i64) {
+    moment.ms = ms
+    moment.civil_override = .None
+    moment.hour24 = false
+    moment.overflow_days = 0
+}
+
+priv fn date_start(mut moment: DateMoment, part: str) {
+    let civil = date_display_civil(moment)
+    if part != "start of day" { civil.day = 1 }
+    if part == "start of year" { civil.month = 1 }
+    date_set_ms(mut moment, date_civil_day(civil) * DATE_DAY_MS)
+    moment.civil_override = .Some(civil)
+}
+
+priv fn date_weekday(day: i64) -> i64 { date_mod(day + 4, 7) }
+
+priv fn date_move_to_weekday(mut moment: DateMoment, text: str) -> bool {
+    let .Some(wanted) = date_number(text) else { return false }
+    if wanted < 0.0 || wanted > 6.0 || wanted != wanted.to_i64().to_f64() { return false }
+    let weekday = date_weekday(date_floor_div(moment.ms, DATE_DAY_MS))
+    date_set_ms(mut moment, moment.ms + date_mod(wanted.to_i64() - weekday, 7) * DATE_DAY_MS)
+    true
+}
+
+priv fn date_shift_calendar(mut moment: DateMoment, amount: f64, years: bool) {
+    let whole = amount.to_i64()
+    let days = if years { 365.0 } else { 30.0 }
+    let fraction = ((amount - whole.to_f64()) * days * DATE_DAY_MS.to_f64()).round().to_i64()
+    let civil = date_display_civil(moment)
+    let month = civil.month - 1 + (if years { 12 * whole } else { whole })
+    civil.year += date_floor_div(month, 12)
+    civil.month = date_mod(month, 12) + 1
+    let overflow = std.num.max(0, civil.day - date_days_in_month(civil.year, civil.month))
+    let clock_ms = date_clock_ms(date_display_clock(moment))
+    date_set_ms(mut moment, date_civil_day(civil) * DATE_DAY_MS + clock_ms + fraction)
+    moment.overflow_days = overflow
+}
+
+priv fn date_shift_units(mut moment: DateMoment, modifier: str) -> bool {
+    let length = numeric_end(modifier, false)
+    if length == 0 || length == modifier.len() || !std.text.is_ascii_space(modifier.byte(length)) { return false }
+    let .Some(amount) = date_number(modifier[0..length]) else { return false }
+    if !amount.is_finite() { return false }
+    let at = length
+    date_skip_space(modifier, mut at)
+    let end = if modifier.ends_with("s") { modifier.len() - 1 } else { modifier.len() }
+    if at >= end { return false }
+    let unit = modifier[at..end]
+    let factor: i64 = match unit {
+        "day" => DATE_DAY_MS,
+        "hour" => 3600000,
+        "minute" => 60000,
+        "second" => 1000,
+        "month" | "year" => {
+            let years = unit == "year"
+            if amount.abs() > (if years { 14713.0 } else { 176546.0 }) { return false }
+            date_shift_calendar(mut moment, amount, years)
+            return true
+        },
+        _ => return false,
+    }
+    let delta = amount * factor.to_f64()
+    if delta.abs() > 1000000000000000.0 { return false }
+    date_set_ms(mut moment, moment.ms + delta.round().to_i64())
+    true
+}
+
+priv fn date_shift_clock(mut moment: DateMoment, modifier: str) -> bool {
+    let inverse = modifier.starts_with("-")
+    let at: u64 = if inverse || modifier.starts_with("+") { 1 } else { 0 }
+    let .Some(clock) = date_clock(modifier, mut at) else { return false }
+    date_skip_space(modifier, mut at)
+    if at != modifier.len() { return false }
+    let offset = date_clock_ms(clock) % DATE_DAY_MS
+    date_set_ms(mut moment, moment.ms + (if inverse { -offset } else { offset }))
+    true
+}
+
+priv fn date_modifier(mut moment: DateMoment, raw: Value) -> bool fails { SqlError } {
+    let text = raw.to_text()
+    let modifier = std.text.ascii_lower_str(date_text(text))
+    match modifier {
+        "subsec" | "subsecond" => { moment.subsec = true },
+        "start of day" | "start of month" | "start of year" => date_start(mut moment, modifier),
+        "ceiling" => date_set_ms(mut moment, moment.ms),
+        "floor" => date_set_ms(mut moment, moment.ms - moment.overflow_days * DATE_DAY_MS),
+        "localtime" | "utc" => fail error("host timezone modifiers are unsupported; use an explicit UTC offset"),
+        _ => {
+            if modifier.starts_with("weekday ") { return date_move_to_weekday(mut moment, modifier[8..modifier.len()]) }
+            return date_shift_units(mut moment, modifier) || date_shift_clock(mut moment, modifier)
+        },
+    }
+    true
+}
+
+priv fn sql_datetime(name: str, args: [Value]) -> Value fails { SqlError } {
+    let start: u64 = if name == "strftime" { 1 } else { 0 }
+    if name == "strftime" && args.is_empty() { return .Null }
+    for arg in args { if arg is .Null { return .Null } }
+    if args.len() == start { fail error("current-time requests are unsupported; supply an explicit date/time value") }
+    let next = start + 1
+    let mode = ""
+    if next < args.len() {
+        let text = args[next].to_text()
+        let first = std.text.ascii_lower_str(date_text(text))
+        if first == "unixepoch" || first == "julianday" {
+            mode = first
+            next += 1
+        }
+    }
+    let .Some(moment) = date_initial(args[start], mode)? else { return .Null }
+    // SQLite normalizes the calendar date of an otherwise unmodified input from day 29 onward.
+    if args.len() == start + 1 && moment.civil_override is .Some(civil) && civil.day >= 29 {
+        moment.civil_override = .None
+    }
+    for i in next..args.len() {
+        if !date_modifier(mut moment, args[i])? { return .Null }
+    }
+    if !date_valid_ms(moment.ms) { return .Null }
+    match name {
+        "julianday" => .Real(date_julian(moment.ms)),
+        "unixepoch" => if moment.subsec { .Real(moment.ms.to_f64() / 1000.0) } else { .Int(date_floor_div(moment.ms, 1000)) },
+        "strftime" => date_strftime(args[0].to_text(), moment),
+        "date" => .Text(date_format_day(date_display_civil(moment))),
+        "time" => .Text(date_format_clock(date_display_clock(moment), moment.subsec)),
+        _ => {
+            let date = date_format_day(date_display_civil(moment))
+            let time = date_format_clock(date_display_clock(moment), moment.subsec)
+            .Text("$date $time")
+        },
+    }
+}

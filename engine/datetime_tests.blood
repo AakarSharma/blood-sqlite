@@ -1,0 +1,26 @@
+namespace bloodsql
+
+test "date modifiers handle month overflow, leap days and ISO week years" {
+    let db = Database.new()
+    let rows = batch(mut db, "SELECT date('2024-01-31','+1 month','floor'),
+        date('2024-02-29','+1 year'), strftime('%G-W%V-%u','2021-01-01'),
+        date('2024-02-29','start of month','weekday 1')")?
+    assert rows.data == [[.Text("2024-02-29"), .Text("2025-03-01"), .Text("2020-W53-5"), .Text("2024-02-05")]]
+}
+
+test "timestamps retain explicit offsets and milliseconds across UTC midnight" {
+    let db = Database.new()
+    let rows = batch(mut db, "SELECT datetime('2024-02-29T23:30:00.125-02:00','subsec'),
+        julianday('1970-01-01'), unixepoch(-0.125,'unixepoch','subsec'),
+        time('2024-01-01T02:30:00+05:30'), unixepoch('1969-12-31 23:59:59.999')")?
+    assert rows.data == [[.Text("2024-03-01 01:30:00.125"), .Real(2440587.5), .Real(-0.125), .Text("21:00:00"), .Int(-1)]]
+}
+
+test "date functions distinguish NULL and invalid input from unsupported clock access" {
+    let db = Database.new()
+    assert batch(mut db, "SELECT datetime('2024-13-10'), date(NULL), strftime('%Q','2024-01-01')")?.data ==
+        [[.Null,.Null,.Null]]
+    for query in ["SELECT date('now')", "SELECT time()", "SELECT unixepoch('2024-01-01','localtime')"] {
+        assert (try batch(mut db, query)).is_err()
+    }
+}

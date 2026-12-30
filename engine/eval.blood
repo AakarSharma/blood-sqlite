@@ -37,6 +37,7 @@ priv fn call_value(p: Program, frame: Frame, name: str, args: [u64]) -> Value fa
         },
         _ => {},
     }
+    if json_constructor(name) { return json_construct_call(p, frame, name, args)? }
     let values: Vec<Value> = Vec.with_capacity(args.len())
     for id in args { values.push(evaluate(p, frame, id)?) }
     scalar(name, values)?

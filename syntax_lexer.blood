@@ -151,6 +151,10 @@ priv fn sql_token(sql: str, pos: u64) -> Token fails { SqlError } {
         while name_byte(sql_byte(sql, end)) { end += 1 }
         return Token { kind: .Word, start, end, key: std.text.ascii_lower_str(sql[start..end].clone()) }
     }
-    end = symbol_end(c, next, start)?
+    if c == '-' && next == '>' {
+        end = start + (if sql_byte(sql, start + 2) == '>' { 3 } else { 2 })
+    } else {
+        end = symbol_end(c, next, start)?
+    }
     Token { kind: .Symbol, start, end, key: sql[start..end].clone() }
 }

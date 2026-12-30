@@ -1,0 +1,80 @@
+namespace bloodsql
+
+test "JSON normalizes whitespace without losing member order duplicate keys or number spelling" {
+    let input = " \n { \"z\": [ 1e003, 2.00, -0, \"a\\tb\" ], \"x\": 1, \"x\": 2 } \r"
+    let normalized = scalar("json", [.Text(input.clone())])?
+    assert normalized == .Text("{\"z\":[1e003,2.00,-0,\"a\\tb\"],\"x\":1,\"x\":2}")
+    assert scalar("json_extract", [normalized.clone(), .Text("$$.x")])? == .Int(1)
+    assert scalar("json_array_length", [normalized.clone(), .Text("$$.z")])? == .Int(4)
+    assert scalar("json_array_length", [normalized.clone(), .Text("$$.x")])? == .Int(0)
+    assert scalar("json_valid", [.Null])? == .Null
+    assert scalar("json_valid", [.Text(input.clone()), .Int(1)])? == .Int(1)
+    assert (try scalar("json_valid", [.Text(input.clone()), .Int(2)])).is_err()
+}
+
+test "JSON returns native scalar values and distinguishes null from missing paths" {
+    let doc = "[true,false,null,\"\\u0000end\",-3,2.25,{\"k\":\"\\ud83d\\udc33\"}]"
+    let rows = batch_json("SELECT json_extract(?, '$$[0]'), json_extract(?1, '$$[1]'),
+        json_type(?1,'$$[2]'), json_type(?1,'$$[30]'), json_extract(?1,'$$[3]'),
+        json_extract(?1,'$$[4]'), json_extract(?1,'$$[5]'), json_extract(?1,'$$[#-1].k'),
+        json_extract(?1,'$$[0]','$$[2]','$$[22]','$$[5]')", doc)?
+    assert rows.data == [[
+        .Int(1), .Int(0), .Text("null"), .Null, .Text("\0end"), .Int(-3),
+        .Real(2.25), .Text("🐳"), .Text("[true,null,null,2.25]"),
+    ]]
+    assert scalar("json_extract", [.Text("9223372036854775808"), .Text("$$")])? is .Real(_)
+    assert scalar("json_extract", [.Text("-9223372036854775808"), .Text("$$")])? == .Int(std.i64.MIN)
+}
+
+priv fn batch_json(sql: str, doc: str) -> Rows fails { SqlError } {
+    let cursor: u64 = 0
+    let .Some(query) = prepare_next(sql, mut cursor)? else { fail error("expected JSON query") }
+    let db = Database.new()
+    db.execute(query, [.Text(doc.clone())])?
+}
+
+test "JSON access operators handle labels quoted paths and positive and negative indexes" {
+    let doc = "{\"a.b\":[4,null,true],\"a\\\"z\":1,\"\\u006b\": \"x\"}"
+    let rows = batch_json("SELECT ? -> 'a.b' -> 1, ?1 -> 'a.b' ->> 1, ?1 -> 'a.b' ->> -1,
+        ?1 ->> '$$.\"a.b\"[0]', ?1 -> '$$.\"a\\\"z\"', ?1 ->> 'k', ?1 -> 'k', ?1 -> 'absent'", doc)?
+    assert rows.data == [[.Text("null"), .Null, .Int(1), .Int(4), .Text("1"), .Text("x"), .Text("\"x\""), .Null]]
+    assert (try scalar("json_extract", [.Text("[]"), .Text("$$[-1]")])).is_err()
+    assert (try scalar("json_type", [.Text("{}"), .Text("key")])).is_err()
+    assert (try scalar("json_type", [.Text("{}"), .Text("$$.\"unfinished")])).is_err()
+    assert scalar("json_extract", [.Text("[1]"), .Text("$$[#]")])? == .Null
+}
+
+test "JSON constructors preserve nested documents and quote ordinary SQL text" {
+    let db = Database.new()
+    let rows = batch(mut db, "SELECT json_array('[1]',json('[1]'),json_extract('[[1]]','$$[0]'),
+        json_extract('[\"[1]\"]','$$[0]'), '[1]' -> '$$', '[1]' ->> '$$'),
+        json_object('key',json_array(1,2),'key',NULL), json_quote(json_quote('x'))")?
+    assert rows.data == [[
+        .Text("[\"[1]\",[1],[1],\"[1]\",[1],\"[1]\"]"),
+        .Text("{\"key\":[1,2],\"key\":null}"), .Text("\"x\""),
+    ]]
+    let stored = batch(mut db, "CREATE TABLE t(d TEXT CHECK(json_valid(d)));
+        INSERT INTO t VALUES(json('[1]')); SELECT json_array(d),json_array(json(d)) FROM t")?
+    assert stored.data == [[.Text("[\"[1]\"]"), .Text("[[1]]")]]
+    assert (try batch(mut db, "INSERT INTO t VALUES('[')")).is_err()
+    assert (try batch(mut db, "SELECT json_array(x'ff')")).is_err()
+    assert (try batch(mut db, "SELECT json_object('x')")).is_err()
+    assert (try batch(mut db, "SELECT json_object(NULL,1)")).is_err()
+}
+
+test "JSON rejects malformed documents and excessive nesting with bounded parser state" {
+    let invalid: Vec<str> = [
+        "", "[", "}", "[,1]", "[1,]", "{\"k\":}", "{\"k\":1,}", "01", "-",
+        ".5", "1.", "1e", "1e+", "false true", "\"\\q\"", "\"\\u12z4\"", "\"\t\"", "[雪]",
+    ]
+    for s in invalid {
+        assert scalar("json_valid", [.Text(s.clone())])? == .Int(0)
+        assert (try scalar("json", [.Text(s.clone())])).is_err()
+    }
+    let prefix = std.text.repeat("[", MAX_JSON_DEPTH)
+    let suffix = std.text.repeat("]", MAX_JSON_DEPTH)
+    let nested = "${prefix}0$suffix"
+    assert scalar("json_valid", [.Text(nested.clone())])? == .Int(1)
+    assert scalar("json_valid", [.Text("[$nested]")])? == .Int(0)
+    assert scalar("json_valid", [.Text(std.text.repeat("[", 50000))])? == .Int(0)
+}

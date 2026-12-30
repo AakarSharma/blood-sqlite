@@ -1,0 +1,202 @@
+namespace bloodsql
+
+priv const DATE_DAY_MS: i64 = 86400000
+priv const DATE_EPOCH_JD_MS: i64 = 210866760000000
+priv const DATE_MIN_MS: i64 = -210866760000000
+priv const DATE_MAX_MS: i64 = 253402300799999
+priv const DATE_EPOCH_DAY: i64 = 719528
+priv const DATE_MONTH_START: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+
+@derive(Copy) priv struct DateCivil {
+    priv year: i64,
+    priv month: i64,
+    priv day: i64,
+}
+
+@derive(Copy) priv struct DateClock {
+    priv hour: i64 = 0,
+    priv minute: i64 = 0,
+    priv second: i64 = 0,
+    priv milli: i64 = 0,
+}
+
+@derive(Copy) priv struct DateMoment {
+    priv ms: i64,
+    priv civil_override: Option<DateCivil> = .None,
+    priv hour24: bool = false,
+    priv subsec: bool = false,
+    priv overflow_days: i64 = 0,
+}
+
+priv fn date_mod(n: i64, d: i64) -> i64 {
+    let r = n % d
+    if r < 0 { r + d } else { r }
+}
+
+priv fn date_floor_div(n: i64, d: i64) -> i64 {
+    n / d - (if n % d < 0 { 1 } else { 0 })
+}
+
+priv fn date_leap(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+priv fn date_days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 => if date_leap(year) { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+priv fn date_days_before_year(year: i64) -> i64 {
+    let prev = year - 1
+    365 * year + date_floor_div(prev, 4) - date_floor_div(prev, 100) + date_floor_div(prev, 400) + 1
+}
+
+priv fn date_civil_day(civil: DateCivil) -> i64 {
+    let leap_day = if civil.month > 2 && date_leap(civil.year) { 1 } else { 0 }
+    date_days_before_year(civil.year) + DATE_MONTH_START[(civil.month - 1).to_u64()] + leap_day + civil.day - 1 - DATE_EPOCH_DAY
+}
+
+priv fn date_civil_from_day(day: i64) -> DateCivil {
+    let absolute = day + DATE_EPOCH_DAY
+    let era = date_floor_div(absolute, 146097)
+    let year = era * 400 + (absolute - era * 146097) / 365
+    if date_days_before_year(year) > absolute { year -= 1 }
+    let rest = absolute - date_days_before_year(year)
+    let month: i64 = 1
+    while rest >= date_days_in_month(year, month) {
+        rest -= date_days_in_month(year, month)
+        month += 1
+    }
+    DateCivil { year, month, day: rest + 1 }
+}
+
+priv fn date_clock_ms(clock: DateClock) -> i64 {
+    (clock.hour * 3600 + clock.minute * 60 + clock.second) * 1000 + clock.milli
+}
+
+priv fn date_display_civil(moment: DateMoment) -> DateCivil {
+    moment.civil_override ?? date_civil_from_day(date_floor_div(moment.ms, DATE_DAY_MS))
+}
+
+priv fn date_display_clock(moment: DateMoment) -> DateClock {
+    let ms = date_mod(moment.ms, DATE_DAY_MS)
+    DateClock {
+        hour: if moment.hour24 { 24 } else { ms / 3600000 },
+        minute: ms / 60000 % 60,
+        second: ms / 1000 % 60,
+        milli: ms % 1000,
+    }
+}
+
+priv fn date_text(text: str) -> str {
+    let end = text.find("\0") ?? text.len()
+    text[0..end].clone()
+}
+
+priv fn date_digits(text: str, at: u64, width: u64) -> Option<i64> {
+    if at + width > text.len() { return .None }
+    let n: i64 = 0
+    for i in at..at + width {
+        let byte = text.byte(i)
+        if !std.text.is_ascii_digit(byte) { return .None }
+        n = 10 * n + (byte - 48).to_i64()
+    }
+    .Some(n)
+}
+
+priv fn date_fraction_ms(text: str, mut at: u64) -> Option<i64> {
+    if at == text.len() || !std.text.is_ascii_digit(text.byte(at)) { return .None }
+    let ms: i64 = 0
+    let magnitude: i64 = 100
+    while at < text.len() && std.text.is_ascii_digit(text.byte(at)) {
+        let digit = (text.byte(at) - 48).to_i64()
+        if magnitude > 0 {
+            ms += digit * magnitude
+            magnitude /= 10
+        } else if magnitude == 0 {
+            if digit >= 5 { ms += 1 }
+            magnitude = -1
+        }
+        at += 1
+    }
+    .Some(std.num.min(ms, 999))
+}
+
+priv fn date_clock(text: str, mut at: u64) -> Option<DateClock> {
+    let .Some(hour) = date_digits(text, at, 2) else { return .None }
+    if text.len() < at + 5 || text.byte(at + 2) != 58 || hour > 24 { return .None }
+    let .Some(minute) = date_digits(text, at + 3, 2) else { return .None }
+    if minute > 59 { return .None }
+    at += 5
+    let clock = DateClock { hour, minute }
+    if at < text.len() && text.byte(at) == 58 {
+        let .Some(second) = date_digits(text, at + 1, 2) else { return .None }
+        if second > 59 { return .None }
+        clock.second = second
+        at += 3
+        if at < text.len() && text.byte(at) == 46 {
+            at += 1
+            let .Some(ms) = date_fraction_ms(text, mut at) else { return .None }
+            clock.milli = ms
+        }
+    }
+    .Some(clock)
+}
+
+priv fn date_skip_space(text: str, mut at: u64) {
+    while at < text.len() && std.text.is_ascii_space(text.byte(at)) { at += 1 }
+}
+
+priv fn date_zone_ms(text: str, mut at: u64) -> Option<i64> {
+    date_skip_space(text, mut at)
+    if at == text.len() { return .Some(0) }
+    let byte = text.byte(at)
+    let offset: i64 = 0
+    if byte == 90 || byte == 122 {
+        at += 1
+    } else if byte == 43 || byte == 45 {
+        if text.len() < at + 6 || text.byte(at + 3) != 58 { return .None }
+        let .Some(hours) = date_digits(text, at + 1, 2) else { return .None }
+        let .Some(minutes) = date_digits(text, at + 4, 2) else { return .None }
+        if hours > 14 || minutes > 59 { return .None }
+        offset = (if byte == 45 { -1 } else { 1 }) * (hours * 60 + minutes) * 60000
+        at += 6
+    } else { return .None }
+    date_skip_space(text, mut at)
+    if at == text.len() { .Some(offset) } else { .None }
+}
+
+priv fn date_parse_civil(text: str, mut at: u64) -> Option<DateCivil> {
+    let negative = text.starts_with("-")
+    let base: u64 = if negative { 1 } else { 0 }
+    if text.len() < base + 10 || text.byte(base + 4) != 45 || text.byte(base + 7) != 45 { return .None }
+    let .Some(year) = date_digits(text, base, 4) else { return .None }
+    let .Some(month) = date_digits(text, base + 5, 2) else { return .None }
+    let .Some(day) = date_digits(text, base + 8, 2) else { return .None }
+    if month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    at = base + 10
+    .Some(DateCivil { year: if negative { -year } else { year }, month, day })
+}
+
+priv fn date_parse_text(text: str) -> Option<DateMoment> {
+    let at: u64 = 0
+    let civil = date_parse_civil(text, mut at) ?? DateCivil { year: 2000, month: 1, day: 1 }
+    let day = date_civil_day(civil)
+    let has_date = at > 0
+    if has_date {
+        let start = at
+        while at < text.len() && (std.text.is_ascii_space(text.byte(at)) || text.byte(at) == 84) { at += 1 }
+        if at == text.len() { return .Some(DateMoment { ms: day * DATE_DAY_MS, civil_override: .Some(civil) }) }
+        if at == start { return .None }
+    }
+    let .Some(clock) = date_clock(text, mut at) else { return .None }
+    let .Some(zone) = date_zone_ms(text, mut at) else { return .None }
+    .Some(DateMoment {
+        ms: day * DATE_DAY_MS + date_clock_ms(clock) - zone,
+        civil_override: if has_date && zone == 0 { .Some(civil) } else { .None },
+        hour24: zone == 0 && clock.hour == 24,
+    })
+}

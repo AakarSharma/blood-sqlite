@@ -165,13 +165,15 @@ Place a terminating condition in the recursive SELECT or a LIMIT inside the CTE.
 
 The tokenizer recognizes UTF-8 identifiers, single-quoted strings with doubled quotes, double-quoted and backtick identifiers with doubled delimiters, bracketed names, `--` line comments and `/* ... */` block comments. Keywords and function names use ASCII case folding. Values include NULL, TRUE, FALSE, decimal and hexadecimal integers, decimal reals with optional exponents, text and `X'00FF'` blobs.
 
-From strongest to weakest, the precedence levels are unary `+ - ~`, concatenation `||`, multiplication `* / %`, addition `+ -`, bit operations `<< >> & |`, comparisons `< <= > >=`, equality and predicates, unary `NOT`, `AND` and `OR`. Parentheses override precedence. Predicates include `= == != <>`, `IS [NOT]`, `IS [NOT] DISTINCT FROM`, `ISNULL`, `NOTNULL`, and optionally negated `IN` lists, `BETWEEN`, `LIKE` and `GLOB`. Both forms of `CASE` and `CAST(expression AS type)` are supported.
+From strongest to weakest, the precedence levels are unary `+ - ~`, concatenation `||` and JSON lookup `->` or `->>`, multiplication `* / %`, addition `+ -`, bit operations `<< >> & |`, comparisons `< <= > >=`, equality and predicates, unary `NOT`, `AND` and `OR`. Parentheses override precedence. Predicates include `= == != <>`, `IS [NOT]`, `IS [NOT] DISTINCT FROM`, `ISNULL`, `NOTNULL`, and optionally negated `IN` lists, `BETWEEN`, `LIKE` and `GLOB`. Both forms of `CASE` and `CAST(expression AS type)` are supported.
 
 | Function group | Names |
 | --- | --- |
 | Aggregation | `count`, `sum`, `total`, `avg`, `min`, `max`, `group_concat`, `string_agg`. `DISTINCT` takes one argument. |
 | Numeric and comparison | `abs`, `sign`, `round`, multiargument `min` and `max` |
 | Text and binary | `length`, `octet_length`, `substr`, `substring`, `instr`, `replace`, `trim`, `ltrim`, `rtrim`, `upper`, `lower`, `char`, `unicode`, `concat`, `concat_ws`, `like`, `glob`, `hex`, `unhex`, `zeroblob`, `quote` |
+| [Date and time](datetime.md) | `date`, `time`, `datetime`, `julianday`, `unixepoch`, `strftime` with explicit inputs |
+| [JSON text](json.md) | `json`, `json_type`, `json_valid`, `json_array_length`, `json_extract`, `json_array`, `json_object`, `json_quote`, `->`, `->>` |
 | Conditional and metadata | `coalesce`, `ifnull`, `nullif`, `iif`, `if`, `typeof`, `changes`, `total_changes`, `last_insert_rowid` |
 
 ## Evaluation differences

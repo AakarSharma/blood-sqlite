@@ -92,6 +92,7 @@ priv fn binary(op: str, a: Value, aa: Affinity, b: Value, ba: Affinity) -> Value
         "|" => .Int(to_integer(a) | to_integer(b)),
         "<<" | ">>" => shift(to_integer(a), to_integer(b), op == "<<"),
         "||" => .Text("${a.to_text()}${b.to_text()}"),
+        "->" | "->>" => json_target(a, b, op == "->>")?,
         "like" | "glob" => boolean(matches_pattern(b.to_text(), a.to_text(), op == "glob")?),
         _ => arithmetic(op, a, b)?,
     }
