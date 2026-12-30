@@ -1,0 +1,61 @@
+# Blood SQLite benchmarks
+
+The suite compares the Blood CLI with SQLite across deterministic workloads at 1,000, 5,000 and 20,000 events. It reports CLI wall time and steady-state SQL time in separate tables. Each comparison runs the same SQL and verifies the results against SQLite before recording timings.
+
+## Run
+
+Build `build/blood-sqlite` and make `sqlite3` available on `PATH`. The runner uses Python 3.8 or later and its standard library. The steady-state section compiles [a small SQLite C adapter](sqlite_timer.c) with `cc -O2` and links the installed SQLite development library.
+
+```sh
+python3 bench/run.py --json benchmark.json > benchmark.md
+```
+
+The default run records six measured pairs after two warm-up pairs per case. Use `--quick` for 128 and 1,024 events with four measured pairs and one warm-up pair. `--rows`, `--runs`, `--warmups` and `--timeout` override their respective defaults. Use `--candidate` or `--reference` to select another executable. Use `--cli-only` to skip the C adapter or `--sqlite-timer` to supply an adapter built against a specific SQLite library.
+
+The Markdown table goes to stdout and progress goes to stderr. `--json` writes the raw data to a new file after all checks and measured runs pass. The runner generates temporary databases and fixtures locally and removes them on exit.
+
+## Timed scopes
+
+**CLI wall time** starts immediately before the runner launches each process and ends after it captures output and the process exits. It includes startup, SQL input, file opening, database work and output through the pipes. The constant query provides a startup baseline. A separate file reopen with one key hit shows the cost of opening a populated file for a single query. Repeated file queries run in one open connection. Fixture creation, copies, database verification and result comparison run outside the clock.
+
+**Steady-state SQL time** uses one native process and one `:memory:` database per sample. Each engine loads the same setup SQL first. The in-process clock covers parsing the timed SQL, executing it and assembling pipe-delimited result text. The engine flushes that text to stdout after the clock stops. Process launch, setup, loading the timed input and flushing stdout run outside this clock. The SQLite adapter uses `sqlite3_exec` and buffers its callback output. Blood uses `--bench SETUP.sql :memory:`. The SQLite CLI and the linked SQLite library can come from different builds. The JSON records their versions and source IDs separately.
+
+## Workloads
+
+| Case | Work per sample | Scope |
+| --- | --- | --- |
+| Startup and constant query | Open `:memory:` and run `SELECT 1`. | CLI |
+| Memory bulk insert | Create two tables in memory, insert all rows in one transaction, build the secondary index and query summary totals. | CLI |
+| File bulk create | Create a database file with the same tables, rows and index in one transaction. | CLI |
+| Bulk append | Add 256 rows to an existing indexed table in one transaction. | Both |
+| Small commits | Run four transactions with one update, delete and insert in each. | Both |
+| Update and delete rollback | Update and delete disjoint ranges, read summary totals, roll back and read the totals again. | Both |
+| Key hits and misses | Run 200 primary key hits interleaved with 200 misses. | Both |
+| Secondary index | Run 32 equality lookups against a secondary index and return values from the table. | Both |
+| Primary key ranges | Run 24 ordered ranges of up to 128 rows each. | Both |
+| Aggregate | Run eight full-table queries for count, sum, minimum and maximum. | Both |
+| Numeric filter | Run 12 queries with an unindexed integer predicate and aggregate the matches. | Both |
+| Text filter | Run six `LIKE` and six `SUBSTR` predicates with `LENGTH` in the result. | Both |
+| Group by | Run eight count and sum queries grouped by team. | Both |
+| Inner join | Run 16 primary key ranges of up to 128 rows and join each event to its team. | Both |
+| Sort with limit | Run eight unindexed descending sorts limited to 32 rows, with primary key tie-breaking. | Both |
+| File reopen and key hit | Open a populated database file and return the last event by primary key. | CLI |
+
+The workload data uses deterministic integer and text values with 32 teams and 128 secondary-index buckets. Probe keys and ranges come from a fixed seed. Result order is explicit wherever a query returns multiple rows. Every file-based sample has a fresh copy of the SQLite-built fixture or starts from a new database file. File reads use the operating system's normal cache. The copies can be warm from filesystem activity during setup, so these measurements represent ordinary file opening and use on the benchmark machine.
+
+## Correctness and reporting
+
+SQLite runs each case before timing to establish the expected stdout bytes. The steady-state reference adapter also checks its result against the ordinary SQLite CLI. The runner compares each candidate preflight, warm-up and measured result using the same expected output. File writes are reopened by both engines during candidate validation, with full ordered table state and SQLite `PRAGMA integrity_check` checked outside the clock. The runner hashes read fixtures after execution to detect changes. In-memory write preflights verify full ordered state. Measured in-memory writes include summary queries for a lightweight state check.
+
+The runner alternates engine order within each case and flips the starting engine across adjacent cases. The table shows the median elapsed milliseconds and median absolute deviation, with warm-up samples excluded. The ratio divides the SQLite median by the Blood median, so values above 1 favor Blood. Compare timings within the same scope. A ratio close to 1 and a large spread warrant reading the raw samples before drawing a conclusion.
+
+Use the raw JSON with the Markdown table when reporting results. JSON records all pairs in order, both engines' elapsed nanoseconds, medians, deviations, minima and maxima, executable hashes, SQLite build information, fixture settings, and digests for the SQL and checked output. It records system and architecture details without machine names, executable paths or usernames. The fixture's journal mode and synchronous settings describe the SQLite file baseline. Blood uses a whole-file write and rename on commit, so report persistence performance alongside the commit semantics for each engine.
+
+## Validate the harness
+
+```sh
+python3 bench/run.py --self-test --quick
+python3 -m unittest discover -s bench -v
+```
+
+Self-test mode runs SQLite against SQLite and clearly labels the report. It exercises both timing paths and verifies the fixture and output checks using native SQLite. It is for harness validation. Use a comparison with the built Blood CLI to measure Blood.
