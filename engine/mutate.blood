@@ -16,11 +16,7 @@ priv fn insert_ordered<T>(mut rows: Vec<T>, at: u64, move value: T) {
 }
 
 priv fn store_row(mut t: Relation, move row: storage.Row) {
-    for idx in mut t.indexes {
-        let entry = index_record(idx.columns, row)
-        let at = index_bound(idx.entries, entry, false)
-        insert_ordered(mut idx.entries, at, move entry)
-    }
+    for idx in mut t.indexes { add_index_row(mut idx, row) }
     let pos = locate(t.rows, row.rowid)
     insert_ordered(mut t.rows, pos, move row)
 }
@@ -32,12 +28,7 @@ priv fn take_row(mut t: Relation, key: i64) -> storage.Row {
         assert false
         storage.Row { rowid: 0, values: [] }
     } }
-    for i in 0..t.indexes.len() {
-        let entry = index_record(t.indexes[i].columns, row)
-        let at = index_bound(t.indexes[i].entries, entry, false)
-        let removed = t.indexes[i].entries.try_remove(at)
-        assert removed is .Some(_)
-    }
+    for idx in mut t.indexes { remove_index_row(mut idx, row) }
     row
 }
 
@@ -283,7 +274,7 @@ priv fn matching(p: Program, filter: u64) -> Vec<u64> fails { SqlError } {
     let span = scan_span(p, Frame { positions: [], totals: [] }, scan)?
     let selected: Vec<u64> = []
     for i in span.start..span.end {
-        let at = scan_position(t, scan.index, i)?
+        let at = scan_position(t, scan.index, i, span.rowids)?
         if passes(p, Frame { positions: [at], totals: [] }, filter)? { selected.push(at) }
     }
     if scan.index != NONE { selected.sort_u64() }
@@ -359,7 +350,10 @@ priv fn perform_update(mut catalog: Catalog, exprs: [Expr], params: [Value], mut
 priv fn delete_many(mut t: Relation, keys: Set<i64>) -> Vec<storage.Row> {
     let previous = std.mem.take(mut t.rows)
     if keys.len() == previous.len() {
-        for idx in mut t.indexes { idx.entries.clear() }
+        for idx in mut t.indexes {
+            idx.entries.clear()
+            idx.postings = storage.Postings {}
+        }
         return previous
     }
     let removed: Vec<storage.Row> = Vec.with_capacity(keys.len())
@@ -368,7 +362,11 @@ priv fn delete_many(mut t: Relation, keys: Set<i64>) -> Vec<storage.Row> {
         if keys.contains(row.rowid) { removed.push(move row) } else { t.rows.push(move row) }
     }
     for idx in mut t.indexes {
-        idx.entries.retain { entry => !keys.contains(record_rowid(entry)) }
+        if compact(idx) {
+            for ids in mut idx.postings.lists { ids.retain { key => !keys.contains(key) } }
+        } else {
+            idx.entries.retain { entry => !keys.contains(record_rowid(entry)) }
+        }
     }
     removed
 }
@@ -394,6 +392,11 @@ priv fn perform_delete(mut catalog: Catalog, exprs: [Expr], params: [Value], mut
             old.push(.Removed(take_row(mut catalog.tables[at], key)))
         }
         return row_revision(at, move old)
+    }
+    let first = selected[0]
+    let last = selected[selected.len() - 1]
+    if last - first + 1 == selected.len() && can_delete_range(catalog.tables[at], selected.len()) {
+        return .Deleted(at, remove_range(mut catalog.tables[at], first, last + 1))
     }
     let keys = Set.new<i64>()
     for pos in selected { let _ = keys.insert(catalog.tables[at].rows[pos].rowid) }

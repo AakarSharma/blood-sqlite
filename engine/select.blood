@@ -255,7 +255,7 @@ priv fn walk(p: Program, q: Select, plan: Plan, n: u64, mut positions: Vec<u64>,
     let matched = false
     for at in span.start..span.end {
         let pos = if plan.reverse { span.end - 1 - (at - span.start) } else { at }
-        positions[n] = scan_position(t, scan.index, pos)?
+        positions[n] = scan_position(t, scan.index, pos, span.rowids)?
         if !scan.join_keys.is_empty() && !matches_join(p, positions, scan.join_keys) { continue }
         if !passes(p, Frame { positions, totals: [] }, q.sources[n].on)? { continue }
         matched = true

@@ -1,0 +1,156 @@
+namespace bloodsql
+
+// Integer keys in a narrow interval share one sorted rowid list per distinct key.
+// A mixed or sparse key converts the index back to its general representation.
+priv const MAX_POSTING_LISTS: u64 = 4096
+
+priv fn compact(idx: Access) -> bool {
+    !idx.postings.lists.is_empty()
+}
+
+priv fn build_postings(mut idx: Access, rows: [storage.Row]) -> bool {
+    if idx.unique || idx.columns.len() != 1 || rows.len() < 64 { return false }
+    let col = idx.columns[0]
+    let first = std.i64.MAX
+    let last = std.i64.MIN
+    for row in rows {
+        let .Int(k) = row.values[col] else { return false }
+        first = std.num.min(first, k)
+        last = std.num.max(last, k)
+        if last.to_u64().wrapping_sub(first.to_u64()) >= MAX_POSTING_LISTS { return false }
+    }
+    let width = (last - first).to_u64() + 1
+    if width > rows.len() { return false }
+    let lists: Vec<Vec<i64>> = Vec.with_capacity(width)
+    for _ in 0..width { lists.push(Vec.with_capacity(rows.len() / width + 1)) }
+    for row in rows {
+        let .Int(k) = row.values[col] else { return false }
+        lists[(k - first).to_u64()].push(row.rowid)
+    }
+    idx.postings = storage.Postings { first, lists: move lists }
+    idx.entries.clear()
+    true
+}
+
+priv fn validate_postings(idx: Access, rows: [storage.Row]) fails { SqlError } {
+    let p = idx.postings
+    if idx.unique || idx.columns.len() != 1 || !idx.entries.is_empty() || p.lists.is_empty() ||
+        p.lists.len() > MAX_POSTING_LISTS || p.first > std.i64.MAX - (p.lists.len() - 1).to_i64() {
+        fail error("invalid posting lists in ${idx.name}")
+    }
+    let count: u64 = 0
+    for i in 0..p.lists.len() {
+        let ids = p.lists[i]
+        let value = Value.Int(p.first + i.to_i64())
+        for j in 0..ids.len() {
+            if j > 0 && ids[j - 1] >= ids[j] { fail error("unordered keys in ${idx.name}") }
+            let at = locate(rows, ids[j])
+            if at >= rows.len() || rows[at].rowid != ids[j] { fail error("missing row for ${idx.name}") }
+            if compare(value, rows[at].values[idx.columns[0]]) != .Equal {
+                fail error("key does not match row in ${idx.name}")
+            }
+        }
+        count += ids.len()
+    }
+    if count != rows.len() { fail error("wrong number of entries in ${idx.name}") }
+}
+
+priv fn expanded_records(p: storage.Postings) -> Vec<Vec<Value>> {
+    let count: u64 = 0
+    for list in p.lists { count += list.len() }
+    let records = Vec.with_capacity<Vec<Value>>(count)
+    for i in 0..p.lists.len() {
+        let key = p.first + i.to_i64()
+        for id in p.lists[i] { records.push([.Int(key), .Int(id)]) }
+    }
+    records
+}
+
+priv fn posting_position(ids: [i64], key: i64) -> u64 {
+    let lo: u64 = 0
+    let hi = ids.len()
+    if hi == 0 || ids[hi - 1] < key { return hi }
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if ids[mid] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn posting_bound(p: storage.Postings, key: Value, after: bool) -> u64 {
+    let hi = p.lists.len()
+    if key is .Int(k) {
+        if k < p.first { return 0 }
+        let i = k.to_u64().wrapping_sub(p.first.to_u64())
+        if i >= hi { return hi }
+        return if after { i + 1 } else { i }
+    }
+    let lo: u64 = 0
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let c = compare(.Int(p.first + mid.to_i64()), key)
+        if c == .Less || (after && c == .Equal) { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn add_posting(mut p: storage.Postings, value: Value, key: i64) -> bool {
+    let .Int(n) = value else { return false }
+    if n < p.first { return false }
+    let i = n.to_u64().wrapping_sub(p.first.to_u64())
+    if i >= p.lists.len() {
+        if i != p.lists.len() || i >= MAX_POSTING_LISTS { return false }
+        p.lists.push([])
+    }
+    insert_posting(mut p.lists[i], key)
+    true
+}
+
+priv fn insert_posting(mut ids: Vec<i64>, key: i64) {
+    let pos = posting_position(ids, key)
+    let n = ids.len()
+    ids.push(key)
+    if pos < n {
+        ids.copy_within(pos + 1, pos, n - pos)
+        ids[pos] = key
+    }
+}
+
+priv fn erase_posting(mut ids: Vec<i64>, key: i64) {
+    let pos = posting_position(ids, key)
+    let last = ids.len() - 1
+    assert ids[pos] == key
+    if pos < last { ids.copy_within(pos, pos + 1, last - pos) }
+    ids.truncate(last)
+}
+
+priv fn add_index_row(mut idx: Access, row: storage.Row) {
+    if compact(idx) {
+        if add_posting(mut idx.postings, row.values[idx.columns[0]], row.rowid) { return }
+        idx.entries = expanded_records(idx.postings)
+        idx.postings = storage.Postings {}
+    }
+    let entry = index_record(idx.columns, row)
+    let at = index_bound(idx.entries, entry, false)
+    insert_ordered(mut idx.entries, at, move entry)
+}
+
+priv fn remove_index_row(mut idx: Access, row: storage.Row) {
+    if compact(idx) {
+        let i = posting_bound(idx.postings, row.values[idx.columns[0]], false)
+        erase_posting(mut idx.postings.lists[i], row.rowid)
+        return
+    }
+    let entry = index_record(idx.columns, row)
+    let at = index_bound(idx.entries, entry, false)
+    let removed = idx.entries.try_remove(at)
+    assert removed is .Some(_)
+}
+
+priv fn write_access(mut writer: storage.Writer, table: str, idx: Access) fails { SqlError } {
+    if compact(idx) {
+        writer.integer_index(idx.name, table, idx.sql, idx.postings.first, idx.postings.lists)?
+    } else {
+        writer.index(storage.IndexView { name: idx.name, table, sql: idx.sql.clone(), records: idx.entries })?
+    }
+}

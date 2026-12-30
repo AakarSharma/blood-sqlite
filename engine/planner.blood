@@ -22,6 +22,12 @@ priv struct Scan {
     priv end: u64,
 }
 
+priv struct ScanRange {
+    priv start: u64,
+    priv end: u64,
+    priv rowids: Vec<i64> = [],
+}
+
 priv fn searchable_comparison(indexed: Affinity, other: Affinity) -> bool {
     numeric_affinity(indexed) || !numeric_affinity(other)
 }
@@ -140,6 +146,7 @@ priv fn primary_bound(rows: [storage.Row], v: Value, after: bool) -> u64 {
 
 priv fn seek(t: Relation, index: u64, key: Value, after: bool) -> u64 {
     if index == NONE { return primary_bound(t.rows, key, after) }
+    if compact(t.indexes[index]) { return posting_bound(t.indexes[index].postings, key, after) }
     index_bound(t.indexes[index].entries, [key.clone()], after)
 }
 
@@ -164,13 +171,14 @@ priv fn scan_key(p: Program, frame: Frame, t: Relation, bound: Bound) -> Value f
     k
 }
 
-priv fn scan_span(p: Program, frame: Frame, scan: Scan) -> Span fails { SqlError } {
+priv fn scan_span(p: Program, frame: Frame, scan: Scan) -> ScanRange fails { SqlError } {
     let t = p.tables[p.sources[scan.source]]
     let lo: u64 = 0
-    let hi = t.rows.len()
+    let grouped = scan.index != NONE && compact(t.indexes[scan.index])
+    let hi = if grouped { t.indexes[scan.index].postings.lists.len() } else { t.rows.len() }
     for bound in scan.bounds {
         let k = scan_key(p, frame, t, bound)?
-        if k is .Null && bound.rhs is .Joined(_, _) { return Span { start: 0, end: 0 } }
+        if k is .Null && bound.rhs is .Joined(_, _) { return ScanRange { start: 0, end: 0 } }
         match bound.kind {
             .Equal => {
                 lo = std.num.max(lo, seek(t, scan.index, k, false))
@@ -180,12 +188,18 @@ priv fn scan_span(p: Program, frame: Frame, scan: Scan) -> Span fails { SqlError
             .Upper(inclusive) => hi = std.num.min(hi, seek(t, scan.index, k, inclusive)),
         }
     }
-    Span { start: std.num.min(lo, hi), end: hi }
+    if grouped {
+        let lists = t.indexes[scan.index].postings.lists
+        let ids: Vec<i64> = []
+        for i in std.num.min(lo, hi)..hi { ids.append_copy(lists[i]) }
+        return ScanRange { start: 0, end: ids.len(), rowids: move ids }
+    }
+    ScanRange { start: std.num.min(lo, hi), end: hi }
 }
 
-priv fn scan_position(t: Relation, index: u64, i: u64) -> u64 fails { SqlError } {
+priv fn scan_position(t: Relation, index: u64, i: u64, rowids: [i64]) -> u64 fails { SqlError } {
     if index == NONE { return i }
-    let key = record_rowid(t.indexes[index].entries[i])
+    let key = if rowids.is_empty() { record_rowid(t.indexes[index].entries[i]) } else { rowids[i] }
     let pos = locate(t.rows, key)
     if pos >= t.rows.len() || t.rows[pos].rowid != key { fail error("index points to missing rowid $key") }
     pos

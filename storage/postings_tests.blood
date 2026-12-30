@@ -1,0 +1,37 @@
+namespace bloodsql.storage
+
+priv fn check_posting_encoding(first: i64, lists: [Vec<i64>]) fails { bloodsql.SqlError } {
+    let format = Format { page_size: 512, reserved: 12 }
+    let sql = "CREATE INDEX i ON t(x)"
+    let records: Vec<Vec<bloodsql.Value>> = []
+    for i in 0..lists.len() {
+        for id in lists[i] { records.push([.Int(first + i.to_i64()), .Int(id)]) }
+    }
+    let ordinary = Writer.new(format)?
+    ordinary.index(IndexView { name: "i", table: "t", sql: sql.clone(), records })?
+    let compact = Writer.new(format)?
+    compact.integer_index("i", "t", sql, first, lists)?
+    assert ordinary.finish(0, 0)? == compact.finish(0, 0)?
+}
+
+test "integer posting lists use identical leaf and interior bytes" {
+    let lists: Vec<Vec<i64>> = [[], [std.i64.MIN, -8388609, -32769, -128, 0, 1, 2], []]
+    for i in 0..120 {
+        let ids: Vec<i64> = []
+        for j in 0..71 { ids.push((i * 1000 + j).to_i64()) }
+        lists.push(move ids)
+    }
+    lists.push([127, 128, 32767, 32768, 8388607, 8388608, 2147483648, 140737488355328, std.i64.MAX])
+    check_posting_encoding(-4, lists)?
+    check_posting_encoding(std.i64.MIN, [[], [std.i64.MAX]])?
+    check_posting_encoding(std.i64.MAX, [[std.i64.MIN]])?
+    check_posting_encoding(0, [])?
+}
+
+test "integer posting list ordering and range errors leave the writer reusable" {
+    let writer = Writer.new()?
+    assert (try writer.integer_index("i", "t", "", 0, [[1, 1]])).is_err()
+    assert (try writer.integer_index("i", "t", "", 0, [[4, 1]])).is_err()
+    assert (try writer.integer_index("i", "t", "", std.i64.MAX, [[0], [1]])).is_err()
+    assert writer.finish(0, 0)? == Writer.new()?.finish(0, 0)?
+}

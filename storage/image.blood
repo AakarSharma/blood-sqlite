@@ -109,3 +109,8 @@ pub fn check_writable(format: Format) fails { bloodsql.SqlError } {
         fail bloodsql.error("Refusing to overwrite a database with reserved extension bytes")
     }
 }
+
+pub struct Postings {
+    pub first: i64 = 0,
+    pub lists: Vec<Vec<i64>> = [],
+}

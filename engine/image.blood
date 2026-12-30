@@ -252,9 +252,7 @@ priv fn export_catalog(catalog: Catalog) -> Vec<u8> fails { SqlError } {
             name: t.name, sql: t.sql.clone(), rows: t.rows, alias: t.rowid_column,
         })?
         for idx in t.indexes {
-            writer.index(storage.IndexView {
-                name: idx.name, table: t.name, sql: idx.sql.clone(), records: idx.entries,
-            })?
+            write_access(mut writer, t.name, idx)?
         }
     }
     if catalog.has_sequence {

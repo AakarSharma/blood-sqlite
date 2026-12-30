@@ -17,6 +17,7 @@ priv struct Access {
     priv unique: bool,
     priv columns: Vec<u64>,
     priv entries: Vec<Vec<Value>> = [],
+    priv postings: storage.Postings = storage.Postings {},
 }
 
 priv struct ForeignKey {
@@ -130,6 +131,8 @@ priv fn compare_prefix(a: [Value], b: [Value]) -> Ordering {
 priv fn locate(rows: [storage.Row], key: i64) -> u64 {
     let hi = rows.len()
     if hi == 0 || rows[hi - 1].rowid < key { return hi }
+    let offset = key.to_u64().wrapping_sub(rows[0].rowid.to_u64())
+    if offset < hi && rows[offset].rowid == key { return offset }
     let lo: u64 = 0
     while lo < hi {
         let mid = lo + (hi - lo) / 2
@@ -169,6 +172,7 @@ priv fn conflicts(a: [Value], b: [Value], n: u64) -> bool {
 }
 
 priv fn build_index(mut idx: Access, rows: [storage.Row]) fails { SqlError } {
+    if build_postings(mut idx, rows) { return }
     let entries: Vec<Vec<Value>> = Vec.with_capacity(rows.len())
     for row in rows { entries.push(index_record(idx.columns, row)) }
     entries.sort_unstable_by { a, b => compare_prefix(a, b) }

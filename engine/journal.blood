@@ -23,6 +23,10 @@ priv fn row_revision(at: u64, move undo: Vec<Undo>) -> Revision {
 
 priv fn restore_deleted(mut t: Relation, move old: Vec<storage.Row>) {
     for idx in mut t.indexes {
+        if compact(idx) {
+            for row in old { add_index_row(mut idx, row) }
+            continue
+        }
         let records: Vec<Vec<Value>> = Vec.with_capacity(old.len())
         for row in old { records.push(index_record(idx.columns, row)) }
         merge_records(mut idx, move records)

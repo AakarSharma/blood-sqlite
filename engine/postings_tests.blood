@@ -1,0 +1,71 @@
+namespace bloodsql
+
+priv fn posting_fixture() -> Database fails { SqlError } {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, grp INTEGER, memo);
+        WITH RECURSIVE q(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM q WHERE n<256)
+        INSERT INTO t SELECT n-100, (n%7)-3, n FROM q;
+        CREATE INDEX g ON t(grp)")?
+    assert compact(db.catalog.tables[0].indexes[0])
+    db
+}
+
+test "posting lists order signed integer keys and sparse rowids in both directions" {
+    let db = posting_fixture()?
+    let _ = batch(mut db, "INSERT INTO t VALUES(-9223372036854775808,2,0),(9223372036854775807,2,0),(-505,2,0)")?
+    assert batch(mut db, "SELECT id FROM t WHERE grp='2' ORDER BY id LIMIT 3")?.data ==
+        [[.Int(std.i64.MIN)], [.Int(-505)], [.Int(-95)]]
+    assert batch(mut db, "SELECT id FROM t WHERE grp=2 ORDER BY id DESC LIMIT 1")?.data == [[.Int(std.i64.MAX)]]
+    assert batch(mut db, "SELECT count(*) FROM t WHERE grp>1.5 AND grp<2.9")?.data == [[.Int(39)]]
+    assert batch(mut db, "SELECT count(*) FROM t WHERE grp=NULL")?.data == [[.Int(0)]]
+    assert batch(mut db, "SELECT count(*) FROM t WHERE grp>=-200 AND grp<=-55")?.data == [[.Int(0)]]
+    assert batch(mut db, "SELECT count(*) FROM t WHERE grp BETWEEN -5 AND 5")?.data == [[.Int(259)]]
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    let db2 = Database.from_image(db.to_image()?)?
+    let sql = "SELECT grp,id,memo FROM t WHERE grp>=-5 ORDER BY grp"
+    assert batch(mut db2, sql)?.data == batch(mut db, sql)?.data
+}
+
+test "posting mutations and contiguous deletions restore indexes and row order on rollback" {
+    let db = posting_fixture()?
+    let original = db.to_image()?
+    let _ = batch(mut db, "BEGIN; UPDATE t SET grp=4 WHERE id BETWEEN -40 AND -10;
+        SAVEPOINT before_deletion; DELETE FROM t WHERE id BETWEEN -50 AND 0")?
+    assert batch(mut db, "SELECT count(*) FROM t WHERE grp=4")?.data == [[.Int(0)]]
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    let _ = batch(mut db, "ROLLBACK TO before_deletion; DELETE FROM t WHERE id>115;")?
+    assert batch(mut db, "SELECT count(*) FROM t WHERE grp=4")?.data == [[.Int(31)]]
+    let _ = batch(mut db, "ROLLBACK TO before_deletion; DELETE FROM t WHERE grp IN (-2,1,3)")?
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    let _ = batch(mut db, "ROLLBACK")?
+    assert compact(db.catalog.tables[0].indexes[0])
+    assert db.to_image()? == original
+}
+
+test "mixed keys switch representations without losing an earlier pending revision" {
+    for value in ["NULL", "3.5", "'text'", "x'ff'", "-9223372036854775808", "9223372036854775807"] {
+        let db = posting_fixture()?
+        let original = db.to_image()?
+        let _ = batch(mut db, "BEGIN; UPDATE t SET grp=4 WHERE id<0;
+            UPDATE t SET grp=CASE WHEN id=14 THEN $value ELSE 2 END WHERE id BETWEEN 0 AND 40")?
+        assert !compact(db.catalog.tables[0].indexes[0])
+        assert batch(mut db, "SELECT id FROM t WHERE grp IS $value")?.data == [[.Int(14)]]
+        assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+        let _ = batch(mut db, "ROLLBACK")?
+        assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+        assert db.to_image()? == original
+    }
+}
+
+test "posting lists handle maximum and minimum integer keys without offset overflow" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, top INTEGER,low INTEGER);
+        WITH RECURSIVE q(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM q WHERE n<80)
+        INSERT INTO t SELECT n,9223372036854775807-(n%2),-9223372036854775808+(n%3) FROM q;
+        CREATE INDEX high ON t(top); CREATE INDEX bottom ON t(low)")?
+    assert db.catalog.tables[0].indexes.all({ idx => compact(idx) })
+    assert batch(mut db, "SELECT count(*) FROM t WHERE top>=-9223372036854775808")?.data == [[.Int(80)]]
+    assert batch(mut db, "SELECT count(*) FROM t WHERE low<9223372036854775807")?.data == [[.Int(80)]]
+    let _ = batch(mut db, "INSERT INTO t VALUES(-1,-9223372036854775808,9223372036854775807)")?
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+}

@@ -68,7 +68,10 @@ priv fn check_catalog(catalog: Catalog) fails { SqlError } {
             }
             let _ = check_constraints(t, row, "abort")?
         }
-        for idx in t.indexes { validate_entries(idx, t.rows)? }
+        for idx in t.indexes {
+            if compact(idx) { validate_postings(idx, t.rows)? }
+            else { validate_entries(idx, t.rows)? }
+        }
     }
 }
 
