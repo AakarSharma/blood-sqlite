@@ -303,6 +303,38 @@ priv fn packed_prefix(
     i
 }
 
+// Compare the full validated length, record header and key, ignoring only
+// the signed rowid and bytes before this cell. Even the shortest cell follows
+// an eight-byte page header, so an end-aligned load stays within the page.
+priv fn following_rowids(
+    page: [u8], node: Node, mut tree: Tree, mut run: Extent, expected: Option<ExpectedIndex>,
+    key: i64, end: u64, first: u64,
+) -> u64 {
+    let width = end - run.start
+    let tag = page[run.start + 3].to_u64()
+    if width > 8 || tag < 1 || tag > 4 { return first }
+    let mask = (std.u64.MAX >> ((8 - width) * 8)) & (std.u64.MAX << (tag * 8))
+    let prefix = std.bytes.load_u64_be(page, end - 8) & mask
+    let shift = (8 - tag) * 8
+    let i = first
+    while i < node.count {
+        let next = std.bytes.load_u16_be(page, node.pointers + 2 * i).to_u64()
+        if next < node.tail || next + width != run.start { break }
+        let word = std.bytes.load_u64_be(page, run.start - 8)
+        if word & mask != prefix { break }
+        let rowid = (word << shift).to_i64() >> shift.to_i64()
+        if expected.is_some() {
+            record_pair(mut tree, expected, IntegerPair { key, rowid })
+            if !tree.gather.supported { break }
+        } else {
+            extend_last_key(mut tree.entries, rowid)
+        }
+        run.start = next
+        i += 1
+    }
+    i
+}
+
 // An index split may leave a freeblock or the final key above the first
 // cell. Treat the descending run as one extent even when it ends mid-page.
 priv fn packed_index_prefix(
@@ -320,6 +352,10 @@ priv fn packed_index_prefix(
         if i == 0 { run.end = limit }
         run.start = at
         i += 1
+        if tree.entries.compact && i < node.count {
+            i = following_rowids(page, node, mut tree, mut run, expected, pair.key, limit, i)
+            if !tree.gather.supported { return 0 }
+        }
     }
     i
 }

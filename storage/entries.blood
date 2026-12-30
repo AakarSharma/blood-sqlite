@@ -76,6 +76,12 @@ priv fn append_pair(mut out: Entries, pair: IntegerPair) {
         out.postings.lists.reserve(list + 1 - out.postings.lists.len())
         while out.postings.lists.len() <= list { out.postings.lists.push([]) }
     }
-    out.postings.lists[list].push(pair.rowid)
+    extend_last_key(mut out, pair.rowid)
+}
+
+@inline
+priv fn extend_last_key(mut out: Entries, rowid: i64) {
+    let last = out.postings.lists.len() - 1
+    out.postings.lists[last].push(rowid)
     out.pair_count += 1
 }
