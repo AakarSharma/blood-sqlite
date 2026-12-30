@@ -51,22 +51,29 @@ priv fn rank_input(body: NestedQuery) -> bool {
         q.items.any({ item => body.exprs[item.expr] is .Call(call) && call.name == "row_number" })
 }
 
-priv fn window_column_order(a: storage.Row, b: storage.Row, column: u64) -> Ordering {
-    if column == NONE { return a.rowid.cmp(b.rowid) }
-    compare(a.values[column], b.values[column])
+priv fn window_column_order(p: Program, a: u64, b: u64, column: u64) -> Ordering {
+    if p.vectors is .Some(data) {
+        if column == NONE { return data.rowids[a].cmp(data.rowids[b]) }
+        let numbers = data.integers[column]
+        if !numbers.is_empty() { return numbers[a].cmp(numbers[b]) }
+        return data.texts[column][a].cmp(data.texts[column][b])
+    }
+    let rows = p.tables[p.sources[0]].rows
+    if column == NONE { return rows[a].rowid.cmp(rows[b].rowid) }
+    compare(rows[a].values[column], rows[b].values[column])
 }
 
-priv fn partition_order(p: Program, spec: WindowSpec, a: storage.Row, b: storage.Row) -> Ordering {
+priv fn partition_order(p: Program, spec: WindowSpec, a: u64, b: u64) -> Ordering {
     for id in spec.partitions {
-        let cmp = window_column_order(a, b, p.slots[id].column)
+        let cmp = window_column_order(p, a, b, p.slots[id].column)
         if cmp != .Equal { return cmp }
     }
     .Equal
 }
 
-priv fn window_row_before(p: Program, spec: WindowSpec, a: storage.Row, b: storage.Row) -> bool {
+priv fn window_row_before(p: Program, spec: WindowSpec, a: u64, b: u64) -> bool {
     for term in spec.orders {
-        let cmp = window_column_order(a, b, p.slots[term.expr].column)
+        let cmp = window_column_order(p, a, b, p.slots[term.expr].column)
         if cmp != .Equal { return if term.desc { cmp == .Greater } else { cmp == .Less } }
     }
     false
@@ -74,19 +81,19 @@ priv fn window_row_before(p: Program, spec: WindowSpec, a: storage.Row, b: stora
 
 priv fn top_partitions(p: Program, q: Select, plan: Plan, count: u64) -> Vec<Vec<u64>> fails { SqlError } {
     let spec = plan.windows[0]
-    let rows = p.tables[p.sources[0]].rows
     let positions = [NONE]
-    let span = scan_span(p, Frame { positions, totals: [] }, plan.scans[0])?
+    let span = if p.vectors is .Some(data) {
+        ScanRange { start: 0, end: data.rowids.len() }
+    } else { scan_span(p, Frame { positions, totals: [] }, plan.scans[0])? }
     let by_key: Map<Vec<Value>, u64> = Map.new()
     let key: Vec<Value> = []
     let groups: Vec<Vec<u64>> = []
     for pos in span.start..span.end {
-        if q.filter != NONE {
-            positions[0] = pos
-            if !passes(p, Frame { positions, totals: [] }, q.filter)? { continue }
-        }
+        positions[0] = pos
+        let frame = Frame { positions, totals: [] }
+        if q.filter != NONE && !passes(p, frame, q.filter)? { continue }
         key.clear()
-        for id in spec.partitions { key.push(normalize_number(row_value(rows[pos], p.slots[id].column))) }
+        for id in spec.partitions { key.push(normalize_number(read_column(p, frame, 0, p.slots[id].column))) }
         let group = if by_key.lookup(key) is .Some(i) {
             i
         } else {
@@ -95,21 +102,28 @@ priv fn top_partitions(p: Program, q: Select, plan: Plan, count: u64) -> Vec<Vec
             groups.push([])
             i
         }
-        groups[group].insert_top_k(pos, count) { a, b => window_row_before(p, spec, rows[a], rows[b]) }
+        groups[group].insert_top_k(pos, count) { a, b => window_row_before(p, spec, a, b) }
     }
-    groups.sort_by { a, b => partition_order(p, spec, rows[a[0]], rows[b[0]]) }
+    groups.sort_by { a, b => partition_order(p, spec, a[0], b[0]) }
     groups
 }
 
-priv fn try_partition_top(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters,
-                          q: Select) -> Option<Rows> fails { SqlError } {
+priv struct RankedOutput {
+    priv table: Relation,
+    priv count: u64,
+    priv exprs: [Expr],
+    priv outer: view Select,
+}
+
+priv fn plan_partition_top(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters,
+                           q: Select) -> Option<BoundSelect> fails { SqlError } {
     if q.filter == NONE { return .None }
     let .Some(bound) = rank_bound(exprs, params, q.filter) else { return .None }
     let .Column(qualifier, label) = exprs[bound.column] else { return .None }
     let .Some(body) = ranked_source(q) else { return .None }
     if !rank_input(body) { return .None }
     if !qualifier.is_empty() && !same_name(qualifier, source_name(q.sources[0])) { return .None }
-    let inner = body.query
+    let inner: view Select = body.query
     let p = bind_program(tables, body.exprs, params, counters, inner.sources, inner.items, true, inner.windows)?
     if p.windows.len() != 1 || !p.aggregates.is_empty() { return .None }
     let plan = make_plan(p, inner)?
@@ -124,18 +138,33 @@ priv fn try_partition_top(tables: [Relation], exprs: [Expr], params: [Value], co
     let column = field_number(ranked, label)
     if column == NONE || plan.projections[column].expr != p.windows[0] { return .None }
 
-    let groups = top_partitions(p, inner, plan, bound.count)?
-    let rows = p.tables[p.sources[0]].rows
+    let result = RankedOutput { table: move ranked, count: bound.count, exprs, outer: q }
+    .Some(BoundSelect { program: move p, plan: move plan, select: inner, ranked: .Some(move result) })
+}
+
+priv fn execute_partition_top(p: Program, select: Select, plan: Plan, move result: RankedOutput) -> Rows fails { SqlError } {
+    let table = move result.table
+    let groups = top_partitions(p, select, plan, result.count)?
+    let positions = [NONE]
     for group in groups {
         for i in 0..group.len() {
+            positions[0] = group[i]
+            let frame = Frame { positions, totals: [] }
             let values = Vec.with_capacity<Value>(plan.projections.len())
             for col in plan.projections {
                 if col.expr == p.windows[0] { values.push(.Int(i.to_i64() + 1)) } else {
-                    values.push(row_value(rows[group[i]], col.column))
+                    values.push(read_column(p, frame, 0, col.column))
                 }
             }
-            ranked.rows.push(storage.Row { rowid: ranked.rows.len().to_i64() + 1, values: move values })
+            table.rows.push(storage.Row { rowid: table.rows.len().to_i64() + 1, values: move values })
         }
     }
-    .Some(simple_select([move ranked], exprs, params, counters, q, .Run)?)
+    simple_select([move table], result.exprs, p.params, p.counters, result.outer, .Run)?
+}
+
+priv fn try_partition_top(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters,
+                          q: Select) -> Option<Rows> fails { SqlError } {
+    let .Some(query) = plan_partition_top(tables, exprs, params, counters, q)? else { return .None }
+    let .Some(output) = move query.ranked else { return .None }
+    .Some(execute_partition_top(query.program, query.select, query.plan, move output)?)
 }

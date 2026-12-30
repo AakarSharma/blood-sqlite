@@ -2,9 +2,9 @@ namespace bloodsql
 
 priv fn column_select(tables: [Relation], stmt: Statement, data: [storage.Columns]) -> Option<Rows> fails { SqlError } {
     let .Some(query) = vector_query(tables, stmt, [])? else { return .None }
-    let VectorQuery { program: p, plan, select } = move query
+    let BoundSelect { program: p, plan, select, ranked } = move query
     p.vectors = .Some(data[p.sources[0]])
-    .Some(run_vectors(p, select, move plan)?)
+    .Some(run_vectors(p, select, move plan, move ranked)?)
 }
 
 test "typed snapshots and rows agree on groups, filters, SQL expressions and result order" {

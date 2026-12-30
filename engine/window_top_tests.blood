@@ -90,3 +90,63 @@ test "bounded row_number cannot hide expression errors or shadow source columns"
     let text = batch(mut db, "SELECT count(*) FROM ($inner) WHERE n<='1'")?
     assert text.data == [[.Int(5)]]
 }
+
+test "ranked file queries load hidden partition, ordering and filter columns and share the batch" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(team TEXT, score INTEGER, name TEXT, active INTEGER, unused BLOB);
+        INSERT INTO t VALUES ('a',9,'z',0,x'aa'),('a',6,'y',1,x'aa'),('a',6,'x',1,x'bb'),
+          ('β',3,'w',1,x'cc'),('β',4,'y',1,x'dd')")?
+    let bytes = db.to_image()?
+    let sql = "SELECT count(*) AS total FROM t;
+        WITH ranked(k,n) AS (
+            SELECT rowid,row_number() OVER w FROM t WHERE active=1
+            WINDOW w AS (PARTITION BY team ORDER BY score DESC,name))
+        SELECT k,n FROM ranked WHERE n<=1 ORDER BY k;
+        SELECT name,n FROM (
+            SELECT name,row_number() OVER (PARTITION BY score ORDER BY rowid DESC) AS n FROM t)
+        WHERE n BETWEEN 1 AND 2 ORDER BY name,n LIMIT 3"
+    let stmts = read_batch(sql)?
+    let flags = Options { header: true }
+    let output: Vec<u8> = []
+    assert column_batch(bytes, stmts, flags, mut output)?
+    let expected: Vec<u8> = []
+    for stmt in stmts { append_rows(mut expected, db.execute(stmt, [])?, flags) }
+    assert output == expected
+    assert Vec.into_str_lossy(move output).starts_with("total\n5\nk|n\n3|1\n5|1\n")
+}
+
+test "ranked vectors decline mixed input and bounded scans before publishing output" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, x);
+        INSERT INTO t VALUES (1,'a'),(2,3)")?
+    let bytes = db.to_image()?
+    let inner = "SELECT id,row_number() OVER (ORDER BY x) AS n FROM t"
+    let output: Vec<u8> = []
+    let queries = read_batch("SELECT count(*) FROM t; SELECT id FROM ($inner) WHERE n=1")?
+    assert !column_batch(bytes, queries, Options {}, mut output)?
+    assert output.is_empty()
+    for sql in [
+        "SELECT * FROM ($inner WHERE id>=2) WHERE n<=1",
+        "SELECT * FROM ($inner) WHERE n>1",
+        "SELECT * FROM ($inner) WHERE n<=?",
+        "SELECT * FROM ($inner) WHERE n<=1 OR id=2",
+    ] {
+        let stmt = parse(sql)?
+        assert vector_query(db.catalog.tables, stmt[0], [])?.is_none()
+    }
+}
+
+test "ranking requests the rowid alias even when only the named window reads it" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(k INTEGER PRIMARY KEY, g TEXT, v TEXT);
+        INSERT INTO t VALUES(-8,'x','old'),(4,'y','first'),(9,'y','last'),(20,'x','new')")?
+    let bytes = db.to_image()?
+    for key in ["k","rowid","_rowid_"] {
+        let query = read_batch("SELECT v FROM (
+            SELECT v,row_number() OVER w AS rn FROM t WINDOW w AS (PARTITION BY g ORDER BY $key DESC))
+            WHERE rn=1 ORDER BY v")?
+        let output: Vec<u8> = []
+        assert column_batch(bytes, query, Options {}, mut output)?
+        assert Vec.into_str_lossy(move output) == "last\nnew\n"
+    }
+}
