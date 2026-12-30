@@ -12,7 +12,11 @@ def checked_sections(before, after):
     for report in (before, after):
         verify_report(report)
         require(report["kind"] == "blood-sqlite-vs-sqlite", "Expected a Blood comparison")
-    for key in ("config", "environment", "fixtures"):
+        source = report["source"]
+        require(source["git_revision"] and source["working_tree_dirty"] is False,
+                "A clean Git revision is required for each run")
+        require(report["blood_compiler"], "Missing Blood compiler")
+    for key in ("config", "environment", "fixtures", "blood_compiler"):
         require(before[key] == after[key], f"Benchmark {key} changed")
     for previous, current in zip(before["sections"], after["sections"]):
         require(previous["scope"] == current["scope"], "Timing scopes differ")
@@ -28,12 +32,12 @@ def median_ms(case, engine):
 
 
 def markdown(before, after):
-    older, newer = [r["source"]["git_revision"] or "unknown" for r in (before, after)]
+    older, newer = [r["source"]["git_revision"] for r in (before, after)]
     lines = [
         "# Blood performance across revisions",
         "",
         f"Earlier build `{older}` and current build `{newer}`.",
-        "The two runs used identical fixtures, SQL, checked outputs and SQLite binaries. "
+        "The two runs used the same Blood compiler, fixtures, SQL, checked outputs and SQLite binaries. "
         "The timings are milliseconds per batch. Both runs include their own SQLite "
         "measurements so changes in machine load are visible.",
         "",
