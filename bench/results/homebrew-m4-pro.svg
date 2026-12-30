@@ -31,112 +31,112 @@
 <path d="M650.0 155V865" stroke="#D6E0E9"/>
 <text x="650.0" y="144" font-size="14" fill="#536679" font-weight="400" text-anchor="middle">32×</text>
 <text x="34" y="186" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Top 3 per team</text>
-<path d="M485 180H621.21" stroke="#B33343" stroke-width="10"/>
-<circle cx="621.21" cy="180" r="5" fill="#B33343"/>
-<text x="779" y="186" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">50.224</text>
-<text x="912" y="186" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">2.873</text>
-<text x="1040" y="186" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">17.48×</text>
-<text x="34" y="225" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Group by</text>
-<path d="M485 219H595.12" stroke="#B33343" stroke-width="10"/>
-<circle cx="595.12" cy="219" r="5" fill="#B33343"/>
-<text x="779" y="225" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">101.844</text>
-<text x="912" y="225" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">10.078</text>
-<text x="1040" y="225" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">10.11×</text>
-<text x="34" y="264" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">JSON extraction</text>
-<path d="M485 258H593.39" stroke="#B33343" stroke-width="10"/>
-<circle cx="593.39" cy="258" r="5" fill="#B33343"/>
-<text x="779" y="264" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">23.836</text>
-<text x="912" y="264" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">2.446</text>
-<text x="1040" y="264" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">9.74×</text>
+<path d="M485 180H617.03" stroke="#B33343" stroke-width="10"/>
+<circle cx="617.03" cy="180" r="5" fill="#B33343"/>
+<text x="779" y="186" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">50.532</text>
+<text x="912" y="186" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">3.156</text>
+<text x="1040" y="186" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">16.01×</text>
+<text x="34" y="225" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">JSON extraction</text>
+<path d="M485 219H594.61" stroke="#B33343" stroke-width="10"/>
+<circle cx="594.61" cy="219" r="5" fill="#B33343"/>
+<text x="779" y="225" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">23.666</text>
+<text x="912" y="225" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">2.367</text>
+<text x="1040" y="225" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">10.00×</text>
+<text x="34" y="264" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Group by</text>
+<path d="M485 258H594.13" stroke="#B33343" stroke-width="10"/>
+<circle cx="594.13" cy="258" r="5" fill="#B33343"/>
+<text x="779" y="264" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">102.096</text>
+<text x="912" y="264" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">10.317</text>
+<text x="1040" y="264" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">9.90×</text>
 <text x="34" y="303" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Date bucketing</text>
-<path d="M485 297H590.54" stroke="#B33343" stroke-width="10"/>
-<circle cx="590.54" cy="297" r="5" fill="#B33343"/>
-<text x="779" y="303" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">17.973</text>
-<text x="912" y="303" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">1.958</text>
-<text x="1040" y="303" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">9.18×</text>
+<path d="M485 297H587.84" stroke="#B33343" stroke-width="10"/>
+<circle cx="587.84" cy="297" r="5" fill="#B33343"/>
+<text x="779" y="303" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">17.660</text>
+<text x="912" y="303" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">2.036</text>
+<text x="1040" y="303" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">8.67×</text>
 <text x="34" y="342" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Filtered aggregate</text>
-<path d="M485 336H586.25" stroke="#B33343" stroke-width="10"/>
-<circle cx="586.25" cy="336" r="5" fill="#B33343"/>
-<text x="779" y="342" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">28.255</text>
-<text x="912" y="342" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">3.369</text>
-<text x="1040" y="342" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">8.39×</text>
+<path d="M485 336H584.58" stroke="#B33343" stroke-width="10"/>
+<circle cx="584.58" cy="336" r="5" fill="#B33343"/>
+<text x="779" y="342" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">28.224</text>
+<text x="912" y="342" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">3.485</text>
+<text x="1040" y="342" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">8.10×</text>
 <text x="34" y="381" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Sort with limit</text>
-<path d="M485 375H573.61" stroke="#B33343" stroke-width="10"/>
-<circle cx="573.61" cy="375" r="5" fill="#B33343"/>
-<text x="779" y="381" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">18.932</text>
-<text x="912" y="381" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">2.944</text>
-<text x="1040" y="381" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">6.43×</text>
+<path d="M485 375H575.48" stroke="#B33343" stroke-width="10"/>
+<circle cx="575.48" cy="375" r="5" fill="#B33343"/>
+<text x="779" y="381" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">19.035</text>
+<text x="912" y="381" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">2.846</text>
+<text x="1040" y="381" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">6.69×</text>
 <text x="34" y="420" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Aggregate</text>
-<path d="M485 414H573.55" stroke="#B33343" stroke-width="10"/>
-<circle cx="573.55" cy="414" r="5" fill="#B33343"/>
-<text x="779" y="420" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">27.823</text>
-<text x="912" y="420" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">4.332</text>
-<text x="1040" y="420" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">6.42×</text>
+<path d="M485 414H573.57" stroke="#B33343" stroke-width="10"/>
+<circle cx="573.57" cy="414" r="5" fill="#B33343"/>
+<text x="779" y="420" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">27.581</text>
+<text x="912" y="420" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">4.292</text>
+<text x="1040" y="420" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">6.43×</text>
 <text x="34" y="459" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Numeric filter</text>
-<path d="M485 453H560.76" stroke="#B33343" stroke-width="10"/>
-<circle cx="560.76" cy="453" r="5" fill="#B33343"/>
-<text x="779" y="459" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">27.697</text>
-<text x="912" y="459" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">5.641</text>
-<text x="1040" y="459" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">4.91×</text>
+<path d="M485 453H559.53" stroke="#B33343" stroke-width="10"/>
+<circle cx="559.53" cy="453" r="5" fill="#B33343"/>
+<text x="779" y="459" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">27.515</text>
+<text x="912" y="459" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">5.750</text>
+<text x="1040" y="459" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">4.79×</text>
 <text x="34" y="498" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Text filter</text>
-<path d="M485 492H550.22" stroke="#B33343" stroke-width="10"/>
-<circle cx="550.22" cy="492" r="5" fill="#B33343"/>
-<text x="779" y="498" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">43.676</text>
-<text x="912" y="498" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">11.101</text>
-<text x="1040" y="498" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">3.93×</text>
+<path d="M485 492H549.41" stroke="#B33343" stroke-width="10"/>
+<circle cx="549.41" cy="492" r="5" fill="#B33343"/>
+<text x="779" y="498" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">43.142</text>
+<text x="912" y="498" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">11.151</text>
+<text x="1040" y="498" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">3.87×</text>
 <text x="34" y="537" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Secondary index</text>
-<path d="M485 531H530.46" stroke="#B33343" stroke-width="10"/>
-<circle cx="530.46" cy="531" r="5" fill="#B33343"/>
-<text x="779" y="537" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">5.761</text>
-<text x="912" y="537" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">2.217</text>
-<text x="1040" y="537" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">2.60×</text>
+<path d="M485 531H528.87" stroke="#B33343" stroke-width="10"/>
+<circle cx="528.87" cy="531" r="5" fill="#B33343"/>
+<text x="779" y="537" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">5.626</text>
+<text x="912" y="537" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">2.239</text>
+<text x="1040" y="537" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">2.51×</text>
 <text x="34" y="576" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Indexed update commit</text>
-<path d="M485 570H520.04" stroke="#B33343" stroke-width="10"/>
-<circle cx="520.04" cy="570" r="5" fill="#B33343"/>
-<text x="779" y="576" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.220</text>
+<path d="M485 570H520.64" stroke="#B33343" stroke-width="10"/>
+<circle cx="520.64" cy="570" r="5" fill="#B33343"/>
+<text x="779" y="576" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.223</text>
 <text x="912" y="576" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.105</text>
-<text x="1040" y="576" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">2.09×</text>
+<text x="1040" y="576" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">2.11×</text>
 <text x="34" y="615" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Inner join</text>
-<path d="M485 609H518.53" stroke="#B33343" stroke-width="10"/>
-<circle cx="518.53" cy="609" r="5" fill="#B33343"/>
-<text x="779" y="615" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.319</text>
-<text x="912" y="615" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.158</text>
-<text x="1040" y="615" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">2.02×</text>
+<path d="M485 609H520.54" stroke="#B33343" stroke-width="10"/>
+<circle cx="520.54" cy="609" r="5" fill="#B33343"/>
+<text x="779" y="615" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.325</text>
+<text x="912" y="615" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.154</text>
+<text x="1040" y="615" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">2.11×</text>
 <text x="34" y="654" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Bulk append</text>
-<path d="M485 648H516.67" stroke="#B33343" stroke-width="10"/>
-<circle cx="516.67" cy="648" r="5" fill="#B33343"/>
-<text x="779" y="654" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.682</text>
-<text x="912" y="654" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.351</text>
-<text x="1040" y="654" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.94×</text>
+<path d="M485 648H514.64" stroke="#B33343" stroke-width="10"/>
+<circle cx="514.64" cy="648" r="5" fill="#B33343"/>
+<text x="779" y="654" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.683</text>
+<text x="912" y="654" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.366</text>
+<text x="1040" y="654" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.86×</text>
 <text x="34" y="693" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Primary key ranges</text>
-<path d="M485 687H511.46" stroke="#B33343" stroke-width="10"/>
-<circle cx="511.46" cy="687" r="5" fill="#B33343"/>
-<text x="779" y="693" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.255</text>
-<text x="912" y="693" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.146</text>
-<text x="1040" y="693" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.74×</text>
+<path d="M485 687H513.12" stroke="#B33343" stroke-width="10"/>
+<circle cx="513.12" cy="687" r="5" fill="#B33343"/>
+<text x="779" y="693" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.259</text>
+<text x="912" y="693" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.143</text>
+<text x="1040" y="693" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.81×</text>
 <text x="34" y="732" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Key hits and misses</text>
-<path d="M485 726H500.67" stroke="#B33343" stroke-width="10"/>
-<circle cx="500.67" cy="726" r="5" fill="#B33343"/>
-<text x="779" y="732" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.442</text>
-<text x="912" y="732" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.318</text>
+<path d="M485 726H500.55" stroke="#B33343" stroke-width="10"/>
+<circle cx="500.55" cy="726" r="5" fill="#B33343"/>
+<text x="779" y="732" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.434</text>
+<text x="912" y="732" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.313</text>
 <text x="1040" y="732" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.39×</text>
 <text x="34" y="771" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Small commits</text>
-<path d="M485 765H500.41" stroke="#B33343" stroke-width="10"/>
-<circle cx="500.41" cy="765" r="5" fill="#B33343"/>
+<path d="M485 765H500.07" stroke="#B33343" stroke-width="10"/>
+<circle cx="500.07" cy="765" r="5" fill="#B33343"/>
 <text x="779" y="771" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.064</text>
 <text x="912" y="771" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.046</text>
-<text x="1040" y="771" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.38×</text>
+<text x="1040" y="771" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.37×</text>
 <text x="34" y="810" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Range delete commit</text>
-<path d="M485 804H494.66" stroke="#B33343" stroke-width="10"/>
-<circle cx="494.66" cy="804" r="5" fill="#B33343"/>
-<text x="779" y="810" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.150</text>
-<text x="912" y="810" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.122</text>
-<text x="1040" y="810" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.22×</text>
+<path d="M485 804H496.95" stroke="#B33343" stroke-width="10"/>
+<circle cx="496.95" cy="804" r="5" fill="#B33343"/>
+<text x="779" y="810" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.148</text>
+<text x="912" y="810" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.115</text>
+<text x="1040" y="810" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.29×</text>
 <text x="34" y="849" font-size="18" fill="#18293D" font-weight="400" text-anchor="start">Update and delete rollback</text>
-<path d="M485 843H493.25" stroke="#B33343" stroke-width="10"/>
-<circle cx="493.25" cy="843" r="5" fill="#B33343"/>
-<text x="779" y="849" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.061</text>
-<text x="912" y="849" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.051</text>
-<text x="1040" y="849" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.19×</text>
+<path d="M485 843H496.65" stroke="#B33343" stroke-width="10"/>
+<circle cx="496.65" cy="843" r="5" fill="#B33343"/>
+<text x="779" y="849" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.062</text>
+<text x="912" y="849" font-size="18" fill="#18293D" font-weight="400" text-anchor="end">0.049</text>
+<text x="1040" y="849" font-size="18" fill="#B33343" font-weight="600" text-anchor="end">1.28×</text>
 <text x="34" y="903" font-size="17" fill="#536679" font-weight="400" text-anchor="start">Ratio = SQLite time ÷ Blood time. Equal distances from 1× show reciprocal speed ratios.</text>
 </g></svg>

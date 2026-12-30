@@ -117,6 +117,9 @@ diff -u bench/results/progress.md build/progress.md
 git show c345393cc80eb8aed0829006d4041df0d9bc0d4b:bench/results/upstream-m4-pro.json > build/v030.json
 python3 bench/compare.py build/v030.json bench/results/upstream-m4-pro.json > build/from-v030.md
 diff -u bench/results/progress-from-v030.md build/from-v030.md
+git show 3b7ecb997e9d8f3831a9857fc19363c029cb16df:bench/results/upstream-m4-pro.json > build/v031.json
+python3 bench/compare.py build/v031.json bench/results/upstream-m4-pro.json > build/from-v031.md
+diff -u bench/results/progress-from-v031.md build/from-v031.md
 ```
 
 The script verifies both reports and requires clean Git revisions, matching Blood compiler metadata, SQLite binaries, environment, fixtures, SQL and checked results. Old and new runs were performed separately. The table includes both SQLite medians and the number of measured pairs favoring Blood in the new run. To compare the installed SQLite builds, substitute `apple` or `homebrew` for `upstream` in the first two commands. Their tables are [Apple](results/progress-apple.md) and [Homebrew](results/progress-homebrew.md).
@@ -128,7 +131,9 @@ Run these commands from a clean checkout after `make` and `make sqlite-reference
 ```sh
 ref=build/sqlite-3.55.0
 for mode in fullfsync fsync; do
-  python3 bench/fullsync.py --reference "$ref/sqlite3" --mode "$mode" \
+  python3 bench/fullsync.py --suite --mode "$mode" \
+    --reference "$ref/sqlite3" --sqlite-timer "$ref/sqlite_timer" \
+    --blood-compiler .local/toolchain/blood \
     --rows 1000 5000 20000 100000 --runs 10 --warmups 2 \
     --json "build/$mode.json" > "build/$mode.md"
 done
@@ -136,7 +141,20 @@ python3 bench/footprint.py --reference "$ref/sqlite3" --rows 100000 --runs 6 \
   --json build/footprint.json > build/footprint.md
 ```
 
-The two flush experiments repeat the 24 file modification cases, including rollback controls. The default comparison keeps both programs' normal settings. The [full-flush experiment](results/diagnostics/fullsync-m4-pro.md) adds `PRAGMA fullfsync=ON` to the SQLite CLI startup. The [ordinary fsync experiment](results/diagnostics/fsync-m4-pro.md) changes only Blood's flush option. See [flush policy](../docs/file-format.md#flush-policy) for the difference between these requests. Equal flush requests do not establish equal crash safety.
+Each flush experiment repeats the complete suite with fresh timings. The [full-flush experiment](results/diagnostics/fullsync-m4-pro.md) adds `-cmd 'PRAGMA fullfsync=ON;'` to each file-backed SQLite invocation, including reads. The CLI clock includes that startup work. The [ordinary fsync experiment](results/diagnostics/fsync-m4-pro.md) passes `--sync fsync` only to file-backed Blood invocations. The commands for in-memory databases stay unchanged. See [flush policy](../docs/file-format.md#flush-policy) for how the two commit protocols differ. Equal flush requests do not establish equal crash safety.
+
+The runner checks the effective SQLite pragma on a separate database before timing. The outer JSON records the exact file arguments. Its `benchmark` field contains the same verified format as a default run. To replay the SQL and state checks for a published experiment, extract that field and use the ordinary verifier.
+
+```sh
+for mode in fullsync fsync; do
+  python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["benchmark"],sys.stdout)' \
+    < "bench/results/diagnostics/$mode-m4-pro.json" > "build/$mode-replay.json"
+  python3 bench/verify.py "build/$mode-replay.json" --live --exact-fixtures \
+    --reference build/sqlite-3.55.0/sqlite3
+done
+```
+
+For a shorter run of just the file modifications and rollback controls, omit `--suite`, `--sqlite-timer` and `--blood-compiler`. That mode uses the original file-only report format.
 
 The [memory experiment](results/diagnostics/footprint-m4-pro.md) measures peak resident bytes for each CLI process via macOS `/usr/bin/time -l`. It repeats all 22 CLI workloads at a single size, including startup. Only the original process is metered. Preflight and file verification run separately. These samples and both flush experiments stay out of the main timing counts.
 

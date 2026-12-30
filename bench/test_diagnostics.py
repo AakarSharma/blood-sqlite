@@ -4,11 +4,11 @@ from itertools import permutations
 from pathlib import Path
 import unittest
 
+import compare
 import footprint
 import fullsync
 import run
-from verify import check_case, read_report, verify_report
-from workloads import create_database
+from verify import read_report, verify_report
 
 
 ROOT = Path(__file__).with_name("results")
@@ -20,57 +20,58 @@ class DiagnosticReports(unittest.TestCase):
         cls.main = read_report(ROOT / "upstream-m4-pro.json")
         verify_report(cls.main)
         cls.cli = cls.main["sections"][0]
-        cls.cases = {(c["name"], c["rows"]): c for c in cls.cli["cases"]}
         cls.fixture = {f["rows"]: f for f in cls.main["fixtures"]}
 
     def read_diagnostic(self, name, render):
         path = ROOT / "diagnostics" / f"{name}-m4-pro.json"
         report = read_report(path)
         self.assertEqual(report["payload_sha256"], run.payload_sha256(report))
+        self.assertEqual(render(report), path.with_suffix(".md").read_text(encoding="utf-8"))
+        return report
+
+    def test_published_flush_suites(self):
+        summary = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.check_commit_summary(summary, "upstream-m4-pro.md", self.main)
+        for name, mode in (("fullsync", "fullfsync"), ("fsync", "fsync")):
+            with self.subTest(mode=mode):
+                report = self.read_diagnostic(name, fullsync.markdown)
+                self.assertEqual(report["kind"], f"macos-{mode}-suite")
+                reference_args = ["-batch", "-bail", "-init", "/dev/null"]
+                if mode == "fullfsync":
+                    reference_args += ["-cmd", "PRAGMA fullfsync=ON;"]
+                blood_args = ["--sync", "fsync"] if mode == "fsync" else []
+                self.assertEqual(report["reference_file_arguments"], reference_args + ["data.sqlite"])
+                self.assertEqual(report["candidate_file_arguments"], blood_args + ["data.sqlite"])
+                suite = report["benchmark"]
+                self.assertEqual(suite["source"], self.main["source"])
+                self.assertNotEqual(suite["started_at_utc"], self.main["started_at_utc"])
+                cli, steady = suite["sections"]
+                self.assertEqual(cli["engines"][0]["source_id"], steady["engines"][0]["source_id"])
+                for original, repeat in compare.checked_sections(self.main, suite):
+                    self.assertEqual(original["engines"], repeat["engines"])
+                    for case, other in zip(original["cases"], repeat["cases"]):
+                        self.assertNotEqual(case["pairs"], other["pairs"])
+                self.check_commit_summary(summary, f"diagnostics/{name}-m4-pro.md", suite)
+
+    def check_commit_summary(self, summary, path, suite):
+        cases = [c for section in suite["sections"] for c in section["cases"]]
+        writes = [c for c in cases if c["database"] in ("fixture", "new") and c["actions"].get("commits")]
+        self.assertEqual((len(cases), len(writes)), (157, 20))
+        wins = [sum(c["reference_over_candidate"] > 1 for c in group) for group in (cases, writes)]
+        sample = next(c for c in writes if c["name"] == "File small commits" and c["rows"] == 100000)
+        times = [sample["timings"][e["label"]]["median_ns"] / 1e6 for e in suite["sections"][0]["engines"]]
+        self.assertIn(
+            f"({path}) | {wins[0]}/157 | {wins[1]}/20 | {times[0]:.3f} | {times[1]:.3f} |", summary
+        )
+
+    def test_published_peak_rss(self):
+        report = self.read_diagnostic("footprint", footprint.markdown)
+        self.assertEqual(report["kind"], "macos-cli-peak-rss")
         self.assertEqual(report["source"], self.main["source"])
         for key in ("os", "architecture"):
             self.assertEqual(report[key], self.main["environment"][key])
         for current, primary in zip((report["engines"][0], report["engines"][-1]), self.cli["engines"]):
             self.assertEqual(dict(current, label=primary["label"]), primary)
-        self.assertEqual(render(report), path.with_suffix(".md").read_text(encoding="utf-8"))
-        return report
-
-    def test_published_file_writes(self):
-        config = self.main["config"]
-        scripts = {n: create_database(n) for n in config["row_counts"]}
-        generated = fullsync.file_cases(scripts)
-        self.assertEqual(len(generated), 24)
-        for name, mode in (("fullsync", "fullfsync"), ("fsync", "fsync")):
-            with self.subTest(mode=mode):
-                report = self.read_diagnostic(name, fullsync.markdown)
-                self.assertEqual(report["kind"], f"macos-{mode}-file-writes")
-                settings = report["config"]
-                for key in ("workload_version", "row_counts", "warmup_pairs", "measurement_pairs"):
-                    self.assertEqual(settings[key], config[key])
-                self.assertEqual(settings["clock"], "perf_counter_ns")
-                reference_args = ["-batch", "-bail", "-init", "/dev/null"]
-                if mode == "fullfsync":
-                    reference_args += ["-cmd", "PRAGMA fullfsync=ON;"]
-                blood_args = ["--sync", "fsync"] if mode == "fsync" else []
-                self.assertEqual(settings["reference_arguments"], reference_args + ["data.sqlite"])
-                self.assertEqual(settings["candidate_arguments"], blood_args + ["data.sqlite"])
-                self.assertEqual([f["rows"] for f in report["fixtures"]], config["row_counts"])
-                for fixture in report["fixtures"]:
-                    original = self.fixture[fixture["rows"]]
-                    for key in ("sha256", "state", "settings"):
-                        self.assertEqual(fixture[key], original[key])
-                labels = [e["label"] for e in report["engines"]]
-                self.assertEqual(len(set(labels)), 2)
-                self.assertEqual(len(report["cases"]), len(generated))
-                for i, (item, case) in enumerate(zip(report["cases"], generated)):
-                    check_case(item, case, labels, config["warmup_pairs"], config["measurement_pairs"], i)
-                    original = self.cases[case.name, case.rows]
-                    for key in ("expected_stdout", "expected_write_state"):
-                        self.assertEqual(item[key], original[key])
-
-    def test_published_peak_rss(self):
-        report = self.read_diagnostic("footprint", footprint.markdown)
-        self.assertEqual(report["kind"], "macos-cli-peak-rss")
         self.assertEqual(report["rows"], 100000)
         self.assertEqual(report["workload_version"], self.main["config"]["workload_version"])
         self.assertEqual(report["fixture_sha256"], self.fixture[report["rows"]]["sha256"])
