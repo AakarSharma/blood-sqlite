@@ -1,0 +1,200 @@
+namespace bloodsql
+
+priv const SHELL_HELP: str = ".tables             List tables and views\n.schema [NAME]      Show stored definitions\n.indexes [TABLE]    List indexes\n.headers on|off     Show or hide column names\n.separator TEXT     Set the output separator\n.nullvalue TEXT     Set the display value for NULL\n.help               Show commands\n.quit               Exit and discard any open transaction\n"
+
+priv struct Shell {
+    priv db: Database,
+    priv flags: Options,
+    priv previous: Option<std.sys.Stat>,
+    priv input: str = "",
+    priv status: u8 = 0,
+    priv closed: bool = false,
+    priv terminal: bool,
+    priv quote: u8 = 0,
+    priv comment: bool = false,
+    priv complete: bool = false,
+    priv started: bool = false,
+}
+
+priv fn report_problem(mut shell: Shell, message: str) needs { std.sys.Stdio } {
+    shell.status = 1
+    std.sys.Stdio.eprintln("Error: $message")
+}
+
+priv fn list_objects(db: Database, command: str, arg: str) -> str fails { SqlError } {
+    let output = ""
+    let table = schema_table(db.catalog, "sqlite_schema")?
+    let names: Vec<str> = []
+    for row in table.rows {
+        let .Text(kind) = row.values[0] else { continue }
+        let .Text(name) = row.values[1] else { continue }
+        let .Text(owner) = row.values[2] else { continue }
+        if !arg.is_empty() && !same_name(arg, owner) && !(command == ".schema" && same_name(arg, name)) { continue }
+        if command == ".schema" {
+            if row.values[4] is .Text(sql) {
+                output.push(sql)
+                output.push(";\n")
+            }
+        } else if command == ".indexes" {
+            if kind == "index" { names.push(name.clone()) }
+        } else if kind != "index" && !name.starts_with("sqlite_") {
+            names.push(name.clone())
+        }
+    }
+    names.sort_unstable_by { a, b => a.cmp(b) }
+    for name in names {
+        output.push(name)
+        output.push("\n")
+    }
+    output
+}
+
+priv fn shell_command(mut shell: Shell, line: str) needs { std.sys.Stdio } fails { SqlError, std.sys.IoError } {
+    let pos: u64 = 0
+    while pos < line.len() && !std.text.is_ascii_space(line.byte(pos)) { pos += 1 }
+    let command = line[0..pos]
+    let arg = line[pos..].trim()
+    match command {
+        ".exit" | ".quit" if arg.is_empty() => shell.closed = true,
+        ".help" if arg.is_empty() => std.sys.Stdio.write_out(SHELL_HELP)?,
+        ".headers" if arg == "on" || arg == "off" => shell.flags.header = arg == "on",
+        ".separator" if !arg.is_empty() => shell.flags.separator = move arg,
+        ".nullvalue" => shell.flags.nullvalue = move arg,
+        ".tables" | ".schema" | ".indexes" => std.sys.Stdio.write_out(list_objects(shell.db, command, arg)?)?,
+        _ => fail error("unknown command or invalid arguments for $command. Use .help"),
+    }
+}
+
+priv fn run_input(mut shell: Shell) needs { std.sys.Stdio, std.sys.Fs } fails { SqlError, std.sys.IoError } {
+    let sql = std.mem.take(mut shell.input)
+    shell.started = false
+    shell.complete = false
+    let at: u64 = 0
+    while true {
+        let rows = try {
+            let .Some(stmt) = prepare_next(sql, mut at)? else { return }
+            shell.db.execute(stmt, [])?
+        } catch {
+            SqlError { message } => return report_problem(mut shell, message),
+        }
+        if shell.flags.path != ":memory:" && !shell.flags.readonly {
+            persist_changes(mut shell.db, shell.flags.path, mut shell.previous)?
+        }
+        let output: Vec<u8> = []
+        append_rows(mut output, rows, shell.flags)
+        if !output.is_empty() { std.sys.Stdio.write_out(output)? }
+    }
+}
+
+// A newline submits SQL only after the last unquoted semicolon. Keep lexical
+// state between lines so a pasted multi-line value is scanned once.
+priv fn scan_line(mut shell: Shell, line: str) {
+    let pos: u64 = 0
+    while pos < line.len() {
+        let c = line.byte(pos)
+        pos += 1
+        let next = sql_byte(line, pos)
+        if shell.comment {
+            if c == '*' && next == '/' {
+                pos += 1
+                shell.comment = false
+            }
+        } else if shell.quote != 0 {
+            if c == shell.quote {
+                if c != ']' && next == c { pos += 1 } else { shell.quote = 0 }
+            }
+        } else if c == '-' && next == '-' {
+            break
+        } else if c == '/' && next == '*' {
+            pos += 1
+            shell.comment = true
+        } else if !std.text.is_ascii_space(c) {
+            shell.started = true
+            shell.complete = c == ';'
+            if c == '\'' || c == '"' || c == '`' { shell.quote = c }
+            if c == '[' { shell.quote = ']' }
+        }
+    }
+}
+
+priv fn accept_line(mut shell: Shell, line: str) needs { std.sys.Stdio, std.sys.Fs } fails { SqlError, std.sys.IoError } {
+    if shell.input.is_empty() && line.trim().starts_with(".") {
+        shell_command(mut shell, line.trim()) catch {
+            SqlError { message } => report_problem(mut shell, message),
+            _ => ?,
+        }
+        return
+    }
+    scan_line(mut shell, line)
+    if shell.started || shell.comment {
+        shell.input.push(line)
+        shell.input.push("\n")
+    } else {
+        shell.input = ""
+    }
+    if shell.complete && !shell.comment && shell.quote == 0 { run_input(mut shell)? }
+}
+
+priv fn prompt(shell: Shell) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !shell.terminal || shell.closed { return }
+    let text = if shell.input.is_empty() { "blood> " } else { "   ... " }
+    std.sys.Stdio.write_err_bytes(text)?
+}
+
+priv fn interact(mut shell: Shell) -> u8 needs { std.sys.Fs, std.sys.Stdio }
+    fails { SqlError, std.sys.IoError, std.Malformed } {
+    let input = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    if shell.terminal { std.sys.Stdio.eprintln("Blood SQLite. End SQL with a semicolon. Use .help for commands.") }
+    prompt(shell)?
+    while !shell.closed {
+        input.clear()
+        if std.sys.Stdio.read_in(mut input)? == 0 {
+            if line.len() > 0 { accept_line(mut shell, line.to_str()?)? }
+            if !shell.closed && shell.started { run_input(mut shell)? }
+            break
+        }
+        for byte in input.view_of() {
+            if byte == '\n' {
+                accept_line(mut shell, line.to_str()?)?
+                line.clear()
+                if shell.closed { break }
+                prompt(shell)?
+            } else {
+                line.push_byte(byte)
+            }
+        }
+    }
+    if shell.terminal && !shell.db.savepoints.is_empty() {
+        std.sys.Stdio.eprintln("Discarded uncommitted changes.")
+    }
+    shell.status
+}
+
+priv fn open_shell(flags: Options, terminal: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio }
+    fails { SqlError, std.sys.IoError, std.Malformed } {
+    let previous: Option<std.sys.Stat> = .None
+    let db = Database.new()
+    if flags.wal is .Some(wal) {
+        db = open_wal_pair(flags.path, wal)?
+    } else if flags.path != ":memory:" {
+        previous = inspect_file(flags.path)?
+        if previous.is_some() {
+            let bytes = read_offline(flags.path, previous)?
+            db = Database.from_image(bytes.view_of())?
+        } else if flags.readonly {
+            fail error("cannot open missing database in readonly mode")
+        }
+    }
+    db.readonly = flags.readonly
+    let shell = Shell { flags: flags.clone(), db, previous, terminal }
+    interact(mut shell)?
+}
+
+priv fn run_shell(flags: Options, terminal: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio }
+    fails { SqlError, std.sys.IoError, std.Malformed } {
+    if flags.path == ":memory:" || flags.readonly { return open_shell(flags, terminal)? }
+    let .Some(lock) = std.sys.Fs.try_lock_path(flags.path)? else { fail error("database is locked") }
+    defer std.sys.Fs.Lock.release(move lock)
+    open_shell(flags, terminal)?
+}

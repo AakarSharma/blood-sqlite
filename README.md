@@ -61,6 +61,22 @@ Cocoa|0|0
 
 The bootstrap supports Apple Silicon on macOS 15+ with recent Xcode Command Line Tools, and Linux x86-64 or arm64 with glibc 2.27+ and Clang 16+. See the [Blood platform requirements](https://github.com/anomalyco/blood/tree/v0.0.28#get-started) for CPU details. With a compatible compiler already on PATH you can skip bootstrap. Set `BLOOD` to select a different compiler executable.
 
+### Explore from a terminal
+
+Run `./build/blood-sqlite` to open an in-memory shell. SQL can span lines. End a command with a semicolon. Commands that start with a dot take a line of their own.
+
+```text
+.headers on
+CREATE TABLE items(name TEXT, qty INT);
+INSERT INTO items VALUES ('tea', 3), ('coffee', 2);
+.tables
+.schema items
+SELECT name, qty FROM items ORDER BY qty DESC;
+.quit
+```
+
+Use `.help` for output settings and catalog commands. A failed SQL statement prints an error and leaves the session available. Leaving the shell discards any open transaction. A writable file session holds the Blood writer lock until exit. Keep SQLite and other applications away from that copy. Piped SQL runs in batch mode unless `--interactive` is set. Use `--batch` to suppress automatic shell entry on a terminal.
+
 ### Try a file round trip
 
 Use a fresh temporary directory so the demo cannot change an existing database.

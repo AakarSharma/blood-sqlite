@@ -1,9 +1,10 @@
 namespace bloodsql
 
-priv const USAGE: str = "Usage: blood-sqlite [--header] [--readonly [--wal-snapshot WAL_PATH]] [--separator TEXT] [--nullvalue TEXT] [DATABASE [SQL]]\n\nDATABASE defaults to :memory:. Supply SQL as an argument or on stdin.\nUse --readonly --wal-snapshot WAL_PATH MAIN_PATH only with an offline, matched pair.\nUse only offline copies of SQLite files. Writers replace the complete file on commit.\n"
+priv const USAGE: str = "Usage: blood-sqlite [--interactive | --batch] [--header] [--readonly [--wal-snapshot WAL_PATH]] [--separator TEXT] [--nullvalue TEXT] [DATABASE [SQL]]\n\nDATABASE defaults to :memory:. Supply SQL as an argument or on stdin. A terminal starts the interactive shell.\nUse --readonly --wal-snapshot WAL_PATH MAIN_PATH only with an offline, matched pair.\nUse only offline copies of SQLite files. Writers replace the complete file on commit.\n"
 
 priv struct Options {
     priv header: bool = false,
+    priv interactive: Option<bool> = .None,
     priv readonly: bool = false,
     priv wal: Option<str> = .None,
     priv separator: str = "|",
@@ -21,6 +22,8 @@ priv fn options(args: [str]) -> Options fails { SqlError } {
         i += 1
         if flag == "--" { break }
         match flag {
+            "--interactive" | "-interactive" => flags.interactive = .Some(true),
+            "--batch" | "-batch" => flags.interactive = .Some(false),
             "--header" | "-header" => flags.header = true,
             "--readonly" | "-readonly" => flags.readonly = true,
             "--wal-snapshot" => {
@@ -50,6 +53,9 @@ priv fn options(args: [str]) -> Options fails { SqlError } {
     if i < args.len() { fail error("too many arguments") }
     if flags.wal.is_some() && (!flags.readonly || flags.path == ":memory:" || flags.path.is_empty()) {
         fail error("--wal-snapshot requires --readonly and an offline main database path")
+    }
+    if flags.interactive is .Some(true) && (flags.sql.is_some() || !flags.setup.is_empty()) {
+        fail error("--interactive takes SQL on stdin and cannot be used with --bench")
     }
     if !flags.setup.is_empty() && flags.path != ":memory:" { fail error("--bench requires :memory:") }
     flags
@@ -122,6 +128,9 @@ priv fn cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Cloc
     let out: Vec<u8> = []
     let status: u8 = try {
         let flags = options(args)?
+        let terminal = flags.sql.is_none() && flags.setup.is_empty() && std.sys.Stdio.is_tty(0)
+        let interactive = if flags.interactive is .Some(enabled) { enabled } else { terminal }
+        if interactive { return run_shell(flags, terminal)? }
         let sql = if flags.sql is .Some(s) { s.clone() } else { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()? }
         run_cli(flags, sql, mut out)?
         0
