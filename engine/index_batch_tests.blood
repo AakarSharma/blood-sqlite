@@ -30,3 +30,23 @@ test "bulk insert abort restores every paused index in its original position" {
     assert batch(mut db, "SELECT id FROM t WHERE v>=-2 ORDER BY id")?.data == [[.Int(-1)], [.Int(35)]]
     assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
 }
+
+test "batch reindexing preserves uniqueness, result order and savepoint rollback" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY,k UNIQUE,v TEXT,n INT);
+        CREATE INDEX a ON t(v,n); CREATE INDEX b ON t(n); CREATE INDEX c ON t(v);
+        WITH RECURSIVE i(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM i WHERE n<80)
+        INSERT INTO t SELECT n,n,'first',n FROM i; BEGIN;
+        UPDATE t SET n=n*2 WHERE id<=60; SAVEPOINT s;
+        UPDATE t SET v='next',n=99 WHERE id BETWEEN 5 AND 44;")?
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    assert batch(mut db, "SELECT count(*) FROM t WHERE n=99")?.data == [[.Int(40)]]
+    assert (try batch(mut db, "UPDATE t SET k=1,n=71")).is_err()
+    assert batch(mut db, "SELECT count(*) FROM t WHERE v='next'")?.data == [[.Int(40)]]
+    let _ = batch(mut db, "DELETE FROM t WHERE v='next'; ROLLBACK TO s")?
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    assert batch(mut db, "SELECT id FROM t WHERE n=64 ORDER BY id")?.data == [[.Int(32)], [.Int(64)]]
+    let _ = batch(mut db, "ROLLBACK")?
+    assert batch(mut db, "SELECT id FROM t WHERE n=64 ORDER BY id")?.data == [[.Int(64)]]
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+}

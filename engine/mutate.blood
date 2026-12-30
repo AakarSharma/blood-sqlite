@@ -42,6 +42,7 @@ priv fn take_row(mut t: Relation, key: i64) -> storage.Row {
 }
 
 priv fn reverse_edits(mut t: Relation, mut undo: Vec<Undo>) {
+    if !undo.is_empty() && undo[0] is .Replaced(_, _) { refresh_secondary(mut t, undo, true) }
     while undo.try_pop() is .Some(change) {
         match move change {
             .Inserted(key) => { let _ = take_row(mut t, key) },
@@ -335,17 +336,20 @@ priv fn perform_update(mut catalog: Catalog, exprs: [Expr], params: [Value], mut
         result = returning_rows(t, update.returning, params, stats, move batch)?
     }
     let n = changes.len().to_i64()
-    let indexed = assignments.any { a =>
-        a.column == t.rowid_column || t.indexes.any({ idx => idx.columns.contains(a.column) })
+    let incremental = assignments.any { a =>
+        a.column == t.rowid_column || t.indexes.any({ idx =>
+            (idx.unique || n < 16) && idx.columns.contains(a.column)
+        })
     }
-    let undo: Vec<Undo> = []
-    if indexed {
+    let undo: Vec<Undo> = Vec.with_capacity(changes.len())
+    if incremental {
         undo = modify_keys(mut catalog.tables[at], move changes)?
     } else {
         for patch in move changes {
             let old = std.mem.replace(mut catalog.tables[at].rows[patch.position], move patch.next)
             undo.push(.Replaced(patch.position, move old))
         }
+        if n >= 16 { refresh_secondary(mut catalog.tables[at], undo, false) }
     }
     stats.changed = n
     stats.total += n

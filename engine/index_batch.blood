@@ -57,3 +57,23 @@ priv fn resume_indexes(mut t: Relation, mut paused: Vec<PausedIndex>, changes: [
         insert_ordered(mut t.indexes, entry.position, move entry.index)
     }
 }
+
+priv fn refresh_secondary(mut t: Relation, changes: [Undo], rollback: bool) {
+    for i in 0..t.indexes.len() {
+        let idx = t.indexes[i]
+        if idx.unique { continue }
+        let removed = Set.new<i64>()
+        let records: Vec<Vec<Value>> = []
+        for change in changes {
+            let .Replaced(pos, prior) = change else { continue }
+            let next = t.rows[pos]
+            if idx.columns.all({ c => prior.values[c] == next.values[c] }) { continue }
+            let _ = removed.insert(prior.rowid)
+            if rollback { records.push(index_record(idx.columns, prior)) }
+            else { records.push(index_record(idx.columns, next)) }
+        }
+        if records.is_empty() { continue }
+        t.indexes[i].entries.retain { entry => !removed.contains(record_rowid(entry)) }
+        merge_records(mut t.indexes[i], move records)
+    }
+}
