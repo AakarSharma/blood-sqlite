@@ -3,12 +3,15 @@ PYTHON ?= python3
 BINARY := build/blood-sqlite
 SOURCES := $(wildcard *.blood engine/*.blood storage/*.blood examples/*.blood) package.lock
 
-.PHONY: all bootstrap check test unit integration bench bench-quick sanitize clean
+.PHONY: all bootstrap sqlite-reference check test unit integration bench bench-quick sanitize clean
 
 all: $(BINARY)
 
 bootstrap:
 	./scripts/bootstrap.sh
+
+sqlite-reference:
+	$(PYTHON) scripts/build_sqlite.py
 
 $(BINARY): $(SOURCES)
 	mkdir -p build

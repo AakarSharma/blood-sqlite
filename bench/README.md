@@ -16,6 +16,21 @@ Workload version 2 is the default. It runs 21 CLI cases and 18 in-memory cases p
 
 The Markdown table goes to stdout and progress goes to stderr. `--json` writes the raw data to a new file after all checks and measured runs pass. The runner generates temporary databases and fixtures locally and removes them on exit.
 
+## Build a pinned SQLite reference
+
+To compare against an upstream release independently of installed SQLite libraries, run the following commands after building Blood.
+
+```sh
+make sqlite-reference
+ref=build/sqlite-3.55.0
+python3 bench/run.py --reference "$ref/sqlite3" --sqlite-timer "$ref/sqlite_timer" \
+  --rows 1000 5000 20000 100000 --runs 10 --warmups 2 \
+  --blood-compiler .local/toolchain/blood --json build/upstream.json > build/upstream.md
+python3 bench/verify.py build/upstream.json --live --reference "$ref/sqlite3" --exact-fixtures
+```
+
+[The build script](../scripts/build_sqlite.py) verifies the published SHA3-256 of the [SQLite amalgamation](https://www.sqlite.org/download.html) before compiling anything. The CLI and timing adapter link the same local SQLite object file. The shell and SQLite core use `-O3 -DNDEBUG`. Only the timer code uses `-O2`. Set `CC` to choose the C compiler. The downloaded C source is used only for the reference build. It does not enter the Blood executable.
+
 ## Timed scopes
 
 **CLI wall time** starts immediately before the runner launches each process and ends after it captures output and the process exits. It includes startup, SQL input, file opening, database work and output through the pipes. The constant query provides a startup baseline. A separate file reopen with one key hit shows the cost of opening a populated file for a single query. Repeated file queries run in one open connection. Fixture creation, copies, database verification and result comparison run outside the clock.

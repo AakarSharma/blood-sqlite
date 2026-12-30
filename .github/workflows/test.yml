@@ -25,3 +25,10 @@ jobs:
         run: make test
       - name: Check both benchmark paths
         run: python3 bench/run.py --quick --rows 128 --runs 2 --warmups 1
+      - name: Compare against pinned upstream SQLite
+        run: |
+          make sqlite-reference
+          ref="$PWD/build/sqlite-3.55.0"
+          PATH="$ref:$PATH" make integration
+          python3 bench/run.py --quick --rows 128 --runs 2 --warmups 1 \
+            --reference "$ref/sqlite3" --sqlite-timer "$ref/sqlite_timer"
