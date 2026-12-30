@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import unittest
+import warnings
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +55,33 @@ def query_results(executable, queries):
 
 @unittest.skipUnless(SQLITE, "requires the SQLite CLI")
 class WindowTests(unittest.TestCase):
+    def check_filtered_frames(self, queries, reference, observed):
+        marker = "sum(x) FILTER (WHERE id%2=1)"
+        frame = "ROWS BETWEEN 2 FOLLOWING AND UNBOUNDED FOLLOWING"
+        tests = [i for i, query in enumerate(queries) if marker in query and frame in query]
+        equivalents = [
+            queries[i].replace(marker, "sum(CASE WHEN id%2=1 THEN x END)") for i in tests
+        ]
+        expected = query_results(SQLITE, equivalents)
+        self.assertEqual(expected, query_results(BLOOD, equivalents))
+        discrepancies = set()
+        for j, index in enumerate(tests):
+            for row in range(9):
+                direct = index * 9 + row
+                via_case = expected[j * 9 + row]
+                self.assertEqual(observed[direct], via_case, queries[index])
+                if reference[direct] != via_case:
+                    discrepancies.add(direct)
+        if discrepancies:
+            version = query_results(SQLITE, ["SELECT sqlite_version();"])[0]
+            self.assertEqual((version, len(discrepancies)), ("3.55.0", 21))
+            warnings.warn(
+                "SQLite 3.55.0 FILTER and CASE disagree on 21 following-frame rows. "
+                "Blood matches CASE on each. See docs/windows.md.",
+                stacklevel=2,
+            )
+        return discrepancies
+
     def test_window_matrix(self):
         queries = [
             f"SELECT id, {fn} OVER ({part} {order} {frame}) FROM t ORDER BY id;"
@@ -63,8 +91,9 @@ class WindowTests(unittest.TestCase):
         observed = query_results(BLOOD, queries)
         self.assertEqual(len(expected), len(queries) * 9)
         self.assertEqual(len(expected), len(observed))
+        disputed = self.check_filtered_frames(queries, expected, observed)
         for i, (native, candidate) in enumerate(zip(expected, observed)):
-            if native == candidate:
+            if native == candidate or i in disputed:
                 continue
             query = queries[i // 9]
             if query.startswith(("SELECT id, percent_rank(", "SELECT id, cume_dist(", "SELECT id, avg(")):
