@@ -1,0 +1,21 @@
+namespace bloodsql
+
+test "specialized calls preserve subtype, missing paths, and dynamically typed arguments" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE x(doc, stamp); INSERT INTO x VALUES ('{\"obj\":[4]}',0),('{}',-1),(NULL,'abc')")?
+    let rows = batch(mut db, "SELECT json_array(json_extract(doc,'$$.obj')), json_extract(doc,'$$.obj[0]'), date(stamp,'UnixEpoch') FROM x")?
+    assert rows.data == [
+        [.Text("[[4]]"),.Int(4),.Text("1970-01-01")],
+        [.Text("[null]"),.Null,.Text("1969-12-31")],
+        [.Text("[null]"),.Null,.Null],
+    ]
+    assert (try batch(mut db, "SELECT json_extract(NULL,'$$[bad')")) is .Ok(_)
+    assert (try batch(mut db, "SELECT json_extract('{}','$$..a')")) is .Err(_)
+}
+
+test "concatenation handles nested conversion and keeps evaluating past null" {
+    let db = Database.new()
+    let rows = batch(mut db, "SELECT -9223372036854775808 || (' ' || 2.5 || x'61') || '🌍', 3 || NULL || 4")?
+    assert rows.data == [[.Text("-9223372036854775808 2.5a🌍"),.Null]]
+    assert (try batch(mut db, "SELECT NULL || 4 || abs(-9223372036854775808)")) is .Err(_)
+}

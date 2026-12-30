@@ -106,7 +106,15 @@ priv fn evaluate(p: Program, frame: Frame, id: u64) -> Value fails { SqlError } 
         .Cast(a, _) => cast_value(evaluate(p, frame, a)?, slot.affinity),
         .In(a, ids) => in_list(p, frame, a, ids)?,
         .Case(base, pairs, other) => case_value(p, frame, base, pairs, other)?,
+        .Call(call) if slot.scalar < p.specialized.len() => match p.specialized[slot.scalar] {
+            .UnixDate => sql_date_unixepoch(evaluate(p, frame, call.args[0])?)?,
+            .Extract(path) => extract_value(p, frame, call.args[0], path)?.value,
+        },
         .Call(call) => call_value(p, frame, call.name, call.args)?,
+        .Binary("||", _, _) => {
+            let text = ""
+            if append_operand(p, frame, id, mut text)? { .Text(move text) } else { .Null }
+        },
         .Binary(op, a, b) => {
             let x = evaluate(p, frame, a)?
             if op == "and" && !(x is .Null) && !truth(x) { return .Int(0) }

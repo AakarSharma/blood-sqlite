@@ -1,0 +1,39 @@
+namespace bloodsql
+
+priv enum ScalarPlan { UnixDate, Extract(CompiledJsonPath) }
+
+priv fn specialize_call(mut p: Program, call: SqlCall) -> u64 {
+    if call.args.len() != 2 { return NONE }
+    let .Literal(.Text(argument)) = p.exprs[call.args[1]] else { return NONE }
+    if call.name == "date" && date_modifier_is(argument, "unixepoch") {
+        p.specialized.push(.UnixDate)
+    } else if call.name == "json_extract" && compile_json_path(argument) is .Some(path) {
+        p.specialized.push(.Extract(move path))
+    } else { return NONE }
+    p.specialized.len() - 1
+}
+
+priv fn extract_value(p: Program, frame: Frame, arg: u64, path: CompiledJsonPath) -> JsonResult fails { SqlError } {
+    if operand(p, frame, arg) is .Some(input) { return json_extract_compiled(input, path)? }
+    json_extract_compiled(evaluate(p, frame, arg)?, path)?
+}
+
+priv fn concat_part(mut text: str, v: Value) -> bool {
+    match v {
+        .Null => return false,
+        .Text(s) => text.push(s),
+        .Int(n) => std.text.push_i64(mut text, n),
+        _ => text.push(v.to_text()),
+    }
+    true
+}
+
+priv fn append_operand(p: Program, frame: Frame, id: u64, mut text: str) -> bool fails { SqlError } {
+    if p.exprs[id] is .Binary("||", a, b) {
+        let left = append_operand(p, frame, a, mut text)?
+        let right = append_operand(p, frame, b, mut text)?
+        return left && right
+    }
+    if operand(p, frame, id) is .Some(v) { return concat_part(mut text, v) }
+    concat_part(mut text, evaluate(p, frame, id)?)
+}

@@ -6,9 +6,10 @@ namespace bloodsql
     priv alias: u64 = NONE,
     priv aggregate: u64 = NONE,
     priv window: u64 = NONE,
+    priv inputs: u64 = 0,
+    priv scalar: u64 = NONE,
     priv windowed: bool = false,
     priv affinity: Affinity = .None,
-    priv inputs: u64 = 0,
     priv grouped: bool = false,
 }
 
@@ -28,6 +29,7 @@ priv struct Program {
     priv counters: Counters,
     priv sources: Vec<u64> = [],
     priv slots: Vec<Slot> = [],
+    priv specialized: Vec<ScalarPlan> = [],
     priv aggregates: Vec<u64> = [],
     priv windows: Vec<u64> = [],
 }
@@ -207,6 +209,7 @@ priv fn bind_program(tables: [Relation], exprs: [Expr], params: [Value], counter
         }
         if slot.aggregate != NONE { p.aggregates.push(i) }
         if slot.window != NONE { p.windows.push(i) }
+        if exprs[i] is .Call(call) { slot.scalar = specialize_call(mut p, call) }
         p.slots.push(slot)
     }
     p

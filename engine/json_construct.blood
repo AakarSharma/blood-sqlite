@@ -67,6 +67,10 @@ priv fn json_argument(p: Program, frame: Frame, id: u64) -> JsonResult fails { S
     let raw = false
     if p.exprs[id] is .Call(call) {
         if call.name == "json_extract" {
+            let plan = p.slots[id].scalar
+            if plan < p.specialized.len() && p.specialized[plan] is .Extract(path) {
+                return extract_value(p, frame, call.args[0], path)?
+            }
             let values: Vec<Value> = Vec.with_capacity(call.args.len())
             for arg in call.args { values.push(evaluate(p, frame, arg)?) }
             return json_extract(values)?
