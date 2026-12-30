@@ -12,10 +12,10 @@ priv fn prepare_position_file() needs { std.sys.Fs } fails { SqlError, std.sys.I
         Options {}, mut output)?
 }
 
-priv fn assert_position_failure(expected: str, sql: str = POSITION_SELECT) needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
+priv fn assert_position_failure(expected: str, sql: str = POSITION_SELECT, readonly: bool = true) needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
     let output: Vec<u8> = []
     let rejected = try {
-        run_file(POSITION_PATH, sql, Options { readonly: true }, mut output)?
+        run_file(POSITION_PATH, sql, Options { readonly }, mut output)?
         false
     } catch {
         SqlError { message } => message.starts_with(expected),
@@ -67,6 +67,40 @@ test "positioned reads stage rows before verifying file state" {
         provide { PositionLateSidecar } { assert_position_failure("refusing database with SQLite sidecar")? }
         std.sys.Fs.remove("/positioned.db-wal")?
         provide { PositionReplaced } { assert_position_failure("database changed")? }
+    }
+}
+
+priv layer PositionPagesOnly: std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        if len >= std.sys.Fs.stat_fd(fd)?.len { fail std.sys.io_of(std.os.EIO, POSITION_PATH) }
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+
+    fn write(path: str, _bytes: Vec<u8>) fails { std.sys.IoError } {
+        fail std.sys.IoError { kind: .Denied, path: path.clone() }
+    }
+    ..
+}
+
+test "positioned reads isolate rolled-back edits and preserve earlier commits" {
+    provide { std.sys.MemFs } {
+        prepare_position_file()?
+        let original = std.sys.Fs.read(POSITION_PATH)?
+        let sql = "BEGIN; UPDATE events SET label='temporary' WHERE id=7; $POSITION_SELECT ROLLBACK; $POSITION_SELECT"
+        let out: Vec<u8> = []
+        provide { PositionPagesOnly } {
+            run_file(POSITION_PATH, sql, Options {}, mut out)?
+        }
+        assert out == b"temporary\noriginal\n"
+        provide { PositionShortRead } {
+            assert_position_failure("Short read", sql, false)?
+        }
+        assert std.sys.Fs.read(POSITION_PATH)? == original
+
+        out.clear()
+        run_file(POSITION_PATH, "BEGIN; UPDATE events SET label='saved' WHERE id=7; COMMIT; $sql", Options {}, mut out)?
+        run_file(POSITION_PATH, POSITION_SELECT, Options { readonly: true }, mut out)?
+        assert out == b"temporary\nsaved\nsaved\n"
     }
 }
 
