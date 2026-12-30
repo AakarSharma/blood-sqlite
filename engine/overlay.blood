@@ -117,3 +117,59 @@ priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes }
     let db = Database { catalog: restore_catalog(move loaded.image)? }
     .Some(EditBatch { statements: move statements, db: move db, base: move loaded.base })
 }
+
+// Simulate the same transaction boundaries as execution. Even a write that
+// might affect zero rows must be considered dirty until a rollback undoes it.
+priv fn transient_batch(sql: str) -> Vec<Prepared> fails { SqlError } {
+    let state = Database.new()
+    let batch: Vec<Prepared> = []
+    let offset: u64 = 0
+    let changes = false
+    while prepare_next(sql, mut offset)? is .Some(stmt) {
+        if stmt.statement.explain || stmt.statement.params != 0 { return [] }
+        match stmt.statement.kind {
+            .Transaction(action, name) => transaction(mut state, action, name)?,
+            .Select(_) => {},
+            .Insert(_) | .Update(_) | .Delete(_) => {
+                changes = true
+                state.dirty = true
+            },
+            _ => return [],
+        }
+        if state.dirty && state.savepoints.is_empty() { return [] }
+        batch.push(move stmt)
+    }
+    if changes { move batch } else { [] }
+}
+
+priv fn load_transient(snapshot: storage.Snapshot, mut catalog: Catalog, batch: [Prepared])
+    -> bool needs { storage.PageRead } fails { SqlError } {
+    if (try storage.check_writable(catalog.format)).is_err() { return false }
+    let .Some(plans) = storage_plans(catalog, false) else { return false }
+    for prepared in batch {
+        let stmt = prepared.statement
+        if stmt.kind is .Select(q) && q.sources.is_empty() && q.ctes.is_empty() &&
+            q.derived.is_empty() && q.compounds.is_empty() && q.subqueries.is_empty() { continue }
+        if !(plan_edit(catalog.tables, stmt, mut plans) ?? false) { return false }
+    }
+    if snapshot.reserved_bytes_used()? { return false }
+    let i: u64 = 0
+    for plan in move plans {
+        if plan.ranges.len() > storage.MAX_EDIT_ROWS { return false }
+        let request = Request { index: .Some(NONE), rows: move plan.ranges }
+        read_relation(snapshot, mut catalog.tables[i], move request)?
+        i += 1
+    }
+    true
+}
+
+// The partial database stays local. This function has no filesystem effect.
+priv fn execute_transient(move catalog: Catalog, move batch: Vec<Prepared>, flags: Options, mut output: Vec<u8>)
+    fails { SqlError } {
+    let db = Database { catalog: move catalog }
+    for stmt in move batch {
+        let rows = execute_once(mut db, move stmt)?
+        if db.dirty && db.savepoints.is_empty() { fail error("unexpected commit in transient batch") }
+        append_rows(mut output, rows, flags)
+    }
+}

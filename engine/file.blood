@@ -54,7 +54,13 @@ priv fn positioned_read(path: str, previous: std.sys.Stat, sql: str, mut stateme
     if previous.len < 100 { return false }
     let offset: u64 = 0
     let .Some(first) = prepare_next(sql, mut offset) ?? .None else { return false }
-    if !(first.statement.kind is .Select(_)) || first.statement.params != 0 { return false }
+    if first.statement.params != 0 { return false }
+    let trial: Vec<Prepared> = []
+    if !(first.statement.kind is .Select(_)) {
+        if flags.readonly || sql.len() > previous.len || !(first.statement.kind is .Transaction(_, _)) { return false }
+        trial = transient_batch(sql) ?? []
+        if trial.is_empty() { return false }
+    }
     if previous.len > MAX_FILE_BYTES { fail error("database exceeds the 1 GiB file limit") }
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move fd)
@@ -68,7 +74,16 @@ priv fn positioned_read(path: str, previous: std.sys.Stat, sql: str, mut stateme
     let projected = simple_read(first.statement) && provide { storage.PageRead.File(fd) } {
         project_selected(snapshot, mut catalog, first.statement, sql, offset, flags, mut staged)?
     }
-    if !projected { statements = read_batch(sql, offset, [move first]) ?? [] }
+    if !projected && trial.is_empty() {
+        statements = read_batch(sql, offset, [move first]) ?? []
+        if statements.is_empty() && !flags.readonly && sql.len() <= previous.len { trial = transient_batch(sql) ?? [] }
+    }
+    if !trial.is_empty() {
+        let loaded = provide { storage.PageRead.File(fd) } {
+            load_transient(snapshot, mut catalog, trial)?
+        }
+        if !loaded { return false }
+    }
     let bounded = !statements.is_empty() && statements.all({ stmt => simple_read(stmt.statement) })
     let columns = !statements.is_empty() && statements.all({ stmt => !stmt.statement.explain && stmt.statement.kind is .Select(q) &&
         q.sources.len() == 1 && q.compounds.is_empty() && q.subqueries.is_empty() })
@@ -78,6 +93,10 @@ priv fn positioned_read(path: str, previous: std.sys.Stat, sql: str, mut stateme
     })
     if std.sys.Fs.stat_fd(fd)? != previous || inspect_file(path)? != .Some(previous) {
         fail error("database changed while reading")
+    }
+    if !trial.is_empty() {
+        execute_transient(move catalog, move trial, flags, mut output)?
+        return true
     }
     if selected {
         execute_read(move catalog, statements, flags, mut output)?

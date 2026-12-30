@@ -41,17 +41,31 @@ pub fn Snapshot.open_header(data: [u8], file_len: u64) -> Snapshot fails { blood
     Snapshot { data, file_len, page_size: size, usable, pages }
 }
 
-priv fn has_reserved_data(file: Snapshot) -> bool {
-    for byte in file.data[72..92] {
-        if byte != 0 { return true }
-    }
-    if file.page_size == file.usable { return false }
+priv fn page_reserves_used(file: Snapshot, pages: [u8]) -> bool {
     let pos = file.usable
-    while pos < file.data.len() {
-        for byte in file.data[pos..pos + file.page_size - file.usable] {
+    while pos < pages.len() {
+        for byte in pages[pos..pos + file.page_size - file.usable] {
             if byte != 0 { return true }
         }
         pos += file.page_size
+    }
+    false
+}
+
+/// Examine the header and every page tail, including pages outside a range scan.
+pub fn Snapshot.reserved_bytes_used(file: Snapshot) -> bool needs { PageRead } fails { bloodsql.SqlError } {
+    if file.data[72..92].any({ b => b != 0 }) { return true }
+    if file.page_size == file.usable { return false }
+    if file.data.len() == file.file_len { return page_reserves_used(file, file.data) }
+    // Page sizes are powers of two, so each read covers whole pages.
+    let block_size = std.num.max(file.page_size, 16384)
+    let offset: u64 = 0
+    while offset < file.file_len {
+        let len = std.num.min(block_size, file.file_len - offset)
+        let block = PageRead.fetch(offset, len)?
+        if block.len() != len { fail bloodsql.error("Short read of SQLite page reserves at $offset") }
+        if page_reserves_used(file, block.view_of()) { return true }
+        offset += len
     }
     false
 }
@@ -537,7 +551,7 @@ priv fn read_image_from(
     claim_reserved_pages(file, mut seen)?
     claim_freelist(file, mut seen)?
     let image = read_directory(file, mut seen)?
-    image.format.extension_data = !complete || has_reserved_data(file)
+    image.format.extension_data = !complete || file.reserved_bytes_used()?
     let base: Vec<Backing> = []
     let columns: Vec<Columns> = []
     let project = !plans.is_empty()
