@@ -50,9 +50,11 @@ priv fn vector_walk(p: Program, q: Select, plan: Plan, mut state: Pipeline) fail
     let .Some(data) = p.vectors else { fail error("missing source columns") }
     let predicate = ScanFilter {}
     let fast = compile_filter(p, q.filter, mut predicate) && fits_vectors(data, predicate)
-    if fast && plan.grouped && plan.groups.is_empty() && scan_measures(p) is .Some(measures) {
+    if fast && plan.grouped && plan.groups.len() <= 1 && scan_measures(p) is .Some(measures) {
         let span = ScanRange { start: 0, end: data.rowids.len() }
-        if reduce_column(p, p.tables[p.sources[0]], span, predicate, measures, mut state.groups) { return }
+        if plan.groups.is_empty() {
+            if reduce_column(p, p.tables[p.sources[0]], span, predicate, measures, mut state.groups) { return }
+        } else if reduce_groups(p, plan.groups[0], span, predicate, measures, mut state.groups)? { return }
     }
     let positions: Vec<u64> = [NONE]
     let group_by = if plan.groups.is_empty() { NONE } else { plan.groups[0] }

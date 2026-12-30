@@ -1,0 +1,115 @@
+namespace bloodsql
+
+@derive(Copy)
+priv enum IntegerGroup { Column(u64), UnixDay(u64) }
+
+priv fn integer_group(p: Program, id: u64) -> Option<IntegerGroup> {
+    let expr = if p.slots[id].alias == NONE { id } else { p.slots[id].alias }
+    let slot = p.slots[expr]
+    if slot.source == 0 { return .Some(.Column(slot.column)) }
+    if slot.scalar < p.specialized.len() && p.specialized[slot.scalar] is .UnixDate &&
+        p.exprs[expr] is .Call(call) {
+        return .Some(.UnixDay(call.args[0]))
+    }
+    .None
+}
+
+@derive(Copy)
+priv struct IntegerBucket {
+    priv key: i64,
+    priv stats: ColumnStats,
+}
+
+priv struct IntegerGroups {
+    priv buckets: Vec<IntegerBucket> = [],
+    priv slots: Vec<u64> = Vec.filled(256, NONE),
+    priv collisions: Map<i64, u64> = Map.new(),
+}
+
+// A small direct table covers dense keys. Always check the full signed key
+// and keep colliding groups in the map, independent of cardinality.
+@inline(always)
+priv fn group_bucket(mut index: IntegerGroups, key: i64, pos: u64) -> u64 {
+    let next = index.buckets.len()
+    if next > 0 && index.buckets[next - 1].key == key { return next - 1 }
+    let slot = key.to_u64() & (index.slots.len() - 1)
+    let found = index.slots[slot]
+    if found == NONE {
+        index.slots[slot] = next
+    } else {
+        if index.buckets[found].key == key { return found }
+        if index.collisions.lookup(key) is .Some(i) { return i }
+        index.collisions.insert(key, next)
+    }
+    index.buckets.push(IntegerBucket { key, stats: ColumnStats { first: pos } })
+    next
+}
+
+@inline(always)
+priv fn group_number(p: Program, pos: u64, column: u64) -> Option<i64> {
+    if p.vectors is .Some(data) {
+        if column == NONE { return .Some(data.rowids[pos]) }
+        if data.integers[column].is_empty() { return .None }
+        return .Some(data.integers[column][pos])
+    }
+    let row = p.tables[p.sources[0]].rows[pos]
+    if column == NONE { return .Some(row.rowid) }
+    if row.values[column] is .Int(n) { return .Some(n) }
+    .None
+}
+
+// Keep the tentative groups local. A mixed type or arithmetic overflow must
+// restart from the original scan with the ordinary SQL accumulators.
+priv fn reduce_groups(p: Program, id: u64, span: ScanRange, predicate: ScanFilter, measures: [Measure],
+                      mut groups: Groups) -> bool fails { SqlError } {
+    let .Some(by) = integer_group(p, id) else { return false }
+    let .Some(spec) = column_reduction(p, measures) else { return false }
+    let filtered = !predicate.ranges.is_empty() || !predicate.prefixes.is_empty()
+    let positions: Vec<u64> = [NONE]
+    let index = IntegerGroups {}
+    for pos in span.start..span.end {
+        if filtered {
+            let accepted = if p.vectors is .Some(data) {
+                vector_accepts(data, predicate, pos)
+            } else {
+                let .Some(matched) = scan_accepts(predicate, p.tables[p.sources[0]].rows[pos]) else { return false }
+                matched
+            }
+            if !accepted { continue }
+        }
+        positions[0] = pos
+        let frame = Frame { positions, totals: [] }
+        let key = match by {
+            .Column(column) => {
+                let .Some(n) = group_number(p, pos, column) else { return false }
+                n
+            },
+            .UnixDay(arg) => {
+                let .Int(seconds) = evaluate(p, frame, arg)? else { return false }
+                let .Some(day) = unix_day(seconds) else { return false }
+                day
+            },
+        }
+        let i = group_bucket(mut index, key, pos)
+        if spec.filter is .Some(column) {
+            let .Some(n) = group_number(p, pos, column) else { return false }
+            if n == 0 { continue }
+        }
+        index.buckets[i].stats.rows += 1
+        if !spec.has_column { continue }
+        let .Some(n) = group_number(p, pos, spec.column) else {
+            if read_column(p, frame, 0, spec.column) is .Null { continue }
+            return false
+        }
+        if !add_stat(mut index.buckets[i].stats, pos, n, spec) { return false }
+    }
+    groups.items.reserve(index.buckets.len())
+    for bucket in index.buckets {
+        let key = match by {
+            .Column(_) => Value.Int(bucket.key),
+            .UnixDay(_) => Value.Text(date_format_day(date_civil_from_day(bucket.key))),
+        }
+        emit_stats(p, measures, [move key], bucket.stats, mut groups)
+    }
+    true
+}

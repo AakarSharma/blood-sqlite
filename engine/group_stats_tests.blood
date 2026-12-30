@@ -1,0 +1,65 @@
+namespace bloodsql
+
+priv fn check_group_scan(mut db: Database, projection: str, key: str, tail: str = "") fails { SqlError } {
+    let sql = "SELECT $projection FROM measures GROUP BY $key"
+    let actual = batch(mut db, "$sql $tail")?
+    let general = batch(mut db, "$sql, (0+0) $tail")?
+    assert actual.columns == general.columns
+    assert actual.data == general.data
+}
+
+test "integer group scans handle sparse signed keys and collision chains" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE measures(k, x, flag);
+        WITH RECURSIVE series(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM series WHERE i<1400)
+        INSERT INTO measures SELECT ((i%601)-300)*256, i%19-8, i%3 FROM series;
+        INSERT INTO measures VALUES(-9223372036854775808,4,1),(9223372036854775807,8,0)")?
+    check_group_scan(mut db, "k,count(*),count(x),sum(x),avg(x),total(x),min(x),max(x)", "1", "ORDER BY 1 DESC")?
+    check_group_scan(mut db, "k AS grp,sum(x) AS total", "grp", "HAVING total>0 ORDER BY total DESC,grp LIMIT 13 OFFSET 4")?
+    check_group_scan(mut db, "k,count(*) FILTER(WHERE flag),sum(x) FILTER(WHERE flag)", "k")?
+    check_group_scan(mut db, "k,count(*) FILTER(WHERE flag),sum(x)", "k")?
+    assert batch(mut db, "SELECT k FROM measures GROUP BY k")?.data.len() == 603
+}
+
+test "group scans retain empty filtered groups, NULL measures and first extreme rows" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE measures(k, x, flag);
+        INSERT INTO measures VALUES (2,1,0),(1,2,1),(2,4,0),(1,-1,1),(1,-1,1),(3,NULL,-1)")?
+    let result = batch(mut db, "SELECT k,count(*) FILTER(WHERE flag),count(x) FILTER(WHERE flag),
+        sum(x) FILTER(WHERE flag),total(x) FILTER(WHERE flag)
+        FROM measures GROUP BY k ORDER BY 1")?
+    assert result.data == [
+        [.Int(1),.Int(3),.Int(3),.Int(0),.Real(0.0)],
+        [.Int(2),.Int(0),.Int(0),.Null,.Real(0.0)],
+        [.Int(3),.Int(1),.Int(0),.Null,.Real(0.0)],
+    ]
+    let best = batch(mut db, "SELECT rowid,k,min(x) FROM measures WHERE k<3 GROUP BY k ORDER BY k")?
+    assert best.data == [[.Int(4),.Int(1),.Int(-1)],[.Int(1),.Int(2),.Int(1)]]
+    assert batch(mut db, "SELECT k,count(*) FROM measures WHERE rowid>100 GROUP BY k")?.data.is_empty()
+}
+
+test "group scans restart on mixed storage, noninteger filters and overflowing sums" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE measures(k, x, flag);
+        INSERT INTO measures VALUES (1,22,1),(2,9223372036854775807,1),(2,2,1)")?
+    assert (try batch(mut db, "SELECT k,sum(x) FROM measures GROUP BY k")).is_err()
+    check_group_scan(mut db, "k,count(*),total(x)", "k")?
+    let _ = batch(mut db, "INSERT INTO measures VALUES (2,0.25,1),(1.0,'27',1),('1',10,'1'),(NULL,8,NULL)")?
+    check_group_scan(mut db, "k,count(*),sum(x),min(x),max(x)", "k")?
+    check_group_scan(mut db, "k,count(*) FILTER(WHERE flag),total(x) FILTER(WHERE flag)", "k")?
+}
+
+test "Unix date scans group by civil day and preserve signed years and out-of-range NULLs" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE measures(k, x, flag);
+        INSERT INTO measures VALUES (-1,1,1),(-86400,2,0),(0,3,1),(86399,4,0),
+            (-210866760000,8,1),(253402300799,16,1),(-99999999999,2,1)")?
+    let projection = "date(k,'unixepoch') AS day,count(*),sum(x)"
+    check_group_scan(mut db, projection, "day")?
+    check_group_scan(mut db, projection, "1", "ORDER BY 1 LIMIT 3 OFFSET 1")?
+    check_group_scan(mut db, "date(k+flag*10,'unixepoch') AS day,avg(x)", "1")?
+    let _ = batch(mut db, "INSERT INTO measures VALUES (253402300800,1,1),(-210866760001,2,1),
+        (123.75,4,1),('86400',8,1),(NULL,16,1)")?
+    check_group_scan(mut db, projection, "1")?
+    check_group_scan(mut db, "date(k,'unixepoch','+1 day'),count(*)", "1")?
+}

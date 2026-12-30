@@ -107,6 +107,8 @@ priv fn scan_aggregate(p: Program, q: Select, plan: Plan, mut groups: Groups) ->
     if plan.groups.is_empty() && scan.index == NONE && reduce_column(p, t, span, predicate, measures, mut groups) {
         return true
     }
+    if plan.groups.len() == 1 && scan.index == NONE &&
+        reduce_groups(p, plan.groups[0], span, predicate, measures, mut groups)? { return true }
     let positions: Vec<u64> = [NONE]
     let grouping = if plan.groups.is_empty() { NONE } else { plan.groups[0] }
     let lookup = Map.new<Value, u64>()

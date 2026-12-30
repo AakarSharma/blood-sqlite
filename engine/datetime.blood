@@ -30,10 +30,15 @@ priv fn date_modifier_is(text: str, name: str) -> bool {
     std.text.eq_ignore_ascii_case(text[0..end], name)
 }
 
+priv fn unix_day(seconds: i64) -> Option<i64> {
+    if seconds < DATE_MIN_MS / 1000 || seconds > DATE_MAX_MS / 1000 { return .None }
+    .Some(date_floor_div(seconds, DATE_DAY_MS / 1000))
+}
+
 priv fn sql_date_unixepoch(value: Value) -> Value fails { SqlError } {
     if value is .Int(seconds) {
-        if seconds < DATE_MIN_MS / 1000 || seconds > DATE_MAX_MS / 1000 { return .Null }
-        return .Text(date_format_day(date_civil_from_day(date_floor_div(seconds, DATE_DAY_MS / 1000))))
+        let .Some(day) = unix_day(seconds) else { return .Null }
+        return .Text(date_format_day(date_civil_from_day(day)))
     }
     let .Some(moment) = date_initial(value, "unixepoch")? else { return .Null }
     .Text(date_format_day(date_display_civil(moment)))

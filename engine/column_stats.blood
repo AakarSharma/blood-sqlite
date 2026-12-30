@@ -10,17 +10,27 @@ priv struct ColumnStats {
     priv largest: i64 = std.i64.MIN,
 }
 
+@derive(Copy)
+priv struct ColumnReduction {
+    priv column: u64 = NONE,
+    priv has_column: bool = false,
+    priv sum: bool = false,
+    priv minimum: bool = false,
+    priv maximum: bool = false,
+    priv filter: Option<u64> = .None,
+}
+
 @inline
-priv fn ColumnStats.add(mut stats: ColumnStats, i: u64, value: i64, sum: bool, minimum: bool, maximum: bool) -> bool {
-    if sum {
+priv fn add_stat(mut stats: ColumnStats, i: u64, value: i64, spec: ColumnReduction) -> bool {
+    if spec.sum {
         let .Ok(total) = try stats.total.checked_add(value) else { return false }
         stats.total = total
     }
-    if minimum && (value < stats.smallest || stats.count == 0) {
+    if spec.minimum && (value < stats.smallest || stats.count == 0) {
         stats.smallest = value
         stats.first = i
     }
-    if maximum && (value > stats.largest || stats.count == 0) {
+    if spec.maximum && (value > stats.largest || stats.count == 0) {
         stats.largest = value
         stats.first = i
     }
@@ -28,16 +38,15 @@ priv fn ColumnStats.add(mut stats: ColumnStats, i: u64, value: i64, sum: bool, m
     true
 }
 
-priv fn vector_stats(data: storage.Columns, predicate: ScanFilter, column: u64,
-                     sum: bool, minimum: bool, maximum: bool) -> Option<ColumnStats> {
-    let values = if column == NONE { data.rowids } else { data.integers[column] }
+priv fn vector_stats(data: storage.Columns, predicate: ScanFilter, spec: ColumnReduction) -> Option<ColumnStats> {
+    let values = if spec.column == NONE { data.rowids } else { data.integers[spec.column] }
     if values.len() != data.rowids.len() { return .None }
     let stats = ColumnStats {}
     let filtered = !predicate.ranges.is_empty() || !predicate.prefixes.is_empty()
     for i in 0..values.len() {
         if filtered && !vector_accepts(data, predicate, i) { continue }
         if stats.first == NONE { stats.first = i }
-        if !stats.add(i, values[i], sum, minimum, maximum) { return .None }
+        if !add_stat(mut stats, i, values[i], spec) { return .None }
     }
     stats.rows = stats.count
     .Some(stats)
@@ -45,8 +54,7 @@ priv fn vector_stats(data: storage.Columns, predicate: ScanFilter, column: u64,
 
 // Compute compatible reductions in one pass over a column. Mixed storage
 // classes and overflowing sums need the general compensated accumulator.
-priv fn column_stats(t: Relation, span: ScanRange, predicate: ScanFilter, column: u64,
-                     sum: bool, minimum: bool, maximum: bool) -> Option<ColumnStats> {
+priv fn column_stats(t: Relation, span: ScanRange, predicate: ScanFilter, spec: ColumnReduction) -> Option<ColumnStats> {
     let stats = ColumnStats {}
     let filtered = !predicate.ranges.is_empty() || !predicate.prefixes.is_empty()
     for i in span.start..span.end {
@@ -58,48 +66,43 @@ priv fn column_stats(t: Relation, span: ScanRange, predicate: ScanFilter, column
         if stats.first == NONE { stats.first = i }
         stats.rows += 1
         let value = row.rowid
-        if column != NONE {
-            let v = row.values[column]
+        if spec.column != NONE {
+            let v = row.values[spec.column]
             if v is .Null { continue }
             let .Int(n) = v else { return .None }
             value = n
         }
-        if !stats.add(i, value, sum, minimum, maximum) { return .None }
+        if !add_stat(mut stats, i, value, spec) { return .None }
     }
     .Some(stats)
 }
 
-priv fn reduce_column(p: Program, t: Relation, span: ScanRange, predicate: ScanFilter,
-                      measures: [Measure], mut groups: Groups) -> bool {
-    let column = NONE
-    let has_column = false
-    let sum = false
-    let minimum = false
-    let maximum = false
-    for op in measures {
-        if op.filter != NONE { return false }
+priv fn column_reduction(p: Program, measures: [Measure]) -> Option<ColumnReduction> {
+    let spec = ColumnReduction {}
+    for i in 0..measures.len() {
+        let op = measures[i]
+        let filter: Option<u64> = .None
+        if op.filter != NONE {
+            let slot = p.slots[op.filter]
+            if slot.source != 0 { return .None }
+            filter = .Some(slot.column)
+        }
+        if i > 0 && spec.filter != filter { return .None }
+        spec.filter = filter
         if op.input is .Star { continue }
-        let .Column(col) = op.input else { return false }
-        if has_column && column != col { return false }
-        column = col
-        has_column = true
-        if op.reduction is .Sum { sum = true }
-        if op.reduction is .Min { minimum = true }
-        if op.reduction is .Max { maximum = true }
+        let .Column(col) = op.input else { return .None }
+        if spec.has_column && spec.column != col { return .None }
+        spec.column = col
+        spec.has_column = true
+        if op.reduction is .Sum { spec.sum = true }
+        if op.reduction is .Min { spec.minimum = true }
+        if op.reduction is .Max { spec.maximum = true }
     }
-    let stats = ColumnStats {}
-    if !has_column && predicate.ranges.is_empty() && predicate.prefixes.is_empty() {
-        stats.rows = (span.end - span.start).to_i64()
-        stats.first = span.start
-    } else if p.vectors is .Some(data) {
-        let .Some(result) = vector_stats(data, predicate, column, sum, minimum, maximum) else { return false }
-        stats = result
-    } else {
-        let .Some(result) = column_stats(t, span, predicate, column, sum, minimum, maximum) else { return false }
-        stats = result
-    }
-    if stats.rows == 0 { return true }
-    let group = new_group(p, [], [stats.first])
+    .Some(spec)
+}
+
+priv fn emit_stats(p: Program, measures: [Measure], move key: Vec<Value>, stats: ColumnStats, mut groups: Groups) {
+    let group = new_group(p, move key, [stats.first])
     for i in 0..measures.len() {
         let op = measures[i]
         group.values[i].count = if op.input is .Star { stats.rows } else { stats.count }
@@ -108,5 +111,24 @@ priv fn reduce_column(p: Program, t: Relation, span: ScanRange, predicate: ScanF
         if op.reduction is .Max { group.values[i].extreme = .Int(stats.largest) }
     }
     groups.items.push(move group)
+}
+
+priv fn reduce_column(p: Program, t: Relation, span: ScanRange, predicate: ScanFilter,
+                      measures: [Measure], mut groups: Groups) -> bool {
+    let .Some(spec) = column_reduction(p, measures) else { return false }
+    if spec.filter.is_some() { return false }
+    let stats = ColumnStats {}
+    if !spec.has_column && predicate.ranges.is_empty() && predicate.prefixes.is_empty() {
+        stats.rows = (span.end - span.start).to_i64()
+        stats.first = span.start
+    } else if p.vectors is .Some(data) {
+        let .Some(result) = vector_stats(data, predicate, spec) else { return false }
+        stats = result
+    } else {
+        let .Some(result) = column_stats(t, span, predicate, spec) else { return false }
+        stats = result
+    }
+    if stats.rows == 0 { return true }
+    emit_stats(p, measures, [], stats, mut groups)
     true
 }
