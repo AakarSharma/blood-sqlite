@@ -1,5 +1,32 @@
 namespace bloodsql
 
+test "posting search brackets skewed and full-width keys before binary search" {
+    for count in [63u64, 64, 65, 237] {
+        let even: Vec<i64> = []
+        let skewed: Vec<i64> = []
+        for i in 0..count {
+            let n = i.to_i64()
+            even.push(n * 8 - 250)
+            skewed.push(n * n * n - 20000)
+        }
+        let wide = skewed.clone()
+        wide[0] = std.i64.MIN
+        wide[count - 1] = std.i64.MAX
+        for ids in [move even, move skewed, move wide] {
+            for i in 0..count {
+                assert posting_position(ids, ids[i]) == i
+                if ids[i] != std.i64.MAX {
+                    assert posting_position(ids, ids[i] + 1) == i + 1
+                }
+                if ids[i] != std.i64.MIN {
+                    let pos = if i != 0 && ids[i] - 1 == ids[i - 1] { i - 1 } else { i }
+                    assert posting_position(ids, ids[i] - 1) == pos
+                }
+            }
+        }
+    }
+}
+
 priv fn posting_fixture() -> Database fails { SqlError } {
     let db = Database.new()
     let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, grp INTEGER, memo);

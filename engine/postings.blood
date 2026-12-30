@@ -68,6 +68,19 @@ priv fn posting_position(ids: [i64], key: i64) -> u64 {
     let lo: u64 = 0
     let hi = ids.len()
     if hi == 0 || ids[hi - 1] < key { return hi }
+    // Estimate one position for long, evenly spaced lists. Skew or a saturated
+    // product only affect the guess. The comparison bounds the binary search.
+    if hi >= 64 {
+        if key <= ids[0] { return 0 }
+        let span = ids[hi - 1].to_u64().wrapping_sub(ids[0].to_u64())
+        let delta = key.to_u64().wrapping_sub(ids[0].to_u64())
+        let guess = delta.saturating_mul(hi - 1) / span
+        if ids[guess] == key { return guess }
+        if ids[guess] < key {
+            lo = guess + 1
+            if ids[lo] >= key { return lo }
+        } else { hi = guess }
+    }
     while lo < hi {
         let mid = lo + (hi - lo) / 2
         if ids[mid] < key { lo = mid + 1 } else { hi = mid }
