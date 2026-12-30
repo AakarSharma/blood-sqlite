@@ -1,0 +1,46 @@
+namespace bloodsql
+
+test "recursive CTE counts to one thousand and sums its rows" {
+    let sql = "WITH RECURSIVE cnt(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM cnt WHERE x<1000) SELECT SUM(x) FROM cnt"
+    assert query_rows(sql, [])?.data == [[.Int(500500)]]
+    let bounded = "WITH RECURSIVE step(n) AS (SELECT ? UNION ALL SELECT n + ? FROM step LIMIT ?) SELECT n FROM step"
+    assert query_rows(bounded, [.Int(2), .Int(5), .Int(3)])?.data == [[.Int(2)], [.Int(7)], [.Int(12)]]
+    assert query_rows(bounded, [.Int(2), .Int(5), .Int(0)])?.data.is_empty()
+}
+
+test "recursive UNION suppresses duplicates and traverses cycles once" {
+    let tree = "WITH RECURSIVE edges(src,dst) AS (VALUES (1,2),(1,3),(2,4),(3,4),(4,1)), walk(node) AS (VALUES(1) UNION SELECT e.dst FROM walk JOIN edges e ON walk.node=e.src) SELECT node FROM walk"
+    assert query_rows(tree, [])?.data == [[.Int(1)], [.Int(2)], [.Int(3)], [.Int(4)]]
+    let repeated = "WITH c(x) AS (VALUES(1),(2) UNION ALL SELECT x+2 FROM c WHERE x<5) SELECT x FROM c"
+    assert query_rows(repeated, [])?.data == [[.Int(1)], [.Int(2)], [.Int(3)], [.Int(4)], [.Int(5)], [.Int(6)]]
+}
+
+test "unsupported recursive terms return errors" {
+    let cases: Vec<str> = [
+        "with recursive c(x) as (select * from c) select * from c",
+        "with recursive c(x) as (select 1 union select x,x from c) select * from c",
+        "with recursive c(x) as (select 1 union select sum(x) from c) select * from c",
+        "with recursive c(x) as (select 1 union all select x from c order by 1) select * from c",
+        "with recursive c(x) as (select 1 union select x from c limit 10 offset 1) select * from c",
+        "with recursive c(x) as (select 1 union select x from c,c) select * from c",
+        "with recursive c(x) as (select 1 union select (select x from c)) select * from c",
+        "with recursive c(x) as (select 1 intersect select x from c) select * from c",
+    ]
+    for sql in cases { assert (try query_rows(sql, [])).is_err() }
+    let q = RecursiveQueue { rows: Rows {}, distinct: false, bytes: MAX_RECURSIVE_BYTES, limit: NONE }
+    assert (try enqueue(mut q, [[.Int(1)]])).is_err()
+}
+
+test "recursive CTEs drive INSERT SELECT on either side of the target table" {
+    let db = Database.new()
+    let sql = "CREATE TABLE seq(n INTEGER PRIMARY KEY);
+        WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c WHERE x<3)
+        INSERT INTO seq SELECT x FROM c;
+        INSERT INTO seq WITH RECURSIVE c(x) AS (VALUES(4) UNION ALL SELECT x+1 FROM c LIMIT 3)
+        SELECT x FROM c;
+        SELECT count(*), sum(n) FROM seq;"
+    assert batch(mut db, sql)?.data == [[.Int(6), .Int(21)]]
+    let bad = "WITH RECURSIVE c(x) AS (VALUES(7) UNION ALL SELECT x-1 FROM c LIMIT 2) INSERT INTO seq SELECT x FROM c"
+    assert (try batch(mut db, bad)).is_err()
+    assert batch(mut db, "SELECT count(*) FROM seq")?.data == [[.Int(6)]]
+}

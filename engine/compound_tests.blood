@@ -61,3 +61,15 @@ test "CTEs shadow unqualified tables and sibling subqueries have independent sco
     let sql = "select a.x, b.x from (select 1 as x) a, (select * from (select 2 as x)) b"
     assert query_rows(sql, [])?.data == [[.Int(1), .Int(2)]]
 }
+
+test "VALUES is a table source, CTE or complete query" {
+    let rows = query_rows("VALUES (1, 'a'), (2, 'b')", [])?
+    assert rows.columns == ["column1", "column2"]
+    assert rows.data == [[.Int(1), .Text("a")], [.Int(2), .Text("b")]]
+    assert query_rows("with t(x) as (values(3),(1)) select sum(x) from t", [])?.data == [[.Int(4)]]
+    assert query_rows("select 1 union values(1),(2),(1)", [])?.data == [[.Int(1)], [.Int(2)]]
+    assert query_rows("select 1 in (values (1),(2))", [])?.data == [[.Int(1)]]
+    assert query_rows("select column1 from (values (3),(1)) order by 1", [])?.data == [[.Int(1)], [.Int(3)]]
+    assert invalid_sql("values (1),(2,3)")
+    assert invalid_sql("values (1),(2) limit 1")
+}

@@ -90,7 +90,11 @@ priv fn select_scoped(tables: [Relation], exprs: [Expr], params: [Value], counte
     for cte in q.ctes {
         let key = cte_key(cte.name)
         scope.retain { t => !same_name(t.name, key) }
-        let rows = run_nested(scope, params, counters, cte.body)?
+        let rows = if cte.recursive {
+            recursive_rows(mut scope, params, counters, cte)?
+        } else {
+            run_nested(scope, params, counters, cte.body)?
+        }
         scope.push(ephemeral(key, cte.columns, move rows)?)
     }
     let inherited = scope.len()
@@ -98,15 +102,14 @@ priv fn select_scoped(tables: [Relation], exprs: [Expr], params: [Value], counte
         let rows = run_nested(scope.view_of()[0..inherited], params, counters, derived.body)?
         scope.push(ephemeral(q.sources[derived.source].table, [], move rows)?)
     }
-    if !q.compounds.is_empty() { return run_compound(scope, exprs, params, counters, q)? }
-    simple_select(scope, exprs, params, counters, q, false)?
+    select_resolved(scope, exprs, params, counters, q)?
 }
 
 priv fn run_select(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, explain: bool) -> Rows fails { SqlError } {
-    if q.ctes.is_empty() && q.derived.is_empty() && q.compounds.is_empty() {
+    if q.ctes.is_empty() && q.derived.is_empty() && q.compounds.is_empty() && q.subqueries.is_empty() {
         return simple_select(tables, exprs, params, counters, q, explain)?
     }
     if explain { fail error("EXPLAIN requires a simple SELECT") }
-    if q.ctes.is_empty() && q.derived.is_empty() { return run_compound(tables, exprs, params, counters, q)? }
+    if q.ctes.is_empty() && q.derived.is_empty() { return select_resolved(tables, exprs, params, counters, q)? }
     select_scoped(tables, exprs, params, counters, q)?
 }

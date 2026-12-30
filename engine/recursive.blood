@@ -1,0 +1,88 @@
+namespace bloodsql
+
+priv const MAX_RECURSIVE_ROWS: u64 = 100000
+priv const MAX_RECURSIVE_BYTES: u64 = 64 * 1024 * 1024
+
+priv struct RecursiveQueue {
+    priv rows: Rows,
+    priv seen: Set<Vec<Value>> = Set.new(),
+    priv distinct: bool,
+    priv limit: u64,
+    priv bytes: u64 = 0,
+}
+
+priv fn recursive_shape(cte: Cte) fails { SqlError } {
+    let q = cte.body.query
+    if !q.ctes.is_empty() || q.compounds.len() != 2 {
+        fail error("recursive CTE requires a seed and one recursive UNION or UNION ALL term")
+    }
+    let arm = q.compounds[1]
+    if arm.op != "union" && arm.op != "union all" {
+        fail error("recursive CTE requires UNION or UNION ALL")
+    }
+    if !q.orders.is_empty() || q.offset != NONE || !q.subqueries.is_empty() {
+        fail error("recursive CTE does not support ORDER BY, OFFSET or subqueries in LIMIT")
+    }
+    let step = arm.body.query
+    let key = cte_key(cte.name)
+    if !step.sources.any({ s => same_name(s.table, key) }) {
+        fail error("recursive term must read its CTE directly")
+    }
+    if !step.groups.is_empty() || step.having != NONE || !step.compounds.is_empty() ||
+        !step.derived.is_empty() || !step.subqueries.is_empty() || !step.ctes.is_empty() {
+        fail error("recursive term requires a simple ungrouped SELECT")
+    }
+}
+
+priv fn recursive_limit(body: NestedQuery, params: [Value], counters: Counters) -> u64 fails { SqlError } {
+    if body.query.limit == NONE { return NONE }
+    let p = bind_program([], body.exprs, params, counters, [], [], false)?
+    let n = limit_integer(p, body.query.limit)?
+    if n < 0 { NONE } else { n.to_u64() }
+}
+
+priv fn enqueue(mut queue: RecursiveQueue, move data: Vec<Vec<Value>>) fails { SqlError } {
+    for row in move data {
+        if queue.rows.data.len() == queue.limit { break }
+        if queue.distinct && !queue.seen.insert(normalized(row)) { continue }
+        if queue.rows.data.len() >= MAX_RECURSIVE_ROWS { fail error("recursive CTE exceeds 100000 rows") }
+        for value in row {
+            queue.bytes += match value {
+                .Blob(b) => b.len(),
+                .Text(s) => s.len(),
+                _ => 8,
+            }
+        }
+        if queue.bytes > MAX_RECURSIVE_BYTES { fail error("recursive CTE exceeds 64 MiB of values") }
+        queue.rows.data.push(move row)
+    }
+}
+
+priv fn recursive_rows(mut scope: Vec<Relation>, params: [Value], counters: Counters, cte: Cte) -> Rows fails { SqlError } {
+    recursive_shape(cte)?
+    let arms = cte.body.query.compounds
+    let step = arms[1].body
+    let limit = recursive_limit(cte.body, params, counters)?
+    let seed = run_nested(scope, params, counters, arms[0].body)?
+    let queue = RecursiveQueue { rows: Rows { columns: move seed.columns }, limit, distinct: arms[1].op == "union" }
+    let at = scope.len()
+    scope.push(ephemeral(cte_key(cte.name), cte.columns, queue.rows.clone())?)
+    let p = bind_program(scope, step.exprs, params, counters, step.query.sources, step.query.items, false)?
+    let plan = make_plan(p, step.query)?
+    if plan.columns.len() != queue.rows.columns.len() {
+        fail error("recursive term and seed must return the same number of columns")
+    }
+    enqueue(mut queue, move seed.data)?
+    // The accumulated result doubles as a FIFO. Each step sees just its current input row.
+    let cursor: u64 = 0
+    while cursor < queue.rows.data.len() && queue.rows.data.len() < limit {
+        scope[at].rows.clear()
+        let values = queue.rows.data[cursor].clone()
+        scope[at].rows.push(storage.Row { rowid: cursor.to_i64() + 1, values: move values })
+        let next = simple_select(scope, step.exprs, params, counters, step.query, false)?
+        enqueue(mut queue, move next.data)?
+        cursor += 1
+    }
+    scope.truncate(at)
+    move queue.rows
+}

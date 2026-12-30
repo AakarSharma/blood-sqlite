@@ -123,6 +123,7 @@ pub struct NestedQuery {
 }
 
 pub struct Cte {
+    pub recursive: bool = false,
     pub name: str,
     pub columns: Vec<str>,
     pub body: NestedQuery,

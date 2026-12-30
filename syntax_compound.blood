@@ -6,6 +6,7 @@ priv const MAX_QUERY_DEPTH: u64 = 24
 priv fn nested_query(mut p: Parser) -> NestedQuery fails { SqlError } {
     if p.subquery_depth >= MAX_QUERY_DEPTH { fail error("too many nested SELECT statements") }
     let outer = std.mem.take(mut p.exprs)
+    let subqueries = std.mem.take(mut p.subqueries)
     let heights = std.mem.take(mut p.heights)
     let last_boolean = p.last_boolean
     p.last_boolean = NONE
@@ -14,6 +15,7 @@ priv fn nested_query(mut p: Parser) -> NestedQuery fails { SqlError } {
     p.subquery_depth -= 1
     let exprs = std.mem.replace(mut p.exprs, move outer)
     p.heights = move heights
+    p.subqueries = move subqueries
     p.last_boolean = last_boolean
     NestedQuery { exprs, query }
 }
@@ -25,19 +27,22 @@ priv fn cte_key(name: str) -> str {
 priv fn parse_ctes(mut p: Parser) -> Vec<Cte> fails { SqlError } {
     let ctes: Vec<Cte> = []
     if !eat(mut p, "with")? { return ctes }
-    if p.token.key == "recursive" { fail error("recursive CTEs are unsupported") }
+    if p.token.key == "recursive" { advance(mut p)? }
     loop {
         let name = identifier(mut p)?
         for cte in ctes {
             if std.text.eq_ignore_ascii_case(cte.name, name) { fail error("duplicate WITH table name: $name") }
         }
-        p.cte_names.push(name.clone())
+        let binding = p.cte_names.len()
+        p.cte_names.push(CteBinding { name: name.clone() })
         let columns: Vec<str> = if p.token.key == "(" { name_list(mut p, false)? } else { [] }
         expect(mut p, "as")?
         expect(mut p, "(")?
         let body = nested_query(mut p)?
         expect(mut p, ")")?
-        ctes.push(Cte { name, columns, body })
+        let references = p.cte_names[binding].references
+        if references > 1 { fail error("multiple recursive references to $name") }
+        ctes.push(Cte { name, columns, body, recursive: references == 1 })
         if !eat(mut p, ",")? { break }
     }
     ctes
@@ -47,21 +52,30 @@ priv fn compound_op(key: str) -> bool {
     key == "union" || key == "intersect" || key == "except"
 }
 
+priv fn take_arm(mut p: Parser, move op: str, move arm: Select) -> Compound {
+    arm.subqueries = std.mem.take(mut p.subqueries)
+    let body = NestedQuery { query: move arm, exprs: std.mem.take(mut p.exprs) }
+    p.heights.clear()
+    p.last_boolean = NONE
+    Compound { op, body }
+}
+
 priv fn parse_compound(mut p: Parser, move arm: Select) -> Select fails { SqlError } {
     let compounds: Vec<Compound> = []
     let op = ""
     loop {
         if compounds.len() >= 500 { fail error("too many terms in compound SELECT") }
-        let body = NestedQuery { query: move arm, exprs: std.mem.take(mut p.exprs) }
-        p.heights.clear()
-        p.last_boolean = NONE
-        compounds.push(Compound { op, body })
+        compounds.push(take_arm(mut p, move op, move arm))
         if !compound_op(p.token.key) { break }
         op = p.token.key.clone()
         advance(mut p)?
         if op == "union" && eat(mut p, "all")? { op = "union all" }
         arm = select_core(mut p)?
     }
+    compound_query(mut p, move compounds)?
+}
+
+priv fn compound_query(mut p: Parser, move compounds: Vec<Compound>) -> Select fails { SqlError } {
     let expr = add_expr(mut p, .Star(""))?
     let item = Item { expr, alias: "", label: "*" }
     let source = Source { table: "\0compound", alias: "", left: false, on: NONE }
@@ -69,4 +83,63 @@ priv fn parse_compound(mut p: Parser, move arm: Select) -> Select fails { SqlErr
         compounds, items: [item], sources: [source], distinct: false,
         filter: NONE, groups: [], having: NONE, orders: [], limit: NONE, offset: NONE,
     }
+}
+
+priv fn starts_query(key: str) -> bool {
+    key == "select" || key == "with" || key == "values"
+}
+
+priv fn expression_query(mut p: Parser, mode: SubqueryMode, lhs: u64) -> u64 fails { SqlError } {
+    if !p.query_active { fail error("subqueries are only supported in SELECT") }
+    let body = nested_query(mut p)?
+    expect(mut p, ")")?
+    let args: Vec<u64> = if lhs == NONE { [] } else { [lhs] }
+    let target = add_expr(mut p, .Call("\0subquery", args, false))?
+    p.subqueries.push(Subquery { mode, lhs, target, body })
+    // A scalar result is an expression even if it later becomes an integer in ORDER BY.
+    if mode == .In { target } else { add_expr(mut p, .Unary("+", target))? }
+}
+
+priv fn values_query(mut p: Parser) -> Select fails { SqlError } {
+    let rows: Vec<Compound> = []
+    let width: u64 = 0
+    loop {
+        expect(mut p, "(")?
+        let exprs = expr_list(mut p)?
+        expect(mut p, ")")?
+        if rows.is_empty() { width = exprs.len() }
+        if width != exprs.len() { fail error("all VALUES must have the same number of terms") }
+        let items: Vec<Item> = Vec.with_capacity(width)
+        for i in 0..width {
+            let name = "column${i + 1}"
+            items.push(Item { expr: exprs[i], alias: name.clone(), label: move name })
+        }
+        let arm = Select {
+            items, sources: [], distinct: false, filter: NONE, groups: [],
+            having: NONE, orders: [], limit: NONE, offset: NONE,
+        }
+        if p.token.key == "order" || p.token.key == "limit" { fail unexpected(p, "end of VALUES") }
+        if rows.is_empty() && p.token.key != "," { return arm }
+        rows.push(take_arm(mut p, "union all", move arm))
+        if !eat(mut p, ",")? { break }
+    }
+    compound_query(mut p, move rows)?
+}
+
+priv fn with_statement(mut p: Parser) -> Stmt fails { SqlError } {
+    let ctes = parse_ctes(mut p)?
+    if p.token.key == "insert" || p.token.key == "replace" {
+        let replace = p.token.key == "replace"
+        advance(mut p)?
+        let insert = parse_insert(mut p, replace)?
+        let .Some(q) = move insert.query else { fail error("WITH requires INSERT SELECT") }
+        if !q.ctes.is_empty() { fail error("duplicate WITH clauses on INSERT SELECT") }
+        q.ctes = move ctes
+        insert.query = .Some(move q)
+        return .Insert(move insert)
+    }
+    if p.token.key == "with" { fail unexpected(p, "SELECT, VALUES or INSERT") }
+    let q = parse_query(mut p)?
+    q.ctes = move ctes
+    .Select(move q)
 }

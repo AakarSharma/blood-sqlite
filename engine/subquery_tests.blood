@@ -1,0 +1,33 @@
+namespace bloodsql
+
+test "subqueries return one scalar, NULL for no row and truth for EXISTS" {
+    let sql = "select (select 2 union all select 1), (select 7 where 0), exists (select 1, 2), not exists (select 1 where 0)"
+    assert query_rows(sql, [])?.data == [[.Int(2), .Null, .Int(1), .Int(1)]]
+    assert query_rows("select (select (select 5)+1)*2", [])?.data == [[.Int(12)]]
+    assert (try query_rows("select (select 1,2)", [])).is_err()
+}
+
+test "IN subqueries preserve SQL NULL semantics" {
+    let sql = "WITH t(x) AS (SELECT NULL UNION ALL SELECT 1) SELECT 1 IN (SELECT x FROM t), 2 NOT IN (SELECT x FROM t), NULL IN (SELECT 1 WHERE 0), NULL NOT IN (SELECT 1 WHERE 0)"
+    assert query_rows(sql, [])?.data == [[.Int(1), .Null, .Int(0), .Int(1)]]
+    let nested = "SELECT 1 IN (SELECT 2 UNION SELECT (SELECT 1)), 3 IN (SELECT 5), 3 NOT IN (SELECT 5)"
+    assert query_rows(nested, [])?.data == [[.Int(1), .Int(0), .Int(1)]]
+    assert (try query_rows("select 1 in (select 1,2)", [])).is_err()
+}
+
+test "independent subqueries share bind slots and read the local CTE" {
+    let sql = "with t(x) as (select ? union all select ? union all select :end) select x, (select sum(x) from t) as s from t where x in (select x from t where x >= ?2) and exists(select :end) order by x limit (select ?4)"
+    let result = query_rows(sql, [.Int(1), .Int(2), .Int(4), .Int(1)])?
+    assert result.data == [[.Int(2), .Int(7)]]
+    let q = "select (select ?) + 1 as v union all select (select ?) + 2 order by 1 limit (select ?)"
+    assert query_rows(q, [.Int(5), .Int(1), .Int(1)])?.data == [[.Int(3)]]
+    let sorted = "select x from (select 2 x union all select 1) order by (select 4)"
+    assert query_rows(sorted, [])?.data == [[.Int(2)], [.Int(1)]]
+}
+
+test "correlation and subqueries in write expressions fail before mutation" {
+    assert (try query_rows("select (select t.x) from (select 1 as x) t", [])).is_err()
+    assert invalid_sql("update t set a = (select 1)")
+    assert invalid_sql("create table t(a default ((select 1)))")
+    assert invalid_sql("insert into t values ((select 1))")
+}

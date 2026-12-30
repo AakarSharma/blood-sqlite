@@ -1,0 +1,33 @@
+namespace bloodsql
+
+priv fn store_subquery(mut exprs: Vec<Expr>, sub: Subquery, move rows: Rows) fails { SqlError } {
+    if sub.mode == .Exists {
+        exprs[sub.target] = .Literal(boolean(!rows.data.is_empty()))
+        return
+    }
+    if rows.columns.len() != 1 { fail error("subquery must return exactly one column") }
+    if sub.mode == .Scalar {
+        let value = if rows.data.is_empty() { Value.Null } else { rows.data[0][0].clone() }
+        exprs[sub.target] = .Literal(move value)
+        return
+    }
+    // Append literals so every id already held by the outer query remains stable.
+    let ids: Vec<u64> = Vec.with_capacity(rows.data.len())
+    for row in move rows.data {
+        ids.push(exprs.len())
+        let value = row.pop() catch { NotFound => fail error("empty subquery row") }
+        exprs.push(.Literal(move value))
+    }
+    exprs[sub.target] = .In(sub.lhs, move ids)
+}
+
+priv fn select_resolved(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select) -> Rows fails { SqlError } {
+    let resolved: Vec<Expr> = if q.subqueries.is_empty() { [] } else { exprs.to_vec() }
+    for sub in q.subqueries {
+        let rows = run_nested(tables, params, counters, sub.body)?
+        store_subquery(mut resolved, sub, move rows)?
+    }
+    let program = if q.subqueries.is_empty() { exprs } else { resolved.view_of() }
+    if !q.compounds.is_empty() { return run_compound(tables, program, params, counters, q)? }
+    simple_select(tables, program, params, counters, q, false)?
+}

@@ -1,5 +1,10 @@
 namespace bloodsql
 
+priv struct CteBinding {
+    pub name: str,
+    pub references: u64 = 0,
+}
+
 priv struct Parser {
     pub sql: view str,
     pub token: Token,
@@ -11,7 +16,9 @@ priv struct Parser {
     pub depth: u64 = 0,
     pub last_boolean: u64 = NONE,
     pub subquery_depth: u64 = 0,
-    pub cte_names: Vec<str> = [],
+    pub cte_names: Vec<CteBinding> = [],
+    pub query_active: bool = false,
+    pub subqueries: Vec<Subquery> = [],
 }
 
 priv fn advance(mut p: Parser) fails { SqlError } {
@@ -122,7 +129,8 @@ priv fn parse_transaction(mut p: Parser, action: str) -> Stmt fails { SqlError }
 
 priv fn parse_statement(mut p: Parser) -> Stmt fails { SqlError } {
     let key = p.token.key.clone()
-    if key == "select" || key == "with" { return .Select(parse_query(mut p)?) }
+    if key == "with" { return with_statement(mut p)? }
+    if starts_query(key) { return .Select(parse_query(mut p)?) }
     advance(mut p)?
     match key {
         "insert" | "replace" => .Insert(parse_insert(mut p, key == "replace")?),

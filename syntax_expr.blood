@@ -110,6 +110,27 @@ priv fn parse_call(mut p: Parser, name: str) -> u64 fails { SqlError } {
     add_expr(mut p, .Call(key, args, distinct))?
 }
 
+// At the signed boundary, decimal magnitude 2^63 becomes MIN only under a literal
+// minus. Hexadecimal 0x8000000000000000 is already MIN before negation.
+priv fn negative_boundary(mut p: Parser, start: u64, rhs: u64) -> bool fails { SqlError } {
+    let id = rhs
+    while p.exprs[id] is .Unary("+", child) { id = child }
+    let boundary = match p.exprs[id] {
+        .Literal(.Int(i)) => i == std.i64.MIN,
+        .Literal(.Real(x)) => x == 9223372036854775808.0,
+        _ => false,
+    }
+    if !boundary { return false }
+    let t = sql_token(p.sql, start)?
+    while t.key == "+" || t.key == "(" { t = sql_token(p.sql, t.end)? }
+    if t.kind != .Number { return false }
+    let raw = p.sql[t.start..t.end].clone().replace("_", "")
+    if raw.starts_with("0x") || raw.starts_with("0X") { fail error("hex literal too big: -$raw") }
+    if (std.num.parse_u64(raw) ?? 0) != std.i64.MIN.unsigned_abs() { return false }
+    p.exprs[id] = .Literal(.Int(std.i64.MIN))
+    true
+}
+
 priv fn parse_atom(mut p: Parser) -> u64 fails { SqlError } {
     let raw: view str = p.sql[p.token.start..p.token.end]
     if p.token.kind == .Number {
@@ -130,7 +151,12 @@ priv fn parse_atom(mut p: Parser) -> u64 fails { SqlError } {
         return add_expr(mut p, .Literal(.Blob(data)))?
     }
     if p.token.kind == .Param { return parse_parameter(mut p)? }
+    if eat(mut p, "exists")? {
+        expect(mut p, "(")?
+        return expression_query(mut p, .Exists, NONE)?
+    }
     if eat(mut p, "(")? {
+        if starts_query(p.token.key) { return expression_query(mut p, .Scalar, NONE)? }
         let id = parse_expr(mut p, 1)?
         expect(mut p, ")")?
         return id
@@ -156,11 +182,9 @@ priv fn parse_atom(mut p: Parser) -> u64 fails { SqlError } {
         "+" | "-" | "~" | "not" => {
             let op = p.token.key.clone()
             advance(mut p)?
-            if op == "-" && p.token.kind == .Number && p.sql[p.token.start..p.token.end] == "9223372036854775808" {
-                advance(mut p)?
-                return add_expr(mut p, .Literal(.Int(std.i64.MIN)))?
-            }
+            let start = p.token.start
             let rhs = parse_expr(mut p, if op == "not" { 3 } else { 10 })?
+            if op == "-" && negative_boundary(mut p, start, rhs)? { return rhs }
             return add_expr(mut p, .Unary(op, rhs))?
         },
         "and" | "or" | "as" | "is" | "in" | "between" | "when" | "then" | "else"
@@ -198,6 +222,7 @@ priv fn parse_infix(mut p: Parser, lhs: u64, power: u8) -> u64 fails { SqlError 
     advance(mut p)?
     if op == "in" {
         expect(mut p, "(")?
+        if starts_query(p.token.key) { return expression_query(mut p, .In, lhs)? }
         let items: Vec<u64> = if p.token.key == ")" { [] } else { expr_list(mut p)? }
         expect(mut p, ")")?
         return add_expr(mut p, .In(lhs, items))?

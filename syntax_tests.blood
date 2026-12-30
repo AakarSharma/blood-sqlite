@@ -178,8 +178,18 @@ test "SQL nested queries isolate expression ids and share parameters" {
         assert q.compounds[1].body.exprs[0] is .Param(0)
         assert s.exprs[q.limit] is .Param(4)
     } else { assert false }
-    assert invalid_sql("with recursive c(n) as (select 1) select * from c")
+    assert invalid_sql("with recursive c(n) as (select 1 union all select 2 from c, c) select * from c")
     assert invalid_sql("select a from t union select b from u order by random()")
     let nested = std.text.repeat("select * from (", 26)
     assert invalid_sql(nested)
+}
+
+test "SQL negation distinguishes minimum integer from hexadecimal overflow" {
+    assert invalid_sql("select -0x8000000000000000")
+    assert invalid_sql("select -(+0X8000_0000_0000_0000)")
+    let s = parse("select 0x8000000000000000, -(9_223_372_036_854_775_808), -9223372036854775809")?
+    if s[0].exprs[0] is .Literal(.Int(i)) { assert i == std.i64.MIN } else { assert false }
+    if s[0].exprs[1] is .Literal(.Int(i)) { assert i == std.i64.MIN } else { assert false }
+    assert s[0].exprs[3] is .Unary("-", 2)
+    assert parse("select -(0x8000000000000000+0), -(-9223372036854775808)")?.len() == 1
 }

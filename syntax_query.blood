@@ -56,10 +56,13 @@ priv fn select_sources(mut p: Parser, mut derived: Vec<Derived>) -> Vec<Source> 
                 if !std.text.eq_ignore_ascii_case(table, "main") { fail error("unknown database: $table") }
                 table = identifier(mut p)?
             } else {
-                for cte in p.cte_names {
-                    if std.text.eq_ignore_ascii_case(table, cte) {
+                let i = p.cte_names.len()
+                while i > 0 {
+                    i -= 1
+                    if std.text.eq_ignore_ascii_case(table, p.cte_names[i].name) {
                         implicit = table.clone()
-                        table = cte_key(cte)
+                        table = cte_key(p.cte_names[i].name)
+                        p.cte_names[i].references += 1
                         break
                     }
                 }
@@ -92,6 +95,7 @@ priv fn optional_expr(mut p: Parser, keyword: str) -> u64 fails { SqlError } {
 }
 
 priv fn select_core(mut p: Parser) -> Select fails { SqlError } {
+    if eat(mut p, "values")? { return values_query(mut p)? }
     expect(mut p, "select")?
     let distinct = eat(mut p, "distinct")?
     if !distinct && p.token.key == "all" { advance(mut p)? }
@@ -112,6 +116,8 @@ priv fn select_core(mut p: Parser) -> Select fails { SqlError } {
 }
 
 priv fn parse_query(mut p: Parser) -> Select fails { SqlError } {
+    let outer = p.query_active
+    p.query_active = true
     let enclosing = p.cte_names.len()
     let ctes = parse_ctes(mut p)?
     let query = select_core(mut p)?
@@ -138,6 +144,8 @@ priv fn parse_query(mut p: Parser) -> Select fails { SqlError } {
     query.limit = limit
     query.offset = offset
     p.cte_names.truncate(enclosing)
+    p.query_active = outer
+    query.subqueries = std.mem.take(mut p.subqueries)
     query
 }
 
