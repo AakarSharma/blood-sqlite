@@ -12,8 +12,8 @@ pub struct Columns {
     pub prefix: RowidPrefix = RowidPrefix {},
     pub rowids: Vec<i64> = [],
     pub alias: u64 = std.u64.MAX,
-    pub integers: Vec<Vec<i64>> = [],
-    pub texts: Vec<Vec<str>> = [],
+    pub integers: Vec<IntegerColumn> = [],
+    pub texts: Vec<TextColumn> = [],
 }
 
 pub fn Columns.len(data: Columns) -> u64 {
@@ -40,7 +40,7 @@ pub fn Columns.push_rowid(mut data: Columns, rowid: i64) {
 }
 
 priv fn new_columns(count: u64, alias: u64) -> Columns {
-    Columns { alias, integers: Vec.filled(count, []), texts: Vec.filled(count, []) }
+    Columns { alias, integers: Vec.filled(count, IntegerColumn {}), texts: Vec.filled(count, TextColumn {}) }
 }
 
 priv fn column_record(plan: EditPlan, mut columns: Columns, rowid: i64, payload: [u8]) -> bool {
@@ -67,7 +67,7 @@ priv fn column_record(plan: EditPlan, mut columns: Columns, rowid: i64, payload:
         } else if tag >= 13 && tag % 2 == 1 && i != plan.column {
             if columns.texts[i].len() != count { return false }
             let text = std.text.from_utf8_slice(payload[pos..next]) catch { std.Malformed { .. } => return false }
-            columns.texts[i].push(move text)
+            columns.texts[i].push(text)
         } else {
             return false
         }
@@ -98,7 +98,7 @@ pub fn Snapshot.decode_columns_from(file: Snapshot, move plans: Vec<EditPlan>) -
 @derive(Copy)
 priv struct ExpectedIndex {
     priv data: view Columns,
-    priv values: [i64],
+    priv values: view IntegerColumn,
 }
 
 priv fn accepts_pair(index: ExpectedIndex, previous: Option<IntegerPair>, pair: IntegerPair) -> bool {
@@ -107,7 +107,7 @@ priv fn accepts_pair(index: ExpectedIndex, previous: Option<IntegerPair>, pair: 
     }
     let prefix = index.data.prefix
     let offset = pair.rowid.to_u64().wrapping_sub(prefix.first.to_u64())
-    if offset < prefix.count { return index.values[offset] == pair.key }
+    if offset < prefix.count { return index.values.at(offset) == pair.key }
     let ids = index.data.rowids
     let lo: u64 = 0
     let hi = ids.len()
@@ -115,7 +115,7 @@ priv fn accepts_pair(index: ExpectedIndex, previous: Option<IntegerPair>, pair: 
         let mid = lo + (hi - lo) / 2
         if ids[mid] < pair.rowid { lo = mid + 1 } else { hi = mid }
     }
-    lo < ids.len() && ids[lo] == pair.rowid && index.values[prefix.count + lo] == pair.key
+    lo < ids.len() && ids[lo] == pair.rowid && index.values.at(prefix.count + lo) == pair.key
 }
 
 // A validated first leaf estimates how many values to reserve. The cap is

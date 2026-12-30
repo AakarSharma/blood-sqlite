@@ -1,0 +1,62 @@
+namespace bloodsql.storage
+
+/// A narrow prefix stays packed when a column first needs a wider integer.
+/// All later values use full width so an offset alone locates either segment.
+pub struct IntegerColumn {
+    priv narrow: Vec<i16> = [],
+    priv rest: Vec<i64> = [],
+}
+
+pub fn IntegerColumn.new() -> IntegerColumn { IntegerColumn {} }
+pub fn IntegerColumn.len(data: IntegerColumn) -> u64 { data.narrow.len() + data.rest.len() }
+
+pub fn IntegerColumn.is_empty(data: IntegerColumn) -> bool {
+    data.narrow.is_empty() && data.rest.is_empty()
+}
+
+pub fn IntegerColumn.reserve(mut data: IntegerColumn, count: u64) {
+    if data.rest.is_empty() { data.narrow.reserve(count) } else { data.rest.reserve(count) }
+}
+
+@inline(always)
+pub fn IntegerColumn.push(mut data: IntegerColumn, n: i64) {
+    if data.rest.is_empty() && n >= -32768 && n <= 32767 {
+        data.narrow.push(n.to_i16())
+    } else { data.rest.push(n) }
+}
+
+@inline(always)
+pub fn IntegerColumn.at(data: IntegerColumn, index: u64) -> i64 {
+    if index < data.narrow.len() { return data.narrow[index].to_i64() }
+    data.rest[index - data.narrow.len()]
+}
+
+/// Byte offsets into one UTF-8 buffer, with an implicit start at zero.
+/// Rows can contain empty strings, embedded NULs and multi-byte characters.
+pub struct TextColumn {
+    priv content: str = "",
+    priv ends: Vec<u64> = [],
+}
+
+pub fn TextColumn.new() -> TextColumn { TextColumn {} }
+pub fn TextColumn.len(data: TextColumn) -> u64 { data.ends.len() }
+pub fn TextColumn.is_empty(data: TextColumn) -> bool { data.ends.is_empty() }
+
+pub fn TextColumn.reserve(mut data: TextColumn, count: u64) {
+    let width = if data.ends.is_empty() { 12 } else {
+        std.num.min(16, data.content.len() / data.ends.len() + 1)
+    }
+    data.ends.reserve(count)
+    std.text.reserve(mut data.content, count * width)
+}
+
+pub fn TextColumn.push(mut data: TextColumn, text: str) {
+    data.content.push(text)
+    data.ends.push(data.content.len())
+}
+
+@inline(always)
+pub fn TextColumn.at(data: TextColumn, index: u64) -> view str from { data } {
+    let start = if index == 0 { 0 } else { data.ends[index - 1] }
+    data.content[start..data.ends[index]]
+}

@@ -463,8 +463,8 @@ priv fn write_columns(mut file: Pages, data: Columns, alias: u64) -> u64 fails {
         for col in 0..width {
             if col == alias { values.push(.Null) }
             else if data.integers[col].is_empty() {
-                values.push(.Text(data.texts[col][pos].clone()))
-            } else { values.push(.Int(data.integers[col][pos])) }
+                values.push(.Text(data.texts[col].at(pos).to_owned()))
+            } else { values.push(.Int(data.integers[col].at(pos))) }
         }
         pack_cell(mut cell, mut file, values, measure(values, alias)?, .Some(key), 0, alias)?
         if cell.len() + 2 > available(page) { next_leaf(mut file, mut page, mut children, previous)? }

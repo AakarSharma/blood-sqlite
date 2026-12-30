@@ -51,21 +51,9 @@ priv fn rank_input(body: NestedQuery) -> bool {
         q.items.any({ item => body.exprs[item.expr] is .Call(call) && call.name == "row_number" })
 }
 
-priv fn window_column_order(p: Program, a: u64, b: u64, column: u64) -> Ordering {
-    if p.vectors is .Some(data) {
-        if data.is_rowid(column) { return data.rowid(a).cmp(data.rowid(b)) }
-        let numbers = data.integers[column]
-        if !numbers.is_empty() { return numbers[a].cmp(numbers[b]) }
-        return data.texts[column][a].cmp(data.texts[column][b])
-    }
-    let rows = p.tables[p.sources[0]].rows
-    if column == NONE { return rows[a].rowid.cmp(rows[b].rowid) }
-    compare(rows[a].values[column], rows[b].values[column])
-}
-
 priv fn partition_order(p: Program, spec: WindowSpec, a: u64, b: u64) -> Ordering {
     for id in spec.partitions {
-        let cmp = window_column_order(p, a, b, p.slots[id].column)
+        let cmp = position_order(p, a, b, p.slots[id].column)
         if cmp != .Equal { return cmp }
     }
     .Equal
@@ -73,7 +61,7 @@ priv fn partition_order(p: Program, spec: WindowSpec, a: u64, b: u64) -> Orderin
 
 priv fn window_row_before(p: Program, spec: WindowSpec, a: u64, b: u64) -> bool {
     for term in spec.orders {
-        let cmp = window_column_order(p, a, b, p.slots[term.expr].column)
+        let cmp = position_order(p, a, b, p.slots[term.expr].column)
         if cmp != .Equal { return if term.desc { cmp == .Greater } else { cmp == .Less } }
     }
     false

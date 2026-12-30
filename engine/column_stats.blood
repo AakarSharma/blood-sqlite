@@ -14,6 +14,7 @@ priv struct ColumnStats {
 priv struct ColumnReduction {
     priv column: u64 = NONE,
     priv has_column: bool = false,
+    priv length: Option<bool> = .None,
     priv sum: bool = false,
     priv minimum: bool = false,
     priv maximum: bool = false,
@@ -40,13 +41,17 @@ priv fn add_stat(mut stats: ColumnStats, i: u64, value: i64, spec: ColumnReducti
 
 priv fn vector_stats(data: storage.Columns, predicate: ScanFilter, spec: ColumnReduction) -> Option<ColumnStats> {
     let rowid = data.is_rowid(spec.column)
-    if !rowid && data.integers[spec.column].len() != data.len() { return .None }
+    if spec.length.is_some() {
+        if rowid || data.texts[spec.column].len() != data.len() { return .None }
+    } else if !rowid && data.integers[spec.column].len() != data.len() { return .None }
     let stats = ColumnStats {}
     let filtered = !predicate.ranges.is_empty() || !predicate.prefixes.is_empty()
     for i in 0..data.len() {
         if filtered && !vector_accepts(data, predicate, i) { continue }
         if stats.first == NONE { stats.first = i }
-        let n = if rowid { data.rowid(i) } else { data.integers[spec.column][i] }
+        let n = if spec.length is .Some(bytes) {
+            text_size(data.texts[spec.column].at(i), bytes).to_i64()
+        } else if rowid { data.rowid(i) } else { data.integers[spec.column].at(i) }
         if !add_stat(mut stats, i, n, spec) { return .None }
     }
     stats.rows = stats.count
@@ -70,8 +75,13 @@ priv fn column_stats(t: Relation, span: ScanRange, predicate: ScanFilter, spec: 
         if spec.column != NONE {
             let v = row.values[spec.column]
             if v is .Null { continue }
-            let .Int(n) = v else { return .None }
-            value = n
+            if spec.length is .Some(bytes) {
+                let .Text(text) = v else { return .None }
+                value = text_size(text, bytes).to_i64()
+            } else {
+                let .Int(n) = v else { return .None }
+                value = n
+            }
         }
         if !add_stat(mut stats, i, value, spec) { return .None }
     }
@@ -91,9 +101,15 @@ priv fn column_reduction(p: Program, measures: [Measure]) -> Option<ColumnReduct
         if i > 0 && spec.filter != filter { return .None }
         spec.filter = filter
         if op.input is .Star { continue }
-        let .Column(col) = op.input else { return .None }
-        if spec.has_column && spec.column != col { return .None }
+        let length: Option<bool> = .None
+        let col = match op.input {
+            .Column(c) => c,
+            .Length(c, bytes) => { length = .Some(bytes); c },
+            _ => return .None,
+        }
+        if spec.has_column && (spec.column != col || spec.length != length) { return .None }
         spec.column = col
+        spec.length = length
         spec.has_column = true
         if op.reduction is .Sum { spec.sum = true }
         if op.reduction is .Min { spec.minimum = true }

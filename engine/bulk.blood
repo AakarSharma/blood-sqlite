@@ -16,9 +16,9 @@ priv fn expand_bulk(mut db: Database) {
         for col in 0..db.bulk.data.integers.len() {
             if col == db.bulk.data.alias { values.push(.Int(db.bulk.data.rowid(pos))) }
             else if db.bulk.data.integers[col].is_empty() {
-                values.push(.Text(std.mem.take(mut db.bulk.data.texts[col][pos])))
+                values.push(.Text(db.bulk.data.texts[col].at(pos).to_owned()))
             } else {
-                values.push(.Int(db.bulk.data.integers[col][pos]))
+                values.push(.Int(db.bulk.data.integers[col].at(pos)))
             }
         }
         rows.push(storage.Row { rowid: db.bulk.data.rowid(pos), values: move values })
@@ -77,8 +77,8 @@ priv fn append_bulk(mut db: Database, insert: Insert, sql: str) -> bool fails { 
     if n == 0 {
         db.bulk.at = at
         db.bulk.data.alias = t.rowid_column
-        db.bulk.data.integers = Vec.filled(width, [])
-        db.bulk.data.texts = Vec.filled(width, [])
+        db.bulk.data.integers = Vec.filled(width, storage.IntegerColumn.new())
+        db.bulk.data.texts = Vec.filled(width, storage.TextColumn.new())
         reserve_bulk(mut db.bulk, t, sql)
         db.journal.push(.Appended(at, 0))
     }
@@ -89,7 +89,7 @@ priv fn append_bulk(mut db: Database, insert: Insert, sql: str) -> bool fails { 
                     if col == t.rowid_column { db.bulk.data.push_rowid(id) }
                     else { db.bulk.data.integers[col].push(id) }
                 },
-                .Text(text) => db.bulk.data.texts[col].push(text.clone()),
+                .Text(text) => db.bulk.data.texts[col].push(text),
                 _ => assert false,
             }
         }
@@ -105,7 +105,7 @@ priv fn bulk_postings(t: Relation, data: storage.Columns, index: IndexDef) -> Op
     if index.unique || index.columns.len() != 1 || !same_name(t.name, index.table) { return .None }
     let col = field_number(t, index.columns[0])
     if col == NONE || data.integers[col].is_empty() { return .None }
-    integer_postings(data.len(), { i => .Some(data.integers[col][i]) }, { i => data.rowid(i) })
+    integer_postings(data.len(), { i => .Some(data.integers[col].at(i)) }, { i => data.rowid(i) })
 }
 
 priv fn execute_bulk(mut db: Database, sql: str, move prepared: Prepared) -> Rows fails { SqlError } {

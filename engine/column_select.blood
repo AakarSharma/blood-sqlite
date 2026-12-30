@@ -1,11 +1,5 @@
 namespace bloodsql
 
-priv fn vector_value(data: storage.Columns, pos: u64, column: u64) -> Value {
-    if data.is_rowid(column) { return .Int(data.rowid(pos)) }
-    if !data.integers[column].is_empty() { return .Int(data.integers[column][pos]) }
-    .Text(data.texts[column][pos].clone())
-}
-
 priv struct BoundSelect {
     priv program: Program,
     priv plan: Plan,
@@ -42,11 +36,11 @@ priv fn fits_vectors(data: storage.Columns, predicate: ScanFilter) -> bool {
 
 priv fn vector_accepts(data: storage.Columns, predicate: ScanFilter, pos: u64) -> bool {
     for range in predicate.ranges {
-        let n = if data.is_rowid(range.column) { data.rowid(pos) } else { data.integers[range.column][pos] }
+        let n = if data.is_rowid(range.column) { data.rowid(pos) } else { data.integers[range.column].at(pos) }
         if n < range.bounds.first || n > range.bounds.last { return false }
     }
     for prefix in predicate.prefixes {
-        if !has_prefix(data.texts[prefix.column][pos], prefix) { return false }
+        if !has_prefix(data.texts[prefix.column].at(pos), prefix) { return false }
     }
     true
 }
@@ -84,6 +78,7 @@ priv fn vector_walk(p: Program, q: Select, plan: Plan, mut state: Pipeline) fail
 
 priv fn run_vectors(p: Program, select: Select, move plan: Plan, move ranked: Option<RankedOutput>) -> Rows fails { SqlError } {
     if move ranked is .Some(output) { return execute_partition_top(p, select, plan, move output)? }
+    if plan.direct_order && select.filter == NONE && scan_columns(p, select, plan)? is .Some(rows) { return move rows }
     let state = Pipeline {}
     if plan.stop != plan.offset {
         vector_walk(p, select, plan, mut state)?

@@ -1,0 +1,32 @@
+namespace bloodsql
+
+priv fn vector_value(data: storage.Columns, pos: u64, column: u64) -> Value {
+    if data.is_rowid(column) { return .Int(data.rowid(pos)) }
+    if !data.integers[column].is_empty() { return .Int(data.integers[column].at(pos)) }
+    .Text(data.texts[column].at(pos).to_owned())
+}
+
+@inline(always)
+priv fn integer_at(p: Program, pos: u64, column: u64) -> Option<i64> {
+    if p.vectors is .Some(data) {
+        if data.is_rowid(column) { return .Some(data.rowid(pos)) }
+        if data.integers[column].is_empty() { return .None }
+        return .Some(data.integers[column].at(pos))
+    }
+    let row = p.tables[p.sources[0]].rows[pos]
+    if column == NONE { return .Some(row.rowid) }
+    if row.values[column] is .Int(n) { return .Some(n) }
+    .None
+}
+
+priv fn position_order(p: Program, a: u64, b: u64, column: u64) -> Ordering {
+    if p.vectors is .Some(data) {
+        if data.is_rowid(column) { return data.rowid(a).cmp(data.rowid(b)) }
+        let numbers = data.integers[column]
+        if !numbers.is_empty() { return numbers.at(a).cmp(numbers.at(b)) }
+        return data.texts[column].at(a).cmp(data.texts[column].at(b))
+    }
+    let rows = p.tables[p.sources[0]].rows
+    if column == NONE { return rows[a].rowid.cmp(rows[b].rowid) }
+    compare(rows[a].values[column], rows[b].values[column])
+}

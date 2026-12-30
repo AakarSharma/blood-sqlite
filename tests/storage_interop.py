@@ -31,6 +31,35 @@ class StorageInterop(unittest.TestCase):
             self.assertNotIn("blood trap", run.stderr)
         return run.stdout
 
+    def test_ordered_import_and_file_scan_agree_on_widening_and_text_offsets(self):
+        keys = [-32768, 32767, 0, 2**63 - 1, -(2**63), 32768, -32769, 4, 4]
+        labels = ["", "café", "λ", "K", "🧭", "café", "猫", "a" * 32]
+        rows = [(i * 3 - 700, keys[i % len(keys)], labels[i % len(labels)]) for i in range(1503)]
+        values = ",".join(f"({i},{k},'{label}')" for i, k, label in rows)
+        setup = (
+            "BEGIN; CREATE TABLE t(id INTEGER PRIMARY KEY,k INTEGER,label TEXT);"
+            f"INSERT INTO t VALUES{values}; COMMIT;"
+        )
+        queries = [
+            "SELECT id,label,k FROM t ORDER BY k DESC,label,id DESC LIMIT 113 OFFSET 11",
+            "SELECT id FROM t ORDER BY label DESC,k,id LIMIT 99 OFFSET 7",
+            "SELECT length(label),id FROM t WHERE k<0 ORDER BY id LIMIT 19",
+            "SELECT min(k),max(k),count(*) FROM t",
+            "SELECT count(*),min(length(label)),sum(length(label)),max(length(label)) FROM t",
+        ]
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript(setup)
+            expected = "".join(
+                "|".join(map(str, record)) + "\n"
+                for query in queries for record in db.execute(query)
+            )
+        sql = ";".join(queries)
+        self.assertEqual(self.blood(setup + sql), expected)
+        self.assertEqual(self.blood(sql, "--readonly"), expected)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("SELECT * FROM t ORDER BY id").fetchall(), rows)
+
     def test_cross_engine_schema_evolution(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.executescript("""

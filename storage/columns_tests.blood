@@ -29,14 +29,14 @@ test "typed scans preserve rowids, aliases, indexed fields and projected UTF-8 t
     assert data[0].len() == 320
     assert data[0].is_rowid(0) && data[0].integers[0].is_empty()
     for i in 0..320 { assert data[0].rowid(i) == i.to_i64() * 2 - 200 }
-    assert data[0].integers[1][100] == 0
-    assert data[0].texts[2][100] == "café-100"
+    assert data[0].integers[1].at(100) == 0
+    assert data[0].texts[2].at(100) == "café-100"
     assert data[0].integers[3].is_empty()
     let .Some(numeric) = decode_columns(bytes, [column_plan(bytes, 8)?])? else { fail bloodsql.error("missing column") }
     assert numeric[0].rowids == data[0].rowids
     assert numeric[0].integers[0].is_empty()
     assert numeric[0].texts[2].is_empty()
-    assert numeric[0].integers[3][0] == -600
+    assert numeric[0].integers[3].at(0) == -600
 }
 
 test "typed scans decline stale index entries and mixed storage classes" {
@@ -79,4 +79,22 @@ test "consecutive rowids share the alias and retain an explicit suffix after the
         assert data.rowids.len() == ids.len() - prefix
         for i in 0..ids.len() { assert data.rowid(i) == ids[i] }
     }
+}
+
+test "compact columns retain signed boundaries through widening and UTF-8 offsets" {
+    let numbers: Vec<i64> = [-32768, 32767, 0, 32768, -32769, -12, std.i64.MAX, std.i64.MIN]
+    for start in 0..numbers.len() {
+        let values = IntegerColumn.new()
+        values.reserve(1)
+        for i in start..numbers.len() { values.push(numbers[i]) }
+        values.reserve(17)
+        assert values.len() == numbers.len() - start
+        for i in 0..values.len() { assert values.at(i) == numbers[start + i] }
+    }
+    let words = ["", "αβ", "a\0z", "a🧭", "", "𑁩", "café", ""]
+    let words_column = TextColumn.new()
+    words_column.reserve(3)
+    for text in words { words_column.push(text) }
+    words_column.reserve(512)
+    for i in 0..words_column.len() { assert words_column.at(i) == words[i] }
 }

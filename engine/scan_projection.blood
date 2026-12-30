@@ -11,27 +11,51 @@ priv fn project_columns(row: storage.Row, columns: [Projection]) -> Vec<Value> {
     priv desc: bool,
 }
 
-priv fn row_before(keys: [SortColumn], a: storage.Row, b: storage.Row) -> bool {
+priv fn row_before(p: Program, keys: [SortColumn], a: u64, b: u64) -> bool {
     for term in keys {
-        let col = term.column
-        let cmp = if col == NONE { a.rowid.cmp(b.rowid) } else { compare(a.values[col], b.values[col]) }
+        let cmp = position_order(p, a, b, term.column)
         if cmp != .Equal { return if term.desc { cmp == .Greater } else { cmp == .Less } }
     }
     false
 }
 
-priv fn rank_row(rows: [storage.Row], keys: [SortColumn], limit: u64, pos: u64, mut best: Vec<u64>) {
+priv fn rank_row(p: Program, keys: [SortColumn], limit: u64, pos: u64, mut best: Vec<u64>) -> bool {
     let size = best.len()
-    if size == limit && !row_before(keys, rows[pos], rows[best[size - 1]]) { return }
+    if size == limit && !row_before(p, keys, pos, best[size - 1]) { return false }
     let lo: u64 = 0
     let hi = size
     while lo < hi {
         let mid = lo + (hi - lo) / 2
-        if row_before(keys, rows[pos], rows[best[mid]]) { hi = mid } else { lo = mid + 1 }
+        if row_before(p, keys, pos, best[mid]) { hi = mid } else { lo = mid + 1 }
     }
     if size < limit { best.push(pos) }
     if lo + 1 < best.len() { best.copy_within(lo + 1, lo, best.len() - lo - 1) }
     best[lo] = pos
+    true
+}
+
+priv fn ordered_projection(p: Program, plan: Plan, keys: [SortColumn], span: ScanRange, mut out: Rows) {
+    let best = Vec.with_capacity<u64>(plan.stop)
+    let lead = keys[0]
+    let cutoff: Option<i64> = .None
+    for pos in span.start..span.end {
+        if cutoff is .Some(last) && integer_at(p, pos, lead.column) is .Some(n) {
+            if (lead.desc && n < last) || (!lead.desc && n > last) { continue }
+        }
+        if rank_row(p, keys, plan.stop, pos, mut best) && best.len() == plan.stop {
+            cutoff = integer_at(p, best[plan.stop - 1], lead.column)
+        }
+    }
+    for i in std.num.min(plan.offset, best.len())..best.len() {
+        let pos = best[i]
+        if p.vectors is .Some(data) {
+            let row = Vec.with_capacity<Value>(plan.projections.len())
+            for col in plan.projections { row.push(vector_value(data, pos, col.column)) }
+            out.data.push(move row)
+        } else {
+            out.data.push(project_columns(p.tables[p.sources[0]].rows[pos], plan.projections))
+        }
+    }
 }
 
 priv fn bounds_cover(t: Relation, scan: Scan, predicate: ScanFilter) -> bool {
@@ -50,7 +74,9 @@ priv fn scan_columns(p: Program, q: Select, plan: Plan) -> Option<Rows> fails { 
     if plan.offset == plan.stop { return .Some(move out) }
     let t = p.tables[p.sources[0]]
     let scan = plan.scans[0]
-    let span = scan_span(p, Frame { positions: [], totals: [] }, scan)?
+    let span = if p.vectors is .Some(data) {
+        ScanRange { start: 0, end: data.len() }
+    } else { scan_span(p, Frame { positions: [], totals: [] }, scan)? }
     let filtered = !bounds_cover(t, scan, predicate)
     let positions: Vec<u64> = [NONE]
     let best: Vec<u64> = []
@@ -59,6 +85,11 @@ priv fn scan_columns(p: Program, q: Select, plan: Plan) -> Option<Rows> fails { 
         let column = if term.output == NONE { p.slots[term.expr].column } else { plan.projections[term.output].column }
         keys.push(SortColumn { column, desc: term.desc })
     }
+    if plan.direct_order && !filtered && scan.index == NONE && !plan.reverse {
+        ordered_projection(p, plan, keys, span, mut out)
+        return .Some(move out)
+    }
+    if p.vectors.is_some() { return .None }
     let seen: u64 = 0
     if !filtered { out.data.reserve(std.num.min(plan.stop, span.end - span.start)) }
     for i in span.start..span.end {
@@ -71,7 +102,7 @@ priv fn scan_columns(p: Program, q: Select, plan: Plan) -> Option<Rows> fails { 
             if !accepted { continue }
         }
         if plan.direct_order {
-            rank_row(t.rows, keys, plan.stop, pos, mut best)
+            let _ = rank_row(p, keys, plan.stop, pos, mut best)
         } else {
             if seen >= plan.offset { out.data.push(project_columns(row, plan.projections)) }
             seen += 1

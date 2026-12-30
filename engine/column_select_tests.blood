@@ -1,5 +1,17 @@
 namespace bloodsql
 
+priv fn texts(items: [str]) -> storage.TextColumn {
+    let values = storage.TextColumn.new()
+    for item in items { values.push(item) }
+    values
+}
+
+priv fn ints(items: [i64]) -> storage.IntegerColumn {
+    let values = storage.IntegerColumn.new()
+    for item in items { values.push(item) }
+    values
+}
+
 priv fn column_select(tables: [Relation], stmt: Statement, data: [storage.Columns]) -> Option<Rows> fails { SqlError } {
     let .Some(query) = vector_query(tables, stmt, [])? else { return .None }
     let BoundSelect { program: p, plan, select, ranked } = move query
@@ -10,7 +22,9 @@ priv fn column_select(tables: [Relation], stmt: Statement, data: [storage.Column
 test "typed snapshots and rows agree on groups, filters, SQL expressions and result order" {
     let t = demo_table()?
     let data = storage.Columns {
-        rowids: [1,2,3,4,5], integers: [[1,2,3,4,5],[],[10,9,8,7,6]], texts: [[],["b","a","b","a","b"],[]],
+        rowids: [1,2,3,4,5],
+        integers: [ints([1,2,3,4,5]), ints([]), ints([10,9,8,7,6])],
+        texts: [texts([]), texts(["b","a","b","a","b"]), texts([])],
     }
     let tables = [move t]
     let columns = [move data]
@@ -42,7 +56,9 @@ test "vector reductions preserve overflow errors, empty tables and dynamic filte
     t.rows.clear()
     let tables = [move t]
     let columns = [storage.Columns {
-        rowids: [1,2], integers: [[1,2],[],[std.i64.MAX,1]], texts: [[],["a","b"],[]],
+        rowids: [1,2],
+        integers: [ints([1,2]), ints([]), ints([std.i64.MAX,1])],
+        texts: [texts([]), texts(["a","b"]), texts([])],
     }]
     let queries = parse("SELECT sum(score) FROM t;
         SELECT count(*), sum(score), min(score) FROM t WHERE id+0>0;
@@ -51,7 +67,7 @@ test "vector reductions preserve overflow errors, empty tables and dynamic filte
         SELECT tag FROM t WHERE id=1;
         SELECT * FROM t JOIN t AS b ON b.id=t.id")?
     assert (try column_select(tables, queries[0], columns)).is_err()
-    let empty = [storage.Columns { integers: [[],[],[]], texts: [[],[],[]] }]
+    let empty = [storage.Columns { integers: [ints([]),ints([]),ints([])], texts: [texts([]),texts([]),texts([])] }]
     let .Some(result) = column_select(tables, queries[1], empty)? else { fail error("expected result") }
     assert result.data == [[.Int(0),.Null,.Null]]
     let .Some(count) = column_select(tables, queries[2], columns)? else { fail error("expected count") }
@@ -79,4 +95,41 @@ test "typed file scans share named and hidden rowids without masking ordinary ro
     assert column_batch(bytes, stmts, Options {}, mut actual)?
     for stmt in stmts { append_rows(mut expected, db.execute(stmt, [])?, Options {}) }
     assert actual == expected
+}
+
+test "bounded projections keep stable ties and compare full-width integers after narrow keys" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY,k INTEGER,tag TEXT);
+        INSERT INTO t VALUES (-8,32767,'a'),(1,-32768,'z'),(2,-32769,'a'),(3,32768,'b'),
+            (4,32768,'a'),(5,9223372036854775807,'雪'),(6,-9223372036854775808,''),
+            (8,32768,'a'),(9,12,'café'),(10,32768,'a')")?
+    let sql = "SELECT id,tag FROM t ORDER BY k DESC,tag ASC,id DESC LIMIT 4 OFFSET 1;
+        SELECT id FROM t ORDER BY k,tag LIMIT 5 OFFSET 2;
+        SELECT k,tag FROM t ORDER BY tag,k DESC LIMIT 999;
+        SELECT tag FROM t ORDER BY k DESC LIMIT 4 OFFSET 1;
+        SELECT id FROM t ORDER BY k LIMIT 0;
+        SELECT count(*),count(length(tag)),sum(length(tag)),max(length(tag)) FROM t;
+        SELECT min(octet_length(tag)),sum(octet_length(tag)) FROM t;
+        SELECT sum(octet_length(tag)),sum(length(tag)) FROM t;
+        SELECT k,count(*),sum(length(tag)) FROM t GROUP BY k;"
+    let file = db.to_image()?
+    let expected: Vec<u8> = []
+    let actual: Vec<u8> = []
+    execute_memory(mut db, sql, Options {}, mut expected)?
+    assert column_batch(file, read_batch(sql)?, Options {}, mut actual)?
+    assert actual == expected
+    assert batch(mut db, "SELECT id FROM t ORDER BY k DESC,tag ASC,id DESC LIMIT 4 OFFSET 1")?.data ==
+        [[.Int(10)], [.Int(8)], [.Int(4)], [.Int(3)]]
+}
+
+test "length reductions retain NULL, nontext and mixed storage semantics" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE sample(v);
+        INSERT INTO sample VALUES (NULL),('🐳'),('z'),(''),('éé')")?
+    assert batch(mut db, "SELECT count(*),count(length(v)),sum(length(v)),min(length(v)),max(length(v)) FROM sample")?.data ==
+        [[.Int(5),.Int(4),.Int(4),.Int(0),.Int(2)]]
+    assert batch(mut db, "SELECT sum(octet_length(v)),sum(length(v)) FROM sample")?.data == [[.Int(9),.Int(4)]]
+    let _ = batch(mut db, "INSERT INTO sample VALUES (123),(X'00FF'),('x'||char(0)||'y')")?
+    assert batch(mut db, "SELECT sum(length(v)) FROM sample")?.data == [[.Int(10)]]
+    assert batch(mut db, "SELECT sum(octet_length(v)) FROM sample")?.data == [[.Int(17)]]
 }

@@ -72,21 +72,8 @@ priv fn group_bucket(mut index: IntegerGroups, key: i64, pos: u64) -> u64 {
 }
 
 @inline(always)
-priv fn group_number(p: Program, pos: u64, column: u64) -> Option<i64> {
-    if p.vectors is .Some(data) {
-        if data.is_rowid(column) { return .Some(data.rowid(pos)) }
-        if data.integers[column].is_empty() { return .None }
-        return .Some(data.integers[column][pos])
-    }
-    let row = p.tables[p.sources[0]].rows[pos]
-    if column == NONE { return .Some(row.rowid) }
-    if row.values[column] is .Int(n) { return .Some(n) }
-    .None
-}
-
-@inline(always)
 priv fn scaled_key(p: Program, pos: u64, scale: IntegerScale) -> Option<i64> {
-    let .Some(n) = group_number(p, pos, scale.column) else { return .None }
+    let .Some(n) = integer_at(p, pos, scale.column) else { return .None }
     let .Ok(product) = try n.checked_mul(scale.factor) else { return .None }
     try product.checked_add(scale.offset)
 }
@@ -97,6 +84,7 @@ priv fn reduce_groups(p: Program, id: u64, span: ScanRange, predicate: ScanFilte
                       mut groups: Groups) -> bool fails { SqlError } {
     let .Some(by) = integer_group(p, id) else { return false }
     let .Some(spec) = column_reduction(p, measures) else { return false }
+    if spec.length.is_some() { return false }
     let filtered = !predicate.ranges.is_empty() || !predicate.prefixes.is_empty()
     let positions: Vec<u64> = [NONE]
     let index = IntegerGroups {}
@@ -131,12 +119,12 @@ priv fn reduce_groups(p: Program, id: u64, span: ScanRange, predicate: ScanFilte
         }
         let i = group_bucket(mut index, key, pos)
         if spec.filter is .Some(column) {
-            let .Some(n) = group_number(p, pos, column) else { return false }
+            let .Some(n) = integer_at(p, pos, column) else { return false }
             if n == 0 { continue }
         }
         index.buckets[i].stats.rows += 1
         if !spec.has_column { continue }
-        let .Some(n) = group_number(p, pos, spec.column) else {
+        let .Some(n) = integer_at(p, pos, spec.column) else {
             if read_column(p, frame, 0, spec.column) is .Null { continue }
             return false
         }
