@@ -59,6 +59,11 @@ priv fn collisions(t: Relation, row: storage.Row) -> Vec<i64> {
 }
 
 priv fn write_row(mut t: Relation, move row: storage.Row, policy: str, mut undo: Vec<Undo>) -> bool fails { SqlError } {
+    if t.indexes.is_empty() && (t.rows.is_empty() || t.rows[t.rows.len() - 1].rowid < row.rowid) {
+        undo.push(.Inserted(row.rowid))
+        t.rows.push(move row)
+        return true
+    }
     let conflicts_with = collisions(t, row)
     if !conflicts_with.is_empty() {
         if policy == "ignore" { return false }
@@ -103,6 +108,12 @@ priv fn check_row(t: Relation, mut row: storage.Row, policy: str) -> bool fails 
                 fail error("NOT NULL constraint failed: ${t.name}.${field.name}")
             }
         }
+        match row.values[i] {
+            .Int(_) if field.affinity != .Text && field.affinity != .Real => continue,
+            .Text(_) if !numeric_affinity(field.affinity) => continue,
+            .Null | .Blob(_) => continue,
+            _ => {},
+        }
         let original = std.mem.replace(mut row.values[i], Value.Null)
         row.values[i] = apply_affinity(move original, field.affinity)
     }
@@ -146,7 +157,11 @@ priv fn insert_record(t: Relation, columns: [Option<u64>], move values: Vec<Valu
             i += 1
         }
     }
-    let rowid = if key is .Null { fresh_key(t, sequence)? } else { checked_key(key)? }
+    let rowid = match key {
+        .Int(n) => n,
+        .Null => fresh_key(t, sequence)?,
+        _ => checked_key(key)?,
+    }
     storage.Row { rowid, values: move data }
 }
 
@@ -192,7 +207,9 @@ priv fn insert_batch(mut t: Relation, plan: InsertPlan, insert: Insert, exprs: [
                      move source: Vec<Vec<Value>>, sequence_id: i64, mut stats: Counters,
                      mut result: Rows) -> Vec<Undo> fails { SqlError } {
     let state = InsertState { sequence: t.sequence, stats }
-    let paused = pause_indexes(mut t, plan, insert.rows.len() + insert.literals.len() + source.len())
+    let count = insert.rows.len() + insert.literals.len() + source.len()
+    state.undo.reserve(count)
+    let paused = pause_indexes(mut t, plan, count)
     errdefer {
         reverse_edits(mut t, mut state.undo)
         resume_indexes(mut t, mut paused, [])
