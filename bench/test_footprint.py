@@ -1,13 +1,19 @@
 import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from footprint import MeteredEngine, peak_rss
+from footprint import MeteredEngine, peak_rss, previous_build
 from run import BenchmarkError, Engine
 
 
 class FootprintTests(unittest.TestCase):
+    def test_rejects_a_mislabeled_earlier_executable(self):
+        report = Path(__file__).with_name("results") / "upstream-m4-pro.json"
+        with self.assertRaisesRegex(BenchmarkError, "Earlier Blood binary hash"):
+            previous_build(Path(sys.executable), report)
+
     def test_read_maximum_rss_instead_of_peak_footprint(self):
         output = """\
               0.02 real        0.00 user        0.00 sys
