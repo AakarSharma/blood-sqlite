@@ -31,13 +31,15 @@ priv fn select_sources(mut p: Parser, mut derived: Vec<Derived>) -> Vec<Source> 
     if !eat(mut p, "from")? { return sources }
     loop {
         let left = false
+        let natural = false
         if !sources.is_empty() && !eat(mut p, ",")? {
+            natural = eat(mut p, "natural")?
             if eat(mut p, "left")? {
                 left = true
                 if p.token.key == "outer" { advance(mut p)? }
             } else if p.token.key == "inner" || p.token.key == "cross" {
                 advance(mut p)?
-            } else if p.token.key != "join" {
+            } else if !natural && p.token.key != "join" {
                 break
             }
             expect(mut p, "join")?
@@ -70,8 +72,19 @@ priv fn select_sources(mut p: Parser, mut derived: Vec<Derived>) -> Vec<Source> 
         }
         let alias = parse_alias(mut p)?
         if alias.is_empty() { alias = move implicit }
-        let on = if !sources.is_empty() && eat(mut p, "on")? { parse_expr(mut p, 1)? } else { NONE }
-        sources.push(Source { table, alias, left, on })
+        if natural && (p.token.key == "on" || p.token.key == "using") {
+            fail error("a NATURAL join may not have an ON or USING clause")
+        }
+        let on = NONE
+        let using_columns: Vec<str> = []
+        if !sources.is_empty() {
+            if eat(mut p, "on")? {
+                on = parse_expr(mut p, 1)?
+            } else if eat(mut p, "using")? {
+                using_columns = name_list(mut p, false)?
+            }
+        }
+        sources.push(Source { table, alias, left, on, natural, using_columns })
     }
     sources
 }

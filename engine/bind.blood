@@ -10,7 +10,15 @@ namespace bloodsql
     priv grouped: bool = false,
 }
 
+@derive(Copy) priv struct JoinKey {
+    priv left_source: u64,
+    priv left_column: u64,
+    priv right_source: u64,
+    priv right_column: u64,
+}
+
 priv struct Program {
+    priv join_keys: Vec<JoinKey> = [],
     priv candidate: Option<view storage.Row> = .None,
     priv tables: [Relation],
     priv exprs: [Expr],
@@ -25,6 +33,42 @@ priv fn source_name(source: Source) -> view str {
     if source.alias.is_empty() { source.table } else { source.alias }
 }
 
+priv fn merged_column(p: Program, source: u64, column: u64) -> bool {
+    p.join_keys.any({ key => key.right_source == source && key.right_column == column })
+}
+
+priv fn join_key(p: Program, source: u64, column: u64) -> Option<JoinKey> {
+    if column == NONE { return .None }
+    let name = p.tables[p.sources[source]].fields[column].name
+    for i in 0..source {
+        let left = field_number(p.tables[p.sources[i]], name)
+        if left != NONE {
+            return .Some(JoinKey {
+                left_source: i, left_column: left, right_source: source, right_column: column,
+            })
+        }
+    }
+    .None
+}
+
+priv fn bind_join(mut p: Program, source: Source, i: u64) fails { SqlError } {
+    let right = p.sources[i]
+    if source.natural {
+        for column in 0..p.tables[right].fields.len() {
+            if join_key(p, i, column) is .Some(key) { p.join_keys.push(key) }
+        }
+    } else {
+        for name in source.using_columns {
+            let column = field_number(p.tables[right], name)
+            if merged_column(p, i, column) { continue }
+            let .Some(key) = join_key(p, i, column) else {
+                fail error("cannot join using column $name - column not present in both tables")
+            }
+            p.join_keys.push(key)
+        }
+    }
+}
+
 priv fn bind_column(p: Program, sources: [Source], items: [Item], qualifier: str, name: str) -> Slot fails { SqlError } {
     let found = Slot {}
     for i in 0..sources.len() {
@@ -32,7 +76,10 @@ priv fn bind_column(p: Program, sources: [Source], items: [Item], qualifier: str
         let t = p.tables[p.sources[i]]
         let col = field_number(t, name)
         if col == NONE { continue }
-        if found.source != NONE { fail error("ambiguous column name: $name") }
+        if found.source != NONE {
+            if merged_column(p, i, col) { continue }
+            fail error("ambiguous column name: $name")
+        }
         found = Slot { source: i, column: col, affinity: t.fields[col].affinity, inputs: i + 1 }
     }
     if found.source != NONE { return found }
@@ -146,7 +193,12 @@ priv fn bind_program(tables: [Relation], exprs: [Expr], params: [Value], counter
                      sources: [Source], items: [Item], allow_groups: bool) -> Program fails { SqlError } {
     if sources.len() > 64 { fail error("at most 64 tables in a join") }
     let p = Program { tables, exprs, params, counters, slots: Vec.with_capacity(exprs.len()) }
-    for source in sources { p.sources.push(table_number(tables, source.table)?) }
+    for source in sources {
+        p.sources.push(table_number(tables, source.table)?)
+        if source.natural || !source.using_columns.is_empty() {
+            bind_join(mut p, source, p.sources.len() - 1)?
+        }
+    }
     for i in 0..exprs.len() {
         let slot = resolve(p, sources, items, exprs[i], allow_groups)?
         if slot.aggregate != NONE { p.aggregates.push(i) }

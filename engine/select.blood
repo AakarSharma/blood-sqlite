@@ -1,6 +1,7 @@
 namespace bloodsql
 
 @derive(Copy) priv struct Projection {
+    priv explicit_alias: bool = false,
     priv expr: u64 = NONE,
     priv source: u64 = NONE,
     priv column: u64 = NONE,
@@ -38,6 +39,13 @@ priv struct Pipeline {
     priv done: bool = false,
 }
 
+priv fn repeated_source(sources: [Source], index: u64) -> bool {
+    for i in 0..sources.len() {
+        if i != index && same_name(source_name(sources[i]), source_name(sources[index])) { return true }
+    }
+    false
+}
+
 priv fn expand_item(p: Program, q: Select, item: Item, mut plan: Plan) fails { SqlError } {
     let id = item.expr
     if p.exprs[id] is .Star(qualifier) {
@@ -45,8 +53,15 @@ priv fn expand_item(p: Program, q: Select, item: Item, mut plan: Plan) fails { S
         for s in 0..q.sources.len() {
             if !qualifier.is_empty() && !same_name(source_name(q.sources[s]), qualifier) { continue }
             let t = p.tables[p.sources[s]]
+            let repeated = !p.join_keys.is_empty() && repeated_source(q.sources, s)
             for c in 0..t.fields.len() {
-                plan.projections.push(Projection { source: s, column: c })
+                if qualifier.is_empty() && merged_column(p, s, c) { continue }
+                if repeated {
+                    let slot = bind_column(p, q.sources, [], source_name(q.sources[s]), t.fields[c].name)?
+                    plan.projections.push(Projection { source: slot.source, column: slot.column })
+                } else {
+                    plan.projections.push(Projection { source: s, column: c })
+                }
                 plan.columns.push(t.fields[c].name.clone())
             }
         }
@@ -58,7 +73,7 @@ priv fn expand_item(p: Program, q: Select, item: Item, mut plan: Plan) fails { S
         let t = p.tables[p.sources[slot.source]]
         if slot.column == NONE { "rowid" } else { t.fields[slot.column].name.clone() }
     } else { item.label.clone() }
-    plan.projections.push(Projection { expr: id, source: slot.source, column: slot.column })
+    plan.projections.push(Projection { expr: id, source: slot.source, column: slot.column, explicit_alias: !item.alias.is_empty() })
     plan.columns.push(move label)
 }
 
@@ -73,7 +88,9 @@ priv fn ordinal(expr: Expr, n: u64) -> u64 fails { SqlError } {
 priv fn output_term(p: Program, plan: Plan, id: u64) -> u64 fails { SqlError } {
     if p.exprs[id] is .Column(q, name) && q.is_empty() {
         for i in 0..plan.columns.len() {
-            if same_name(plan.columns[i], name) { return i }
+            if !same_name(plan.columns[i], name) { continue }
+            let col = plan.projections[i]
+            if p.join_keys.is_empty() || col.explicit_alias || col.expr == NONE { return i }
         }
     }
     ordinal(p.exprs[id], plan.columns.len())?
@@ -198,6 +215,23 @@ priv fn emit_row(p: Program, q: Select, plan: Plan, frame: Frame, mut state: Pip
     }
 }
 
+priv fn matches_join(p: Program, positions: [u64], keys: [JoinKey]) -> bool {
+    for key in keys {
+        let a = positions[key.left_source]
+        if a == NONE { return false }
+        let b = positions[key.right_source]
+        let left = p.tables[p.sources[key.left_source]]
+        let right = p.tables[p.sources[key.right_source]]
+        let x = left.rows[a].values[key.left_column]
+        let y = right.rows[b].values[key.right_column]
+        if x is .Null || y is .Null { return false }
+        let la = left.fields[key.left_column].affinity
+        let ra = right.fields[key.right_column].affinity
+        if with_affinity(x, la, y, ra) != .Equal { return false }
+    }
+    true
+}
+
 priv fn walk(p: Program, q: Select, plan: Plan, n: u64, mut positions: Vec<u64>, mut state: Pipeline) fails { SqlError } {
     if n == plan.scans.len() {
         let frame = Frame { positions, totals: [] }
@@ -216,6 +250,7 @@ priv fn walk(p: Program, q: Select, plan: Plan, n: u64, mut positions: Vec<u64>,
     for at in span.start..span.end {
         let pos = if plan.reverse { span.end - 1 - (at - span.start) } else { at }
         positions[n] = scan_position(t, scan.index, pos)?
+        if !scan.join_keys.is_empty() && !matches_join(p, positions, scan.join_keys) { continue }
         if !passes(p, Frame { positions, totals: [] }, q.sources[n].on)? { continue }
         matched = true
         walk(p, q, plan, n + 1, mut positions, mut state)?

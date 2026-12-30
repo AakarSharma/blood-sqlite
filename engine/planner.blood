@@ -2,13 +2,16 @@ namespace bloodsql
 
 @derive(Copy) priv enum BoundKind { Equal, Lower(bool), Upper(bool) }
 
+@derive(Copy) priv enum BoundInput { Expr(u64), Joined(u64, u64) }
+
 @derive(Copy) priv struct Bound {
     priv column: u64,
     priv kind: BoundKind,
-    priv rhs: u64,
+    priv rhs: BoundInput,
 }
 
 priv struct Scan {
+    priv join_keys: Vec<JoinKey> = [],
     priv source: u64,
     priv index: u64 = NONE,
     priv bounds: Vec<Bound> = [],
@@ -19,12 +22,16 @@ priv struct Scan {
     priv end: u64,
 }
 
+priv fn searchable_comparison(indexed: Affinity, other: Affinity) -> bool {
+    numeric_affinity(indexed) || !numeric_affinity(other)
+}
+
 priv fn add_bound(p: Program, source: u64, target: u64, rhs: u64, kind: BoundKind, mut out: Vec<Bound>) {
     let a = p.slots[target]
     let b = p.slots[rhs]
     if a.source != source || b.inputs > source || b.grouped { return }
-    if !numeric_affinity(a.affinity) && numeric_affinity(b.affinity) { return }
-    out.push(Bound { column: a.column, kind, rhs })
+    if !searchable_comparison(a.affinity, b.affinity) { return }
+    out.push(Bound { column: a.column, kind, rhs: .Expr(rhs) })
 }
 
 priv fn collect_bounds(p: Program, source: u64, id: u64, mut out: Vec<Bound>) {
@@ -65,6 +72,15 @@ priv fn plan_scan(p: Program, source: u64, filter: u64, on: u64, left: bool) -> 
     if !left { collect_bounds(p, source, filter, mut candidates) }
     collect_bounds(p, source, on, mut candidates)
     let scan = Scan { source }
+    for key in p.join_keys {
+        if key.right_source != source { continue }
+        scan.join_keys.push(key)
+        let left_kind = p.tables[p.sources[key.left_source]].fields[key.left_column].affinity
+        if !searchable_comparison(t.fields[key.right_column].affinity, left_kind) { continue }
+        candidates.push(Bound {
+            column: key.right_column, kind: .Equal, rhs: .Joined(key.left_source, key.left_column),
+        })
+    }
     let best: u64 = 0
     for bound in candidates {
         let pk = bound.column == t.rowid_column
@@ -129,8 +145,17 @@ priv fn seek(t: Relation, index: u64, key: Value, after: bool) -> u64 {
 
 priv fn scan_key(p: Program, frame: Frame, t: Relation, bound: Bound) -> Value fails { SqlError } {
     let a = if bound.column == NONE { Affinity.Integer } else { t.fields[bound.column].affinity }
-    let ba = p.slots[bound.rhs].affinity
-    let k = evaluate(p, frame, bound.rhs)?
+    let ba = Affinity.None
+    let k = match bound.rhs {
+        .Expr(id) => {
+            ba = p.slots[id].affinity
+            evaluate(p, frame, id)?
+        },
+        .Joined(source, column) => {
+            ba = p.tables[p.sources[source]].fields[column].affinity
+            read_column(p, frame, source, column)
+        },
+    }
     if numeric_affinity(a) && !numeric_affinity(ba) && k is .Text(_) {
         k = apply_affinity(move k, .Numeric)
     } else if a == .Text && ba == .None {
@@ -145,6 +170,7 @@ priv fn scan_span(p: Program, frame: Frame, scan: Scan) -> Span fails { SqlError
     let hi = t.rows.len()
     for bound in scan.bounds {
         let k = scan_key(p, frame, t, bound)?
+        if k is .Null && bound.rhs is .Joined(_, _) { return Span { start: 0, end: 0 } }
         match bound.kind {
             .Equal => {
                 lo = std.num.max(lo, seek(t, scan.index, k, false))

@@ -132,7 +132,7 @@ select-core =
 ```
 
 - Items can be expressions with an optional alias, `*` or `table.*`. Sources can be tables, common table expressions (CTEs) or parenthesized, uncorrelated queries. An alias may omit `AS`.
-- Joins support comma, `JOIN`, `INNER JOIN`, `LEFT [OUTER] JOIN` and `CROSS JOIN`, with optional `ON` expressions.
+- Comma joins, `JOIN`, `INNER JOIN`, `LEFT [OUTER] JOIN` and `CROSS JOIN` accept either `ON expression` or `USING (column, ...)`. Prefix a join with `NATURAL` to match every shared column name automatically. A natural join takes no additional condition. With no shared names, every pair matches. Each matching key uses SQL equality, so two NULLs never match. For `USING` and `NATURAL`, an unqualified key and bare `*` keep the left value and its affinity. Qualified references such as `b.key` and `b.*` still expose the right side, including NULLs on unmatched left joins.
 - `LIMIT offset, count` reverses the two arguments relative to `LIMIT count OFFSET offset`.
 - Compound operators evaluate left to right. Each arm must have the same width. `UNION ALL` preserves duplicates. The other operators compare whole rows and treat two NULLs as equal. A final compound `ORDER BY` takes output names or one-based positions.
 - Declare CTEs before referencing them. CTEs and subqueries in `FROM` are materialized in memory. A CTE shadows a physical table of the same name. Use `main.table_name` to read the physical table. The engine supports plans only for simple SELECTs.

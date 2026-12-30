@@ -1,0 +1,139 @@
+namespace bloodsql
+
+test "USING exposes the left key once and keeps qualified keys and wildcards intact" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE a(Label TEXT, K TEXT);
+        CREATE TABLE b(k INTEGER, value TEXT);
+        INSERT INTO a VALUES ('a','01'),('b','2'),('c',NULL);
+        INSERT INTO b VALUES (1,'one'), (1,'again'), (NULL,'unknown')")?
+    let rows = batch(mut db, "SELECT * FROM a LEFT JOIN b USING(k) ORDER BY Label,b.rowid")?
+    assert rows.columns == ["Label", "K", "value"]
+    assert rows.data == [
+        [.Text("a"), .Text("01"), .Text("one")],
+        [.Text("a"), .Text("01"), .Text("again")],
+        [.Text("b"), .Text("2"), .Null],
+        [.Text("c"), .Null, .Null],
+    ]
+    let fields = batch(mut db, "SELECT k, l.*, r.* FROM a AS l LEFT JOIN b r USING(\"K\", k)
+        WHERE l.Label <> 'c' ORDER BY Label, r.rowid")?
+    assert fields.columns == ["K", "Label", "K", "k", "value"]
+    assert fields.data[0] == [.Text("01"), .Text("a"), .Text("01"), .Int(1), .Text("one")]
+    assert fields.data[2] == [.Text("2"), .Text("b"), .Text("2"), .Null, .Null]
+    assert batch(mut db, "SELECT k FROM a JOIN b USING(k) WHERE k=1")?.data.is_empty()
+    assert batch(mut db, "SELECT count(*) FROM a JOIN b USING(k) WHERE b.k='01'")?.data == [[.Int(2)]]
+}
+
+test "NATURAL compares every shared name with SQL NULL semantics and preserves column order" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE a(team TEXT, id INT, title TEXT);
+        CREATE TABLE b(note TEXT, ID INT, Team TEXT);
+        INSERT INTO a VALUES ('x',1,'A'), ('x',2,'B'), (NULL,3,'C');
+        INSERT INTO b VALUES ('hit',1,'x'), ('other',2,'y'), ('unknown',3,NULL)")?
+    let rows = batch(mut db, "SELECT * FROM a NATURAL LEFT OUTER JOIN b ORDER BY 2")?
+    assert rows.columns == ["team", "id", "title", "note"]
+    assert rows.data == [
+        [.Text("x"), .Int(1), .Text("A"), .Text("hit")],
+        [.Text("x"), .Int(2), .Text("B"), .Null],
+        [.Null, .Int(3), .Text("C"), .Null],
+    ]
+    let explicit = batch(mut db, "SELECT * FROM a LEFT JOIN b USING (id, team) ORDER BY id")?
+    assert rows.columns == explicit.columns && rows.data == explicit.data
+    let inner = batch(mut db, "SELECT title,note FROM a NATURAL INNER JOIN b")?
+    assert inner.data == [[.Text("A"), .Text("hit")]]
+    let by_id = batch(mut db, "SELECT a.team,b.Team FROM a CROSS JOIN b USING(id) ORDER BY id")?
+    assert by_id.data == [[.Text("x"), .Text("x")], [.Text("x"), .Text("y")], [.Null, .Null]]
+}
+
+test "NATURAL rebinds common names after a schema change and handles disjoint sources" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE a(k INT); CREATE TABLE b(y TEXT); INSERT INTO a VALUES(1),(2)")?
+    let cursor: u64 = 0
+    let .Some(query) = prepare_next("SELECT * FROM a NATURAL LEFT JOIN b ORDER BY k,y", mut cursor)? else {
+        fail error("expected a prepared join")
+    }
+    assert db.execute(query, [])?.data == [[.Int(1), .Null], [.Int(2), .Null]]
+    let _ = batch(mut db, "INSERT INTO b VALUES('p'),('q')")?
+    assert db.execute(query, [])?.data.len() == 4
+    let _ = batch(mut db, "ALTER TABLE b ADD K INT DEFAULT 1")?
+    let after = db.execute(query, [])?
+    assert after.columns == ["k", "y"]
+    assert after.data == [[.Int(1), .Text("p")], [.Int(1), .Text("q")], [.Int(2), .Null]]
+}
+
+test "USING chains preserve the first key after a missing right row" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE a(k INT);
+        CREATE TABLE b(k INT, extra TEXT);
+        CREATE TABLE c(k INT, label TEXT);
+        INSERT INTO a VALUES(1),(2);
+        INSERT INTO b VALUES(1,'a');
+        INSERT INTO c VALUES(1,'first'),(2,'second')")?
+    let rows = batch(mut db, "WITH src AS (SELECT * FROM a)
+        SELECT k,b.k,r.k,label FROM src LEFT JOIN b USING(k)
+        NATURAL JOIN (SELECT * FROM c) r ORDER BY k DESC")?
+    assert rows.data == [[.Int(2), .Null, .Int(2), .Text("second")], [.Int(1), .Int(1), .Int(1), .Text("first")]]
+    let group = batch(mut db, "SELECT k,count(b.k) FROM a LEFT JOIN b USING(k) JOIN c USING(k) GROUP BY k ORDER BY k")?
+    assert group.data == [[.Int(1), .Int(1)], [.Int(2), .Int(0)]]
+    let missing = batch(mut db, "SELECT * FROM a LEFT JOIN b USING(k) WHERE b.k IS NULL")?
+    assert missing.data == [[.Int(2), .Null]]
+}
+
+test "USING chooses safe index probes and orders by the merged key unless explicitly aliased" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE a(k TEXT); CREATE INDEX ak ON a(k);
+        CREATE TABLE b(k INT); CREATE INDEX bk ON b(k);
+        INSERT INTO a VALUES ('01'),('2'),('10'); INSERT INTO b VALUES(1),(10)")?
+    let plan = batch(mut db, "EXPLAIN QUERY PLAN SELECT * FROM a NATURAL LEFT JOIN b")?
+    assert plan.data[1][3].to_text().contains("USING INDEX bk")
+    let merged = batch(mut db, "SELECT b.k FROM a LEFT JOIN b USING(k) ORDER BY k LIMIT 2")?
+    assert merged.data == [[.Int(1)], [.Int(10)]]
+    let alias = batch(mut db, "SELECT b.k AS k FROM a LEFT JOIN b USING(k) ORDER BY k LIMIT 2")?
+    assert alias.data == [[.Null], [.Int(1)]]
+    let priority = batch(mut db, "SELECT k,b.k AS k FROM a LEFT JOIN b USING(k) ORDER BY k LIMIT 1")?
+    assert priority.data == [[.Text("2"), .Null]]
+    let reverse = batch(mut db, "SELECT k,a.k FROM b INNER JOIN a USING(k) ORDER BY k")?
+    assert reverse.data == [[.Int(1), .Text("01")], [.Int(10), .Text("10")]]
+    let _ = batch(mut db, "CREATE TABLE c(k INTEGER PRIMARY KEY); INSERT INTO c VALUES(1)")?
+    let primary = batch(mut db, "EXPLAIN QUERY PLAN SELECT * FROM a INNER JOIN c USING(k)")?
+    assert primary.data[1][3].to_text().contains("INTEGER PRIMARY KEY")
+    assert batch(mut db, "SELECT * FROM a JOIN c USING(k)")?.data == [[.Text("01")]]
+}
+
+test "USING rejects missing keys and incompatible clauses and preserves unrelated ambiguity" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE a(k,x); CREATE TABLE b(k,x,y); CREATE TABLE c(k)")?
+    let invalid: Vec<str> = [
+        "SELECT * FROM a USING(k)",
+        "SELECT * FROM a JOIN b USING()",
+        "SELECT * FROM a JOIN b USING(y)",
+        "SELECT * FROM a JOIN c USING(x)",
+        "SELECT * FROM a JOIN b USING(rowid)",
+        "SELECT * FROM a JOIN b USING(a.k)",
+        "SELECT * FROM a JOIN b USING(k) ON 1",
+        "SELECT * FROM a JOIN b ON 1 USING(k)",
+        "SELECT * FROM a NATURAL JOIN b ON 1",
+        "SELECT * FROM a NATURAL LEFT JOIN b USING(k)",
+        "SELECT x FROM a JOIN b USING(k)",
+        "SELECT k FROM a,b JOIN c USING(k)",
+        "SELECT * FROM a JOIN a USING(k)",
+    ]
+    for sql in invalid { assert (try batch(mut db, sql)).is_err() }
+    assert batch(mut db, "SELECT * FROM a NATURAL JOIN a")?.columns == ["k", "x"]
+}
+
+test "NATURAL in stored views preserves merged column metadata through image reloads" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE a(k TEXT,x INT);
+        CREATE TABLE b(k INT,y INT);
+        INSERT INTO a VALUES('01',2),('2',8);
+        INSERT INTO b VALUES(1,4);
+        CREATE VIEW pairs AS SELECT * FROM a NATURAL LEFT JOIN b")?
+    let restored = Database.from_image(db.to_image()?)?
+    let fields = batch(mut restored, "PRAGMA table_info(pairs)")?
+    assert fields.data.len() == 3 && fields.data[0][2] == .Text("TEXT")
+    let rows = batch(mut restored, "SELECT * FROM pairs ORDER BY k")?
+    assert rows.columns == ["k", "x", "y"]
+    assert rows.data == [[.Text("01"), .Int(2), .Int(4)], [.Text("2"), .Int(8), .Null]]
+    let joined = batch(mut restored, "SELECT k,b.k FROM pairs JOIN b USING(k)")?
+    assert joined.data == [[.Text("01"), .Int(1)]]
+}

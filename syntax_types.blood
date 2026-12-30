@@ -157,6 +157,8 @@ pub struct Item {
 }
 
 pub struct Source {
+    pub natural: bool = false,
+    pub using_columns: Vec<str> = [],
     pub table: str,
     pub alias: str,
     pub left: bool,
