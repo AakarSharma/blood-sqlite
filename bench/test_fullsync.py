@@ -9,6 +9,15 @@ from workloads import create_database
 
 
 class FullSyncTests(unittest.TestCase):
+    def test_file_policies_do_not_change_in_memory_invocations(self):
+        for engine in (
+            FullSyncSQLite("sqlite3", Path("sqlite3"), True),
+            FsyncBlood("blood-sqlite", Path("blood-sqlite")),
+        ):
+            ordinary = Engine(engine.label, engine.executable, engine.sqlite_cli)
+            self.assertEqual(engine.command(":memory:", None), ordinary.command(":memory:", None))
+            self.assertNotEqual(engine.command("db.sqlite", None), ordinary.command("db.sqlite", None))
+
     def test_fsync_mode_preserves_blood_input_and_rejects_steady_state(self):
         sync = FsyncBlood("candidate", Path("blood-sqlite"))
         self.assertEqual(sync.command("fixture", None), ["blood-sqlite", "--sync", "fsync", "fixture"])
