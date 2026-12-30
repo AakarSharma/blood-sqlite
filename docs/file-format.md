@@ -55,6 +55,14 @@ For a supported file query the reader fetches pages on demand. When consecutive 
 
 For a batch of writes, the [planner](../engine/overlay.blood) can determine every rowid the statements might touch before execution. Eligible operations include updates, deletes and reads bounded by integer primary key literals, inserts with explicit integer keys, and transaction controls. The planner combines the intervals across the entire batch. The engine executes against complete rows in that union and keeps the remaining cells in the immutable input bytes.
 
+### Transactions that cannot commit a change
+
+The CLI simulates transaction boundaries with the same savepoint logic used during execution. It treats every possible write as a change, even if the statement might match zero rows. If a change can reach a commit or the outermost savepoint can release it, the batch requires full validation. A final `ROLLBACK` cannot undo an earlier commit.
+
+When no change can persist, the [selective reader](../engine/file.blood) can load just the rows that a bounded batch could change or query. Each statement still executes against those rows, including reads before and after rollback. The temporary database never reaches the file writer. This path checks the header, reserved bytes and accessed pages. As with bounded SELECTs, it can leave corruption in an unrelated index, freelist or table page undetected. Use a full integrity check when validating an offline copy.
+
+### Transactions that can change the file
+
 The [storage reader](../storage/overlay.blood) still walks every page, validates every record including UTF-8 and rowid aliases, and checks every index entry against its row. The optimization supports plain rowid tables with at most one nonunique integer index and small inline records. More complex constraints, implicit rowid allocation, changing a primary key, large working sets, overflow records and unsupported SQL use the ordinary loader. A later syntax error still allows earlier valid statements to commit.
 
 For an indexed table, the reader first collects the ordered rowids for each integer key. As it walks the table in rowid order, each row must match the next rowid for its key. The reader checks that all lists are exhausted at the end. This detects stale, duplicated, missing and out-of-order entries without building a second copy of the keys.
@@ -62,6 +70,8 @@ For an indexed table, the reader first collects the ordered rowids for each inte
 The reader groups adjacent, validated table cells with consecutive rowids into runs within a single leaf page. For integer indexes, a contiguous run can also be checked as one region against the freeblocks and remaining cells. The reader checks each offset and record length, switching to the general cell reader at a gap or a long header. At each commit, the writer merges the current rows with the saved runs in rowid order and combines their index entries. It splits a run wherever a page fills and adjusts the cell pointers to their new positions. Rollbacks use the same transaction journal as other operations. No file pages are modified in place.
 
 Untouched integer index entries stay in their original lists. The [exporter](../engine/image.blood) counts all preceding keys, smaller rowids with the same key, and prior edits to find each changed record's final position. The writer interleaves these records with the original lists. Changing one integer to text or a value far outside the old range no longer expands the entire index into individual records.
+
+Many consecutive cells on an index leaf share a length, record header and integer key. For cells up to eight bytes long, the reader checks that entire prefix in one comparison and decodes the signed rowid at the end. The writer can reuse the same prefix when emitting sorted rowids. Changes in the key, cell width or encoding end the run. The same ordering and table agreement checks apply to each rowid.
 
 ## How saving works
 
