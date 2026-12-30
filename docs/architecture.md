@@ -24,6 +24,22 @@ LIMIT 10;
 
 The planner is rule-based. Joins use nested loops in source order and can seek into the inner source using the current outer row. There is no cost model based on SQLite statistics. `EXPLAIN QUERY PLAN` shows Blood's decisions.
 
+## Reducing work per row
+
+The engine chooses execution paths from the bound expressions, table definitions and runtime values. It does not cache query answers. The same parser and evaluator serve the shell, batch mode and embedding API.
+
+- [Filters](../engine/scan_filter.blood) combine compatible integer bounds and recognize simple text prefixes. [Reductions](../engine/column_stats.blood) share one pass for compatible counts, sums and extrema. [Groups](../engine/group_stats.blood) use a small lookup table for dense integer keys, compare the full key on every hit and keep collisions in a map. An unexpected type or arithmetic overflow can restart the reduction with ordinary SQL semantics.
+- The planner can bind constant date modifiers and JSON paths once. Unix dates can group by signed day number before formatting. [Integer JSON templates](../engine/json_template.blood) can avoid constructing a document if every substitution is proven to occupy an entire numeric token. The [JSON reference](json.md) explains the runtime checks.
+- A [primary-key join](../engine/probe_join.blood) can probe the inner table directly. Bounded sorts keep row positions until projecting the winners. A [bounded ROW_NUMBER query](../engine/window_top.blood) can maintain a short ordered list for each partition. The tie-breaker preserves the original scan order.
+- [File scans](../engine/column_file.blood) can decode just the referenced fields into typed columns after checking the complete image. The rowid and its integer primary key alias share storage. Consecutive rowids need only a starting value and count until the first gap.
+- The [literal VALUES parser](../syntax_literals.blood) collects rows directly and leaves the parser cursor unchanged if the statement needs expression parsing. A one-shot execution can transfer ownership of those rows. Reusable prepared statements retain their literals.
+
+### Bulk imports
+
+An [ordered import](../engine/bulk.blood) can build columns directly during an explicit transaction. The first insert must supply at least 64 literal rows to an empty table with an integer primary key, no indexes and compatible integer and text fields. The importer checks every value, requires increasing keys and records an undo boundary. It can build a nonunique integer index, answer supported scans and serialize the columns directly into ordinary SQLite pages.
+
+An operation that needs ordinary rows converts the columns back before proceeding. That conversion can briefly hold both representations and raise peak memory. A reusable database has ordinary rows when setup returns. The public execution API also materializes any pending import before executing a prepared statement.
+
 ## Storage and transactions
 
 In memory, a relation holds rows sorted by rowid. A general secondary index is an ordered array of key fields followed by rowid. This keeps lookups simple and makes random insertion into a large sorted array expensive. During eligible batch inserts, [non-unique indexes](../engine/index_batch.blood) collect new keys and merge them in sorted order. Unique indexes stay active so conflicts within the batch are visible. Large updates to non-unique keys replace affected index records in a single merge. Updates to unique keys and rowids remain incremental.
@@ -32,7 +48,9 @@ For non-unique indexes on one column of integers in a narrow range, Blood can us
 
 [Writes](../engine/mutate.blood) collect the changes needed to undo the statement. A failed statement reverses its own edits. A successful statement inside a transaction appends its revision to the [undo journal](../engine/journal.blood). A savepoint records a journal position, schema version and dirty flag. Rollback unwinds revisions in reverse order. Releasing the final savepoint or committing the transaction makes the changes eligible for persistence. This journal lives in memory.
 
-For ordinary file access, the CLI checks the main file and refuses SQLite sidecars. The [WAL snapshot reader](wal.md) can reconstruct a read-only image from a separate pair of copied files. A read-only batch of bounded queries can use the [B-tree range reader](../engine/seek.blood) to decode only the records that might contribute. Other queries load the full supported catalog. In either path, the process reads the main file bytes into memory. A dirty commit builds a fresh SQLite image and replaces the file. This gives a simple offline format bridge and makes repeated small commits expensive. See [file compatibility and limitations](file-format.md) before testing with a database from another application.
+After constraint checks, the journal can represent a contiguous run of tail inserts by the original row count. It keeps separate undo boundaries for active savepoints. Deletes from a posting list can remove several rowids in one ordered pass.
+
+For ordinary file access, the CLI checks the main file and refuses SQLite sidecars. The [WAL snapshot reader](wal.md) can reconstruct a read-only image from a separate pair of copied files. A read-only batch of bounded queries can use the [B-tree range reader](../engine/seek.blood) to fetch selected pages. Other file queries can use typed columns or load the full catalog. For [bounded edits](file-format.md#bounded-file-edits), the reader keeps runs of untouched records in their original encoded form. A dirty commit still builds a fresh SQLite image and replaces the file. Repeated small commits can therefore be expensive. See [file compatibility and limitations](file-format.md) before testing with a database from another application.
 
 ## Using the API
 

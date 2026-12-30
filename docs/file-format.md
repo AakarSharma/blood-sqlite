@@ -33,13 +33,13 @@ These checks do not replace SQLite's full integrity check. For example, the load
 
 ## Selective reads
 
-A batch of eligible SELECT statements can use the [range reader](../engine/seek.blood). The CLI still loads all file bytes into memory. It decodes the schema first, then uses the normal SQL binder and query planner to identify bounded searches.
+A batch of eligible SELECT statements can use the [range reader](../engine/seek.blood). The CLI opens the file without following a final symlink and checks the open descriptor against the inspected path. It reads the header and schema first, then uses the SQL binder and query planner to identify bounded searches. A [page source](../storage/page_source.blood) can fetch individual pages at their file offsets or borrow them from a memory snapshot. Short reads fail. The CLI rechecks the descriptor, path and sidecars before releasing any output. These checks require the same offline access as a full read.
 
 - For [rowid lookups](../storage/seek.blood), the reader merges overlapping intervals, descends through table separators and decodes matching records. Negative keys and the two signed 64-bit endpoints are valid.
 - For [secondary indexes](../storage/index_seek.blood), the reader compares the first key field against the requested intervals. It collects matching keys from leaves and interior pages, fetches the referenced table rows in rowid order and checks that each index entry agrees with its row.
 - For joins with bounds on the first source, it loads later sources completely. Queries requiring different access paths on the same table can also load that table completely.
 
-The reduced catalog is private to the read-only batch. The ordinary evaluator applies all remaining predicates, projections, grouping and ordering. A query with no usable bound or an unsupported query shape causes a full load. Compound statements, subqueries and explicit integrity checks also use a full load. A selective read skips the freelist and can succeed even if an unrelated page is damaged.
+The reduced catalog is private to the read-only batch. The ordinary evaluator applies all remaining predicates, projections, grouping and ordering. A query with no usable bound can use a whole-table scan. Unsupported query shapes and explicit integrity checks load the full catalog. A selective read skips the freelist and can succeed even if an unrelated page is damaged.
 
 For secondary indexes over a narrow range of integer keys, the [decoder](../storage/entries.blood) stores ordered rowids together for each key. Full and selective reads both check ordering, rowids and agreement with the underlying table. A mixed or sparse index uses ordinary records.
 
@@ -66,6 +66,12 @@ New files use 4,096-byte pages, UTF-8 and schema format 4. Existing files retain
 Each file replacement increments the 32-bit change counter and writes the same value to the version-valid-for field. Successful schema changes increment the schema cookie. Rolling back restores its earlier value. Ordinary data changes leave the cookie alone.
 
 Saving repacks the entire file and removes free pages. Physical page numbers, schema rowids and free space can change. The input, working catalog and new image must fit in memory. Batch writes inside an explicit transaction to avoid rebuilding the file after each statement.
+
+## Flush policy
+
+The default `--sync full` uses Blood's synced atomic replacement. It writes a private sibling file, requests a flush, renames the file over the target and flushes the parent directory. On macOS the Blood runtime requests `F_FULLFSYNC` with a fallback to `fsync`. SQLite exposes its own [fullfsync setting](https://sqlite.org/pragma.html#pragma_fullfsync). The SQL engines still use different locking, journaling and recovery protocols.
+
+On macOS, `--sync fsync` opts into ordinary POSIX `fsync` on the staging file and parent directory. This gives up the extra request to flush the device cache. A power failure can lose a commit that has already returned. On Linux the default already uses `fsync`. The [macOS implementation](../engine/sync.blood) uses Blood's standard libc interface for file permissions and sync. A directory flush error can occur **after** replacement. Inspect the database before retrying a failed commit.
 
 ## Checking interoperability
 

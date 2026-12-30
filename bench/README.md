@@ -37,6 +37,8 @@ python3 bench/verify.py build/upstream.json --live --reference "$ref/sqlite3" --
 
 **Steady-state SQL time** uses one native process and one `:memory:` database per sample. Each engine loads the same setup SQL first. The in-process clock covers parsing the timed SQL, executing it and assembling pipe-delimited result text. The engine flushes that text to stdout after the clock stops. Process launch, setup, loading the timed input and flushing stdout run outside this clock. The SQLite adapter uses `sqlite3_exec` and buffers its callback output. Blood uses `--bench SETUP.sql :memory:`. The SQLite CLI and the linked SQLite library can come from different builds. The JSON records their versions and source IDs separately.
 
+Both engines parse every timed statement. Neither reuses a prepared statement from a previous sample. Blood expands a column-based bulk import to its ordinary reusable in-memory catalog before the setup phase returns. The timed writes include the SQL probes listed below. Only the CLI scope measures complete imports.
+
 ## Workloads
 
 | Case | Work per sample | Scope |
@@ -65,6 +67,8 @@ python3 bench/verify.py build/upstream.json --live --reference "$ref/sqlite3" --
 | File reopen and key hit | Open a populated database file and return the last event by primary key. | CLI |
 
 The workload data uses deterministic integer and text values with 32 teams and 128 secondary-index buckets. Probe keys and ranges come from a fixed seed. Result order is explicit wherever a query returns multiple rows. Every file-based sample has a fresh copy of the SQLite-built fixture or starts from a new database file. File reads use the operating system's normal cache. The copies can be warm from filesystem activity during setup, so these measurements represent ordinary file opening and use on the benchmark machine.
+
+The JSON case constructs its document from SQL string literals and integer columns. Blood can [recognize this expression](../docs/json.md) and read the requested value directly after checking the template and substitution types. This case tells us little about parsing arbitrary documents stored in a text column.
 
 ## Correctness and reporting
 
@@ -101,3 +105,38 @@ python3 bench/plot.py benchmark.json > memory.svg
 ```
 
 The plotter verifies the report and renders all in-memory workloads at the largest row count. Pass `--rows 20000` to select another measured size. Bar lengths use the base-2 logarithm of the ratio, so halving or doubling the time produces equal lengths on opposite sides of the center line. The two time columns give the original batch medians in milliseconds.
+
+## Comparing revisions
+
+The published [revision comparison](results/progress.md) uses the upstream SQLite reference. With both commits available locally, regenerate it from the repository root.
+
+```sh
+git show 36a05a22bebf65d389f21db69df99c2aec6f3b29:bench/results/upstream-m4-pro.json > build/v02.json
+python3 bench/compare.py build/v02.json bench/results/upstream-m4-pro.json > build/progress.md
+diff -u bench/results/progress.md build/progress.md
+```
+
+The script verifies both reports and requires clean Git revisions, matching Blood compiler metadata, SQLite binaries, environment, fixtures, SQL and checked results. Old and new runs were performed separately. The table includes both SQLite medians and the number of measured pairs favoring Blood in the new run.
+
+## Separate macOS measurements
+
+Run these commands from a clean checkout after `make` and `make sqlite-reference`. Use fresh JSON paths for each run.
+
+```sh
+ref=build/sqlite-3.55.0
+for mode in fullfsync fsync; do
+  python3 bench/fullsync.py --reference "$ref/sqlite3" --mode "$mode" \
+    --rows 1000 5000 20000 100000 --runs 10 --warmups 2 \
+    --json "build/$mode.json" > "build/$mode.md"
+done
+python3 bench/footprint.py --reference "$ref/sqlite3" --rows 100000 --runs 6 \
+  --json build/footprint.json > build/footprint.md
+```
+
+The two flush experiments repeat the 24 file modification cases, including rollback controls. The default comparison keeps both programs' normal settings. The [full-flush experiment](results/diagnostics/fullsync-m4-pro.md) adds `PRAGMA fullfsync=ON` to the SQLite CLI startup. The [ordinary fsync experiment](results/diagnostics/fsync-m4-pro.md) changes only Blood's flush option. See [flush policy](../docs/file-format.md#flush-policy) for the difference between these requests. Equal flush requests do not establish equal crash safety.
+
+The [memory experiment](results/diagnostics/footprint-m4-pro.md) measures peak resident bytes for each CLI process via macOS `/usr/bin/time -l`. It repeats all 22 CLI workloads at a single size, including startup. Only the original process is metered. Preflight and file verification run separately. These samples and both flush experiments stay out of the main timing counts.
+
+The published memory run included a third executable, the exact earlier Blood binary. The six repetitions use all six orders once per workload. To include that build, add `--previous PATH_TO_EARLIER_BINARY --previous-report build/v02.json` to the memory command above. The binary hash must match the verified earlier report. A local build on a different machine may produce a different hash. Without these options the script alternates just SQLite and the local Blood build.
+
+`bench/verify.py` handles the primary latency reports. The supplemental scripts reuse the same preflight and validation code. Run `python3 -m unittest discover -s bench` to verify the committed samples, recompute the tables and compare the workload and executable digests.
