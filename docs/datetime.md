@@ -21,7 +21,7 @@ A number or numeric string represents a Julian day by default. The first modifie
 
 ## Modifiers
 
-Modifiers apply from left to right. The supported forms are:
+Modifiers apply from left to right. The following forms are supported.
 
 - Signed or unsigned amounts in days, hours, minutes, seconds, months or years. A fractional month uses 30 days for its fractional part and a fractional year uses 365 days.
 - Relative clock offsets in `HH:MM` or `HH:MM:SS` form with an optional sign and fractional seconds.
@@ -34,3 +34,9 @@ Modifiers apply from left to right. The supported forms are:
 Malformed values, unknown format fields and other modifiers such as `auto` return NULL. Calls that request the current time, including `now` and an omitted time value, raise `SqlError`. Valid time values paired with `utc` or `localtime` also raise `SqlError` because those modifiers depend on the host timezone. Supply a timestamp with an explicit offset for deterministic conversion.
 
 The [SQLite date and time reference](https://www.sqlite.org/lang_datefunc.html) describes the upstream behavior. Run `python3 tests/datetime_sql.py` after building the Blood CLI to compare this subset against the local SQLite CLI.
+
+## Differences between SQLite builds
+
+For ambiguous dates, Blood follows the behavior measured on Apple SQLite 3.51.0 and Homebrew SQLite 3.53.4. For example, `datetime('1900-02-29','subsec')` retains the supplied calendar fields in those builds, while the tested 3.55.0 normalizes the date to March 1. A clock value of `24:01` is accepted by Blood and those older builds and rejected by 3.55.0. Use valid calendar dates and hours from 00 through 23 for consistent results.
+
+The tests exercise these differences with separate expected values for each behavior. They also check versions that predate the `floor` and `ceiling` modifiers or ISO week fields, fractional-second rounding near a minute boundary, and formatting for negative years.

@@ -104,7 +104,7 @@ class Transactions(unittest.TestCase):
                 original = databases[1].read_bytes()
                 self.execute_pair(
                     databases,
-                    f"BEGIN; UPDATE events SET note = 'uncommitted' WHERE id = 1; {command}; COMMIT;",
+                    f"BEGIN; UPDATE events SET note = 'uncommitted' WHERE id = 1;\n{command};\nCOMMIT;",
                     error=b"no such savepoint",
                 )
                 self.assertTrue(
