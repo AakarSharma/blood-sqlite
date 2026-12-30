@@ -160,7 +160,9 @@ priv struct Extent {
     priv end: u64,
 }
 
-priv fn verify_layout(page: [u8], node: Node, move areas: Vec<Extent>) fails { bloodsql.SqlError } {
+priv fn verify_layout(
+    page: [u8], node: Node, packed_start: u64, move areas: Vec<Extent>,
+) fails { bloodsql.SqlError } {
     let free = node.freeblock
     while free != 0 {
         if free < node.tail || free + 4 > page.len() { fail bloodsql.error("Invalid SQLite freeblock") }
@@ -176,11 +178,11 @@ priv fn verify_layout(page: [u8], node: Node, move areas: Vec<Extent>) fails { b
     let end = node.tail
     let gaps: u64 = 0
     for area in areas {
-        if area.start < end || area.end > page.len() { fail bloodsql.error("Overlapping SQLite cells") }
+        if area.start < end || area.end > packed_start { fail bloodsql.error("Overlapping SQLite cells") }
         gaps += area.start - end
         end = area.end
     }
-    if gaps + (page.len() - end) != node.fragments { fail bloodsql.error("Invalid SQLite fragment count") }
+    if gaps + (packed_start - end) != node.fragments { fail bloodsql.error("Invalid SQLite fragment count") }
 }
 
 priv fn walk(
@@ -194,7 +196,8 @@ priv fn walk(
         if tree.leaf_depth == 0 { tree.leaf_depth = depth }
         if tree.leaf_depth != depth { fail bloodsql.error("Unbalanced SQLite tree") }
     }
-    let areas = Vec.with_capacity<Extent>(node.count)
+    let areas: Vec<Extent> = []
+    let packed_start = page.len()
     let occupied: u64 = 0
     for i in 0..node.count {
         let cell = cell_reader(page, node, i)?
@@ -213,11 +216,17 @@ priv fn walk(
             tree.previous = .Some(upper)
         }
         let width = std.num.max(cell.pos(), 4)
-        areas.push(Extent { start: at, end: at + width })
+        // Adjacent cells at the end of the page already form a verified, gapless range.
+        if at + width == packed_start {
+            packed_start = at
+        } else {
+            if areas.is_empty() { areas.reserve(node.count - i) }
+            areas.push(Extent { start: at, end: at + width })
+        }
         occupied += width
         if occupied > page.len() - node.tail { fail bloodsql.error("Overlapping SQLite cells") }
     }
-    verify_layout(page, node, move areas)?
+    verify_layout(page, node, packed_start, move areas)?
     if !node.leaf { walk(file, mut seen, node.right, depth + 1, mut tree)? }
 }
 

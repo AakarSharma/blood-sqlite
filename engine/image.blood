@@ -54,6 +54,10 @@ priv fn restore_table(move table: storage.Table) -> Relation fails { SqlError } 
 priv fn restore_rows(mut relation: Relation, move rows: Vec<storage.Row>) fails { SqlError } {
     let alias = relation.rowid_column
     let stats = relation.name.starts_with("sqlite_stat")
+    let checked_columns: Vec<u64> = []
+    for i in 0..relation.fields.len() {
+        if relation.fields[i].not_null || relation.fields[i].affinity == .Real { checked_columns.push(i) }
+    }
     for row in mut rows {
         if stats && row.values.len() != relation.fields.len() { fail error("invalid row in ${relation.name}") }
         if row.values.len() > relation.fields.len() || (alias != NONE && alias >= row.values.len()) {
@@ -68,7 +72,7 @@ priv fn restore_rows(mut relation: Relation, move rows: Vec<storage.Row>) fails 
             let added = relation.fields[row.values.len()]
             row.values.push(apply_affinity(added.default_value.clone(), added.affinity))
         }
-        for i in 0..relation.fields.len() {
+        for i in checked_columns {
             let field = relation.fields[i]
             if field.not_null && row.values[i] is .Null {
                 fail error("NULL in ${relation.name}.${field.name}")
@@ -84,6 +88,10 @@ priv fn restore_rows(mut relation: Relation, move rows: Vec<storage.Row>) fails 
 
 priv fn validate_entries(idx: Access, rows: [storage.Row]) fails { SqlError } {
     if idx.entries.len() != rows.len() { fail error("wrong number of entries in ${idx.name}") }
+    if rows.is_empty() { return }
+    // Sorted, distinct rowids form an array offset when their span has no gaps.
+    let first = rows[0].rowid.to_u64()
+    let dense = rows[rows.len() - 1].rowid.to_u64().wrapping_sub(first) == rows.len() - 1
     for i in 0..idx.entries.len() {
         let entry = idx.entries[i]
         if entry.len() != idx.columns.len() + 1 { fail error("invalid key width in ${idx.name}") }
@@ -95,8 +103,14 @@ priv fn validate_entries(idx: Access, rows: [storage.Row]) fails { SqlError } {
             }
         }
         let key = record_rowid(entry)
-        let at = if rows[i].rowid == key { i } else { locate(rows, key) }
-        if at == rows.len() || rows[at].rowid != key { fail error("missing row for ${idx.name}") }
+        let at = if dense {
+            key.to_u64().wrapping_sub(first)
+        } else if rows[i].rowid == key {
+            i
+        } else {
+            locate(rows, key)
+        }
+        if at >= rows.len() || rows[at].rowid != key { fail error("missing row for ${idx.name}") }
         for col in 0..idx.columns.len() {
             if compare(entry[col], rows[at].values[idx.columns[col]]) != .Equal {
                 fail error("key does not match row in ${idx.name}")

@@ -164,3 +164,25 @@ test "full and selective loaders enforce CHECK and STRICT after restoring rowid 
         }
     }
 }
+
+test "index validation checks consecutive rowids across zero and at signed boundaries" {
+    let starts: Vec<i64> = [std.i64.MIN, -1, std.i64.MAX - 2]
+    for first in starts {
+        let rows: Vec<storage.Row> = [
+            storage.Row { rowid: first, values: [.Int(3)] },
+            storage.Row { rowid: first + 1, values: [.Int(2)] },
+            storage.Row { rowid: first + 2, values: [.Int(1)] },
+        ]
+        let idx = Access {
+            name: "k", sql: "", unique: true, columns: [0],
+            entries: [[.Int(1), .Int(first + 2)], [.Int(2), .Int(first + 1)], [.Int(3), .Int(first)]],
+        }
+        validate_entries(idx, rows)?
+        idx.entries[1][1] = .Int(first)
+        assert (try validate_entries(idx, rows)).is_err()
+        idx.entries[1][1] = .Int(first.wrapping_sub(1))
+        assert (try validate_entries(idx, rows)).is_err()
+        idx.entries[1][1] = .Int(first.wrapping_add(3))
+        assert (try validate_entries(idx, rows)).is_err()
+    }
+}

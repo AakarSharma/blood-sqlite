@@ -184,3 +184,24 @@ test "failed table and index appends discard pages allocated before a malformed 
     assert image.len() == 8192
     assert decode(image)?.tables[0].name == "kept"
 }
+
+test "a packed cell range cannot overlap freeblocks on a fragmented page" {
+    let table = Table { name: "t", sql: "CREATE TABLE t(x)", rows: [] }
+    for n in 1..=3 { table.rows.push(Row { rowid: n.to_i64(), values: [.Null] }) }
+    let bytes = encode(Image { tables: [table], format: Format { page_size: 512 } })?
+    let page: u64 = 512
+    bytes[page + 7] = 1
+    assert (try decode(bytes)).is_err()
+
+    // Relocate the middle four-byte cell, leaving three fragments and a freeblock.
+    for i in 0..4 { bytes[page + 493 + i] = bytes[page + 504 + i] }
+    bytes.put_u16_be(page + 1, 504)
+    bytes.put_u16_be(page + 5, 493)
+    bytes[page + 7] = 3
+    bytes.put_u16_be(page + 10, 493)
+    bytes.put_u16_be(page + 504, 0)
+    bytes.put_u16_be(page + 506, 4)
+    assert decode(bytes)?.tables[0].rows.len() == 3
+    bytes.put_u16_be(page + 506, 8)
+    assert (try decode(bytes)).is_err()
+}
