@@ -1,0 +1,69 @@
+# Blood SQLite
+
+[![Test](https://github.com/AakarSharma/blood-sqlite/actions/workflows/test.yml/badge.svg)](https://github.com/AakarSharma/blood-sqlite/actions/workflows/test.yml)
+
+An experimental SQL engine written from scratch in [Blood](https://github.com/anomalyco/blood). It parses SQL, plans queries, maintains indexes and transactions, and reads and writes a subset of the SQLite 3 file format. The executable has no SQLite dependency. The test suite and benchmarks use real SQLite as an independent reference.
+
+**Use offline copies of disposable databases.** Blood SQLite loads the database into memory and replaces the whole file on commit. It has no SQLite-compatible locking, WAL or crash-recovery journal. Keep native SQLite connections closed while Blood is working on a file.
+
+[SQL reference](docs/grammar.md) · [Storage compatibility](docs/file-format.md) · [Architecture and API](docs/architecture.md) · [Benchmark method](bench/README.md)
+
+## Build and run
+
+The package pins Blood 0.0.28. The bootstrap script downloads a checksum-verified compiler into `.local/toolchain` without changing the system installation.
+
+```sh
+git clone https://github.com/AakarSharma/blood-sqlite.git
+cd blood-sqlite
+make bootstrap
+make
+./build/blood-sqlite --header :memory: < examples/sales.sql
+```
+
+The [example](examples/sales.sql) creates two STRICT tables, combines repeated sales with an UPSERT and uses a LEFT JOIN to include unsold items.
+
+```text
+name|sold|revenue_cents
+Tea|5|1250
+Coffee|2|800
+Cocoa|0|0
+```
+
+The bootstrap supports Apple Silicon on macOS 15+ with recent Xcode Command Line Tools, and Linux x86-64 or arm64 with glibc 2.27+ and Clang 16+. See the [Blood platform requirements](https://github.com/anomalyco/blood/tree/v0.0.28#get-started) for CPU details. With a compatible compiler already on PATH you can skip bootstrap. Set `BLOOD` to select a different compiler executable.
+
+### Try a file round trip
+
+Use a fresh temporary directory so the demo cannot change an existing database.
+
+```sh
+dir=$(mktemp -d)
+./build/blood-sqlite "$dir/sales.db" < examples/sales.sql
+sqlite3 "$dir/sales.db" 'PRAGMA integrity_check; SELECT sum(units) FROM sales;'
+sqlite3 "$dir/sales.db" 'UPDATE sales SET units=6 WHERE item_id=1;'
+./build/blood-sqlite --readonly "$dir/sales.db" 'SELECT sum(units) FROM sales;'
+```
+
+SQLite should print `ok` and `7`. Blood should then read the updated total of `8`. Pass SQL as the second argument or pipe a script to stdin. The default database is `:memory:`. Use `--header`, `--separator TEXT` and `--nullvalue TEXT` to control text output. The [Blood API example](examples/embedding.blood) shows typed parameters and in-memory snapshots.
+
+## Compatibility
+
+| Area | Implemented |
+| --- | --- |
+| Queries | Filters, inner and left joins, aggregates, grouping, DISTINCT, sorting, limits, set operations, uncorrelated subqueries and bounded recursive CTEs |
+| Schema and writes | Rowid tables, primary and secondary indexes, UNIQUE, NOT NULL, CHECK, STRICT, defaults, AUTOINCREMENT, INSERT, UPDATE, DELETE, UPSERT and RETURNING |
+| Transactions | Statement rollback, BEGIN, COMMIT, ROLLBACK, nested savepoints and transactional schema changes |
+| Files | UTF-8 SQLite 3 rowid tables, B-trees, overflow pages, 512–65,536 byte pages, supported indexes and metadata |
+
+This is a partial reimplementation. It lacks triggers, foreign key enforcement, virtual tables, WITHOUT ROWID, correlated subqueries, window functions and the SQLite C API. The CLI file limit is 1 GiB. Every file and decoded result must fit in memory. Some supported inputs are read-only. Check the [SQL limits](docs/grammar.md) and [file restrictions](docs/file-format.md) before use.
+
+## Test and benchmark locally
+
+Install Python 3.8+, the SQLite CLI (3.37+ for STRICT tables), a C compiler and SQLite development headers. Python uses only the standard library.
+
+```sh
+make test
+make sanitize
+make bench-quick
+```
+
+`make test` runs Blood's checker, linter and release tests plus the CLI, interoperability, transaction and differential suites. `make sanitize` runs native tests under AddressSanitizer and UndefinedBehaviorSanitizer. The [benchmark guide](bench/README.md) explains the workloads, timing boundaries and result validation.

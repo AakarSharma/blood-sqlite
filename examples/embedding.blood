@@ -1,0 +1,20 @@
+namespace bloodsql
+
+test "prepare once, bind twice, then reopen an image" {
+    let db = Database.new()
+    let offset: u64 = 0
+    let sql = "CREATE TABLE readings(id INTEGER PRIMARY KEY, sensor TEXT, n INTEGER);
+               INSERT INTO readings(sensor, n) VALUES(?1, ?2) RETURNING id;
+               SELECT sum(n) FROM readings WHERE sensor = ?1;"
+    let .Some(create) = prepare_next(sql, mut offset)? else { fail error("expected DDL") }
+    let _ = db.execute(create, [])?
+    let .Some(write) = prepare_next(sql, mut offset)? else { fail error("expected INSERT") }
+    let first = db.execute(write, [.Text("A"), .Int(12)])?
+    let next = db.execute(write, [.Text("A"), .Int(30)])?
+    assert first.data == [[.Int(1)]] && next.data == [[.Int(2)]]
+    let image = db.to_image()?
+    let reopened = Database.from_image(image)?
+    let .Some(read) = prepare_next(sql, mut offset)? else { fail error("expected SELECT") }
+    assert reopened.execute(read, [.Text("A")])?.data == [[.Int(42)]]
+    assert prepare_next(sql, mut offset)?.is_none()
+}

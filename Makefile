@@ -1,7 +1,7 @@
 BLOOD ?= $(firstword $(wildcard .local/bin/blood .local/toolchain/blood) blood)
 PYTHON ?= python3
 BINARY := build/blood-sqlite
-SOURCES := $(wildcard *.blood engine/*.blood storage/*.blood) package.lock
+SOURCES := $(wildcard *.blood engine/*.blood storage/*.blood examples/*.blood) package.lock
 
 .PHONY: all bootstrap check test unit integration bench bench-quick sanitize clean
 
@@ -24,6 +24,7 @@ unit: check
 	$(PYTHON) -m unittest discover -s tests
 
 integration: $(BINARY)
+	$(PYTHON) tests/cli.py
 	$(PYTHON) tests/storage_interop.py
 	$(PYTHON) tests/transactions.py
 	$(PYTHON) tests/differential.py

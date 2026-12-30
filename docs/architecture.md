@@ -1,0 +1,58 @@
+# Inside Blood SQLite
+
+The executable and the embedded API use the same engine. The [package lock](../package.lock) has no dependencies. The only C code in this repository is the [SQLite timing adapter](../bench/sqlite_timer.c), which runs in a separate process during benchmarks.
+
+## From text to rows
+
+Consider the following query on a table with an integer primary key `id` and an index on `team`.
+
+```sql
+SELECT id, score
+FROM events
+WHERE team = ?1 AND score > ?2
+ORDER BY id
+LIMIT 10;
+```
+
+1. [Parsing](../syntax.blood) advances a UTF-8 byte cursor one statement at a time. Expressions live in an array and refer to child expressions by position. Nested queries have their own arrays and share the outer statement's parameter slots. The result is a reusable `Prepared` value.
+2. [Binding](../engine/bind.blood) resolves source names, columns, aliases, aggregates and type affinities. The binder records which inputs an expression needs. Each execution binds against the current catalog, so a schema change cannot leave a stale row or column pointer in the prepared statement.
+3. [Planning](../engine/planner.blood) collects comparisons that bound a primary key or the leading column of an index. For this query the equality on `team` gives a contiguous run of index entries. Each entry ends in a rowid, so the run is already ordered by `id`. A predicate on `score` cannot narrow that index.
+4. [Execution](../engine/select.blood) binary searches the bounds, looks up matching rows by rowid and applies the remaining conditions. After ten passing rows the scan can stop. If the requested order requires a sort, a bounded query keeps the best rows for small limits. Larger sorts materialize the result. Grouped queries use [hash aggregation](../engine/aggregate.blood).
+5. The engine returns column labels and a matrix of [typed values](../value.blood). [The CLI](../main.blood) serializes them to delimited bytes. The embedding API keeps NULL, integers, reals, strings and blobs distinct.
+
+The planner is rule-based. Joins use nested loops in source order and can seek into the inner source using the current outer row. There is no cost model based on SQLite statistics. `EXPLAIN QUERY PLAN` shows Blood's decisions.
+
+## Storage and transactions
+
+In memory, a relation holds rows sorted by rowid. A secondary index is an ordered array of key fields followed by rowid. This keeps lookups simple and makes random insertion into a large sorted array expensive. During eligible batch inserts, [non-unique indexes](../engine/index_batch.blood) collect new keys and merge them in sorted order. Unique indexes stay active so conflicts within the batch are visible.
+
+[Writes](../engine/mutate.blood) collect the changes needed to undo the statement. A failed statement reverses its own edits. A successful statement inside a transaction appends its revision to the [undo journal](../engine/journal.blood). A savepoint records a journal position, schema version and dirty flag. Rollback unwinds revisions in reverse order. Releasing the final savepoint or committing the transaction makes the changes eligible for persistence. This journal lives in memory.
+
+For file access, the CLI checks the main file and refuses SQLite sidecars. A read-only batch of bounded queries can use the [B-tree range reader](../engine/seek.blood) to decode only the records that might contribute. Other queries load the full supported catalog. In either path, the process reads the main file bytes into memory. A dirty commit builds a fresh SQLite image and replaces the file. This gives a simple offline format bridge and makes repeated small commits expensive. See [file compatibility and limitations](file-format.md) before testing with a database from another application.
+
+## Using the API
+
+The [executable example](../examples/embedding.blood) creates a schema, executes an INSERT twice with different values, serializes the database, reopens it and checks an aggregate. Run the example with the pinned compiler after `make bootstrap`.
+
+```sh
+.local/toolchain/blood --frozen test --release -k 'prepare once'
+```
+
+| Operation | Contract |
+| --- | --- |
+| `Database.new()` | Creates an empty in-memory database. |
+| `prepare_next(sql, mut offset)` | Yields the next prepared statement or `.None` at end of input. Start at offset zero. |
+| `db.execute(prepared, params)` | Returns `Rows` or raises `SqlError`. Missing parameters become NULL. Excess parameters fail. |
+| `db.to_image()` | Returns owned SQLite bytes. An active transaction or a read-only file format prevents export. |
+| `Database.from_image(bytes)` | Loads a complete supported SQLite snapshot into memory. The caller manages persistence and exclusive access. |
+
+`Prepared` caches the parsed statement. Binding and planning run on each call. The API returns the whole result. It has no streaming cursor or SQLite C ABI.
+
+## Validation
+
+- Native Blood tests check expressions, checks and constraints, query planning, rollback, B-tree records and snapshots. Property tests exercise varints and damaged pages.
+- [CLI tests](../tests/cli.py) run the documented example and check output, errors and native SQLite interoperability.
+- [File tests](../tests/storage_interop.py) use a separate SQLite implementation to create and inspect databases.
+- [Transaction tests](../tests/transactions.py) compare committed data and schema against the SQLite CLI across successful and failed statements.
+- [Differential tests](../tests/differential.py) generate repeatable SQL scripts and compare outputs with SQLite. Their scope is the tested SQL subset.
+- [Benchmark checks](../bench/README.md) validate each measured workload against SQLite. Performance results describe these particular datasets and timing boundaries.
