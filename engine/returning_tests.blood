@@ -1,0 +1,43 @@
+namespace bloodsql
+
+test "RETURNING projects written values, deletes select the original row" {
+    let db = Database.new()
+    let _ = batch(mut db, "create table t(id integer primary key, name text unique, n integer default 3)")?
+    let rows = batch(mut db, "insert into t(name) values('a'),('b') returning *, rowid as key, upper(name) as label, last_insert_rowid()")?
+    assert rows.columns == ["id", "name", "n", "key", "label", "last_insert_rowid()"]
+    assert rows.data == [
+        [.Int(1), .Text("a"), .Int(3), .Int(1), .Text("A"), .Int(1)],
+        [.Int(2), .Text("b"), .Int(3), .Int(2), .Text("B"), .Int(2)],
+    ]
+    let changed = batch(mut db, "update t set id=id+10,n=n+2 where name='a' returning t.id,n*2 doubled,changes(),total_changes()")?
+    assert changed.columns == ["id", "doubled", "changes()", "total_changes()"]
+    assert changed.data == [[.Int(11), .Int(10), .Int(2), .Int(2)]]
+    let deleted = batch(mut db, "delete from t where n=5 returning *,name || n as description")?
+    assert deleted.data == [[.Int(11), .Text("a"), .Int(5), .Text("a5")]]
+    assert batch(mut db, "select * from t")?.data == [[.Int(2), .Text("b"), .Int(3)]]
+}
+
+test "RETURNING validates projections for empty results and excludes ignored writes" {
+    let db = Database.new()
+    let _ = batch(mut db, "create table t(id integer primary key, name text unique); insert into t values(1, 'a')")?
+    let rows = batch(mut db, "insert or ignore into t(name) values('a') returning id, name as label")?
+    assert rows.columns == ["id", "label"] && rows.data.is_empty()
+    assert (try batch(mut db, "update t set id=0 where 0 returning unknown")).is_err()
+    assert (try batch(mut db, "delete from t returning count(*)")).is_err()
+    assert (try batch(mut db, "insert into t values (2,'x') returning t.*")).is_err()
+    assert batch(mut db, "select * from t")?.data == [[.Int(1), .Text("a")]]
+    let inserted = batch(mut db, "insert into t(name) select 'b' union all select 'c' returning name, rowid")?
+    assert inserted.data == [[.Text("b"), .Int(2)], [.Text("c"), .Int(3)]]
+}
+
+test "RETURNING failures roll back the entire statement and leave the transaction usable" {
+    let db = Database.new()
+    let _ = batch(mut db, "create table t(id integer primary key autoincrement, n int unique); begin; insert into t(n) values(1),(2)")?
+    let bad = "insert into t(n) values(3),(4) returning case n when 4 then abs(-9223372036854775808) else n end"
+    assert (try batch(mut db, bad)).is_err()
+    assert (try batch(mut db, "update t set n=n+2 returning abs(-9223372036854775808)")).is_err()
+    assert (try batch(mut db, "delete from t returning abs(-9223372036854775808)")).is_err()
+    assert batch(mut db, "select * from t order by id")?.data == [[.Int(1), .Int(1)], [.Int(2), .Int(2)]]
+    assert batch(mut db, "insert into t(n) values(3) returning id")?.data == [[.Int(3)]]
+    assert batch(mut db, "commit; pragma integrity_check")?.data == [[.Text("ok")]]
+}

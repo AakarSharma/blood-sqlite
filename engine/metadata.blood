@@ -73,6 +73,12 @@ priv fn check_catalog(catalog: Catalog) fails { SqlError } {
 
 priv fn read_pragma(catalog: Catalog, name: str, arg: str) -> Rows fails { SqlError } {
     match name {
+        "schema_version" if arg.is_empty() => pragma_value(name, .Int(catalog.format.schema_cookie.to_i32().to_i64())),
+        "page_size" if arg.is_empty() => pragma_value(name, .Int(catalog.format.page_size.to_i64())),
+        "auto_vacuum" if arg.is_empty() => {
+            let mode: i64 = if catalog.format.incremental { 2 } else if catalog.format.auto_vacuum { 1 } else { 0 }
+            pragma_value(name, .Int(mode))
+        },
         "user_version" => pragma_value(name, .Int(catalog.user_version)),
         "application_id" => pragma_value(name, .Int(catalog.application_id)),
         "table_info" => table_info(catalog.tables, arg),

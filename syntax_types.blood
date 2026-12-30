@@ -63,7 +63,23 @@ pub struct IndexDef {
     pub if_absent: bool,
 }
 
+pub struct Returning {
+    pub items: Vec<Item> = [],
+    pub exprs: Vec<Expr> = [],
+}
+
+pub struct Upsert {
+    pub alias: str,
+    pub target: Vec<str>,
+    pub columns: Vec<str>,
+    pub values: Vec<u64>,
+    pub filter: u64,
+    pub exprs: Vec<Expr>,
+}
+
 pub struct Insert {
+    pub upserts: Vec<Upsert> = [],
+    pub returning: Returning = Returning {},
     pub table: str,
     pub columns: Vec<str>,
     pub conflict: str,
@@ -72,6 +88,7 @@ pub struct Insert {
 }
 
 pub struct Update {
+    pub returning: Returning = Returning {},
     pub table: str,
     pub columns: Vec<str>,
     pub values: Vec<u64>,
@@ -79,6 +96,7 @@ pub struct Update {
 }
 
 pub struct Delete {
+    pub returning: Returning = Returning {},
     pub table: str,
     pub filter: u64,
 }

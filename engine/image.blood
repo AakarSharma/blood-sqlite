@@ -146,7 +146,9 @@ priv fn load_catalog(bytes: [u8]) -> Catalog fails { SqlError } {
 }
 
 priv fn restore_catalog(move image: storage.Image) -> Catalog fails { SqlError } {
-    let catalog = Catalog { user_version: image.user_version, application_id: image.application_id }
+    let catalog = Catalog {
+        format: image.format, user_version: image.user_version, application_id: image.application_id,
+    }
     let names = std.Set.new<str>()
     let sequences: Vec<storage.Row> = []
     for table in move image.tables {
@@ -189,7 +191,7 @@ priv fn sequence_rows(catalog: Catalog) -> Vec<storage.Row> {
 }
 
 priv fn export_catalog(catalog: Catalog) -> Vec<u8> fails { SqlError } {
-    let writer = storage.Writer.new()
+    let writer = storage.Writer.new(catalog.format)?
     for t in catalog.tables {
         writer.table(storage.TableView {
             name: t.name, sql: t.sql.clone(), rows: t.rows, alias: t.rowid_column,
@@ -208,14 +210,13 @@ priv fn export_catalog(catalog: Catalog) -> Vec<u8> fails { SqlError } {
 }
 
 priv fn check_writable_image(data: [u8]) fails { SqlError } {
-    if !data.is_empty() && storage.Snapshot.open(data)?.has_reserved_data() {
-        fail error("refusing to overwrite a database with reserved extension bytes")
-    }
+    if !data.is_empty() { storage.check_writable(storage.Snapshot.open(data)?.format())? }
 }
 
 priv fn restore_roots(mut catalog: Catalog, data: [u8]) fails { SqlError } {
     let snapshot = storage.Snapshot.open(data)?
     let schema = snapshot.schema()?
+    catalog.format = schema.format
     for table in schema.tables {
         if table.name == "sqlite_sequence" {
             catalog.sequence_rootpage = table.rootpage

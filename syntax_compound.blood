@@ -5,18 +5,11 @@ priv const MAX_QUERY_DEPTH: u64 = 24
 // Each SELECT binds an independent expression arena. Parameter slots span the statement.
 priv fn nested_query(mut p: Parser) -> NestedQuery fails { SqlError } {
     if p.subquery_depth >= MAX_QUERY_DEPTH { fail error("too many nested SELECT statements") }
-    let outer = std.mem.take(mut p.exprs)
-    let subqueries = std.mem.take(mut p.subqueries)
-    let heights = std.mem.take(mut p.heights)
-    let last_boolean = p.last_boolean
-    p.last_boolean = NONE
+    let outer = start_arena(mut p)
     p.subquery_depth += 1
     let query = parse_query(mut p)?
     p.subquery_depth -= 1
-    let exprs = std.mem.replace(mut p.exprs, move outer)
-    p.heights = move heights
-    p.subqueries = move subqueries
-    p.last_boolean = last_boolean
+    let exprs = finish_arena(mut p, move outer)
     NestedQuery { exprs, query }
 }
 

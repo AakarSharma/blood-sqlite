@@ -1,0 +1,39 @@
+namespace bloodsql
+
+priv struct ReturningBatch {
+    priv rows: Vec<storage.Row> = [],
+    priv last_ids: Vec<i64> = [],
+}
+
+priv fn capture_returning(mut output: ReturningBatch, row: storage.Row, last_rowid: i64) {
+    output.rows.push(row.clone())
+    output.last_ids.push(last_rowid)
+}
+
+priv fn projection_table(t: Relation, name: str, move rows: Vec<storage.Row>) -> Relation {
+    Relation {
+        name: name.clone(), sql: t.sql.clone(), fields: t.fields.clone(),
+        rowid_column: t.rowid_column, rows: move rows,
+    }
+}
+
+priv fn returning_rows(t: Relation, spec: Returning, params: [Value], stats: Counters, move output: ReturningBatch) -> Rows fails { SqlError } {
+    if spec.items.is_empty() { return Rows {} }
+    let source = Source { table: t.name.clone(), alias: "", left: false, on: NONE }
+    let q = Select {
+        items: [], sources: [source], distinct: false, filter: NONE, groups: [],
+        having: NONE, orders: [], limit: NONE, offset: NONE,
+    }
+    let tables: Vec<Relation> = [projection_table(t, t.name, move output.rows)]
+    let p = bind_program(tables, spec.exprs, params, stats, q.sources, [], false)?
+    let plan = Plan {}
+    for item in spec.items { expand_item(p, q, item, mut plan)? }
+    let state = Pipeline {}
+    for i in 0..output.last_ids.len() {
+        p.counters.last_rowid = output.last_ids[i]
+        emit_row(p, q, plan, Frame { positions: [i], totals: [] }, mut state)?
+    }
+    let out = Rows { columns: move plan.columns, data: Vec.with_capacity(state.rows.len()) }
+    for row in move state.rows { out.data.push(move row.data) }
+    out
+}

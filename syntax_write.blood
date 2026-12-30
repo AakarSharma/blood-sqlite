@@ -1,0 +1,59 @@
+namespace bloodsql
+
+priv fn parse_assignments(mut p: Parser, mut columns: Vec<str>, mut values: Vec<u64>) fails { SqlError } {
+    loop {
+        columns.push(identifier(mut p)?)
+        expect(mut p, "=")?
+        values.push(parse_expr(mut p, 1)?)
+        if !eat(mut p, ",")? { break }
+    }
+}
+
+priv fn parse_returning(mut p: Parser) -> Returning fails { SqlError } {
+    if !eat(mut p, "returning")? { return Returning {} }
+    let outer = start_arena(mut p)
+    let items = select_items(mut p)?
+    for item in items {
+        if p.exprs[item.expr] is .Star(table) && !table.is_empty() {
+            fail error("RETURNING does not allow qualified wildcards")
+        }
+    }
+    let exprs = finish_arena(mut p, move outer)
+    Returning { items, exprs }
+}
+
+priv fn conflict_columns(mut p: Parser) -> Vec<str> fails { SqlError } {
+    let names: Vec<str> = []
+    if !eat(mut p, "(")? { return names }
+    loop {
+        names.push(identifier(mut p)?)
+        if p.token.key == "asc" || p.token.key == "desc" { advance(mut p)? }
+        if !eat(mut p, ",")? { break }
+    }
+    expect(mut p, ")")?
+    names
+}
+
+priv fn parse_upserts(mut p: Parser, alias: str) -> Vec<Upsert> fails { SqlError } {
+    let clauses: Vec<Upsert> = []
+    while eat(mut p, "on")? {
+        expect(mut p, "conflict")?
+        let target = conflict_columns(mut p)?
+        let catch_all = target.is_empty()
+        expect(mut p, "do")?
+        let outer = start_arena(mut p)
+        let columns: Vec<str> = []
+        let values: Vec<u64> = []
+        let filter = NONE
+        if !eat(mut p, "nothing")? {
+            expect(mut p, "update")?
+            expect(mut p, "set")?
+            parse_assignments(mut p, mut columns, mut values)?
+            filter = optional_expr(mut p, "where")?
+        }
+        let exprs = finish_arena(mut p, move outer)
+        clauses.push(Upsert { alias: alias.clone(), target, columns, values, filter, exprs })
+        if catch_all { break }
+    }
+    clauses
+}

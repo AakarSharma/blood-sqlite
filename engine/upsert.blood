@@ -1,0 +1,135 @@
+namespace bloodsql
+
+@derive(Copy)
+priv enum ConflictTarget { Any, Rowid, Index(u64) }
+
+priv enum UpsertAction { Insert, Nothing, Update(i64, storage.Row) }
+
+@derive(Copy)
+priv struct Assignment {
+    priv column: u64,
+    priv expr: u64,
+}
+
+priv struct ConflictPlan {
+    priv target: ConflictTarget,
+    priv assignments: Vec<Assignment>,
+    priv exprs: Vec<Expr>,
+    priv filter: u64,
+}
+
+priv fn conflict_target(t: Relation, names: [str]) -> ConflictTarget fails { SqlError } {
+    if names.len() == 0 { return .Any }
+    let ids = column_numbers(t, names, true)?
+    if ids.len() == 1 && ids[0] == t.rowid_column { return .Rowid }
+    for i in 0..t.indexes.len() {
+        let idx = t.indexes[i]
+        if idx.unique && idx.columns.len() == ids.len() && idx.columns.all({ col => ids.contains(col) }) {
+            return .Index(i)
+        }
+    }
+    fail error("ON CONFLICT target does not match a PRIMARY KEY or UNIQUE constraint")
+}
+
+priv fn conflict_sources() -> Vec<Source> {
+    [
+        Source { table: "\0target", alias: "", left: false, on: NONE },
+        Source { table: "excluded", alias: "", left: false, on: NONE },
+    ]
+}
+
+priv fn conflict_tables(t: Relation) -> Vec<Relation> {
+    [projection_table(t, "\0target", []), projection_table(t, "excluded", [])]
+}
+
+priv fn prepared_assignments(t: Relation, names: [str], values: [u64]) -> Vec<Assignment> fails { SqlError } {
+    let columns = assignment_columns(t, names)?
+    let assignments: Vec<Assignment> = []
+    let seen = Set.new<u64>()
+    let i = columns.len()
+    while i > 0 {
+        i -= 1
+        if seen.insert(columns[i]) {
+            assignments.push(Assignment { column: columns[i], expr: values[i] })
+        }
+    }
+    assignments.reverse()
+    assignments
+}
+
+priv fn prepare_upserts(t: Relation, clauses: [Upsert], params: [Value], stats: Counters) -> Vec<ConflictPlan> fails { SqlError } {
+    let plans: Vec<ConflictPlan> = []
+    if clauses.len() == 0 { return plans }
+    let tables = conflict_tables(t)
+    let sources = conflict_sources()
+    for clause in clauses {
+        let target = conflict_target(t, clause.target)?
+        let assignments = prepared_assignments(t, clause.columns, clause.values)?
+        let exprs = clause.exprs.clone()
+        let qualifier: view str = if clause.alias.is_empty() { t.name } else { clause.alias }
+        for i in 0..exprs.len() {
+            if exprs[i] is .Column(table, name) {
+                if table.is_empty() || same_name(table, qualifier) {
+                    exprs[i] = .Column("\0target", name.clone())
+                }
+            }
+        }
+        let _ = bind_program(tables, exprs, params, stats, sources, [], false)?
+        plans.push(ConflictPlan { target, assignments, exprs, filter: clause.filter })
+    }
+    plans
+}
+
+priv fn index_collision(idx: Access, row: storage.Row) -> Option<i64> {
+    let entry = index_record(idx.columns, row)
+    let n = idx.columns.len()
+    let pos = index_bound(idx.entries, entry.view_of()[0..n], false)
+    if pos < idx.entries.len() && conflicts(entry, idx.entries[pos], n) {
+        return .Some(record_rowid(idx.entries[pos]))
+    }
+    .None
+}
+
+priv fn conflict_key(t: Relation, row: storage.Row, target: ConflictTarget) -> Option<i64> {
+    if target is .Index(i) { return index_collision(t.indexes[i], row) }
+    let at = locate(t.rows, row.rowid)
+    if at < t.rows.len() && t.rows[at].rowid == row.rowid { return .Some(row.rowid) }
+    if target is .Rowid { return .None }
+    let i = t.indexes.len()
+    while i > 0 {
+        i -= 1
+        let idx = t.indexes[i]
+        if idx.unique && index_collision(idx, row) is .Some(key) { return .Some(key) }
+    }
+    .None
+}
+
+priv fn upsert_update(t: Relation, key: i64, row: storage.Row, plan: ConflictPlan, params: [Value], stats: Counters) -> UpsertAction fails { SqlError } {
+    let pos = locate(t.rows, key)
+    if pos == t.rows.len() || t.rows[pos].rowid != key { fail error("missing row for unique index") }
+    let tables = conflict_tables(t)
+    tables[0].rows.push(t.rows[pos].clone())
+    tables[1].rows.push(row.clone())
+    let sources = conflict_sources()
+    let p = bind_program(tables, plan.exprs, params, stats, sources, [], false)?
+    let frame = Frame { positions: [0, 0], totals: [] }
+    if !passes(p, frame, plan.filter)? { return .Nothing }
+    let next = t.rows[pos].clone()
+    for assignment in plan.assignments {
+        let id = assignment.column
+        let value = evaluate(p, frame, assignment.expr)?
+        if id == t.rowid_column { next.rowid = checked_key(value)? } else { next.values[id] = move value }
+    }
+    let _ = check_row(t, mut next, "abort")?
+    .Update(key, move next)
+}
+
+priv fn resolve_upsert(t: Relation, row: storage.Row, plans: [ConflictPlan], params: [Value], stats: Counters) -> UpsertAction fails { SqlError } {
+    for plan in plans {
+        if conflict_key(t, row, plan.target) is .Some(key) {
+            if plan.assignments.is_empty() { return .Nothing }
+            return upsert_update(t, key, row, plan, params, stats)?
+        }
+    }
+    .Insert
+}

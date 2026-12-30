@@ -33,6 +33,7 @@ priv struct Relation {
 }
 
 priv struct Catalog {
+    priv format: storage.Format = storage.Format {},
     priv sequence_rootpage: u64 = 0,
     priv tables: Vec<Relation> = [],
     priv has_sequence: bool = false,

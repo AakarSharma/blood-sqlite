@@ -20,7 +20,19 @@ pub struct Index {
     pub records: Vec<Vec<bloodsql.Value>>,
 }
 
+@derive(Copy)
+pub struct Format {
+    pub page_size: u64 = 4096,
+    pub reserved: u64 = 0,
+    pub change_counter: u32 = 0,
+    pub schema_cookie: u32 = 0,
+    pub auto_vacuum: bool = false,
+    pub incremental: bool = false,
+    pub extension_data: bool = false,
+}
+
 pub struct Image {
+    pub format: Format = Format {},
     pub tables: Vec<Table> = [],
     pub indexes: Vec<Index> = [],
     pub user_version: i64 = 0,
@@ -67,5 +79,18 @@ pub struct IndexView {
 priv fn check_key(values: [bloodsql.Value]) fails { bloodsql.SqlError } {
     if values.len() < 2 || !(values[values.len() - 1] is .Int(_)) {
         fail bloodsql.error("Missing SQLite index rowid")
+    }
+}
+
+pub fn check_writable(format: Format) fails { bloodsql.SqlError } {
+    if format.page_size < 512 || format.page_size > 65536 || format.page_size.popcount() != 1 ||
+        format.reserved > 255 || format.page_size - format.reserved < 480 {
+        fail bloodsql.error("Invalid SQLite output page geometry")
+    }
+    if format.auto_vacuum || format.incremental {
+        fail bloodsql.error("SQLite auto-vacuum files require read-only access")
+    }
+    if format.extension_data {
+        fail bloodsql.error("Refusing to overwrite a database with reserved extension bytes")
     }
 }

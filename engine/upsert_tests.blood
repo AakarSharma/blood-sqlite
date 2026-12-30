@@ -1,0 +1,64 @@
+namespace bloodsql
+
+test "UPSERT merges excluded and current values and returns each row snapshot" {
+    let db = Database.new()
+    let _ = batch(mut db, "create table t(id integer primary key, k text unique,n int); insert into t values(1,'a',1),(2,'b',2)")?
+    let sql = "insert into t as old(k,n) values('a',2),('a',3),('z',7),('b',0) on conflict(k) do update set n=old.n+excluded.n where excluded.n>0 returning *,last_insert_rowid()"
+    let rows = batch(mut db, sql)?
+    assert rows.data == [
+        [.Int(1), .Text("a"), .Int(3), .Int(2)],
+        [.Int(1), .Text("a"), .Int(6), .Int(2)],
+        [.Int(3), .Text("z"), .Int(7), .Int(3)],
+    ]
+    assert batch(mut db, "select changes(),total_changes(),last_insert_rowid()")?.data == [[.Int(3), .Int(5), .Int(3)]]
+    assert batch(mut db, "insert into t values(1,'b',100) on conflict do nothing returning *")?.data.is_empty()
+}
+
+test "UPSERT follows target order and matches composite unique indexes" {
+    let db = Database.new()
+    let _ = batch(mut db, "create table t(id integer primary key, a text, b integer, n int, unique(a,b)); insert into t values(1,'x',2,3),(2,'y',3,4)")?
+    let sql = "insert into t values(1,'y',3,8) on conflict(b,a) do update set n=n+excluded.n on conflict(id) do nothing returning id,n"
+    assert batch(mut db, sql)?.data == [[.Int(2), .Int(12)]]
+    let other = "insert into t values(1,'z',4,2) on conflict(a,b) do nothing on conflict do update set id=id+10, n=excluded.n returning id,n"
+    assert batch(mut db, other)?.data == [[.Int(11), .Int(2)]]
+    let nulls = "insert into t(a,b) values(NULL,3),(NULL,3) on conflict(a,b) do nothing returning id"
+    assert batch(mut db, nulls)?.data == [[.Int(12)], [.Int(13)]]
+    let dup = "insert into t values(13,'a',1,7) on conflict(rowid) do update set n=abs(-9223372036854775808), n=excluded.n returning n"
+    assert batch(mut db, dup)?.data == [[.Int(7)]]
+}
+
+test "UPSERT validates targets, assignments and WHERE before inserting" {
+    let db = Database.new()
+    let _ = batch(mut db, "create table t(id integer primary key,n int)")?
+    let cases: Vec<str> = [
+        "insert into t values(1,2) on conflict(n) do nothing",
+        "insert into t values(1,2) on conflict(id) do update set n=excluded.missing",
+        "insert into t values(1,2) on conflict(id) do update set other=excluded.n",
+        "insert into t values(1,2) on conflict(id) do update set n=sum(n)",
+        "insert into t values(1,2) on conflict do update set n=2 where unknown=1",
+        "insert into t values(1,2) on conflict do nothing on conflict(id) do nothing",
+        "insert into t default values on conflict do nothing",
+        "insert into t values(1,2) on conflict(id) do nothing returning excluded.n",
+    ]
+    for sql in cases { assert (try batch(mut db, sql)).is_err() }
+    assert batch(mut db, "select * from t")?.data.is_empty()
+}
+
+test "UPSERT update conflicts abort all rows even under OR IGNORE" {
+    let db = Database.new()
+    let _ = batch(mut db, "create table t(id integer primary key,k text unique); insert into t values(1,'a'),(2,'b'); begin")?
+    let fail_sql = "insert or ignore into t values(3,'c'),(1,'b') on conflict(id) do update set k=excluded.k returning *"
+    assert (try batch(mut db, fail_sql)).is_err()
+    assert batch(mut db, "select * from t order by id")?.data == [[.Int(1),.Text("a")],[.Int(2),.Text("b")]]
+    assert batch(mut db, "commit; pragma integrity_check")?.data == [[.Text("ok")]]
+}
+
+test "UPSERT and RETURNING parameter slots span the entire statement" {
+    let db = Database.new()
+    let _ = batch(mut db, "create table t(k text unique,n int); insert into t values('a',2)")?
+    let sql = "insert into t values(:key,?) on conflict(k) do update set n=n+excluded.n+? where k=:key returning n+? as result"
+    let offset: u64 = 0
+    let .Some(prepared) = prepare_next(sql, mut offset)? else { fail error("expected insert") }
+    let rows = db.execute(prepared, [.Text("a"), .Int(3), .Int(4), .Int(5)])?
+    assert rows.columns == ["result"] && rows.data == [[.Int(14)]]
+}

@@ -160,6 +160,7 @@ priv fn parse_insert(mut p: Parser, replace: bool) -> Insert fails { SqlError } 
     }
     expect(mut p, "into")?
     let table = object_name(mut p)?
+    let alias = if eat(mut p, "as")? { identifier(mut p)? } else { "" }
     let columns: Vec<str> = if p.token.key == "(" { name_list(mut p, false)? } else { [] }
     let rows: Vec<Vec<u64>> = []
     let query: Option<Select> = .None
@@ -181,7 +182,12 @@ priv fn parse_insert(mut p: Parser, replace: bool) -> Insert fails { SqlError } 
             if !eat(mut p, ",")? { break }
         }
     }
-    Insert { table, columns, conflict, rows, query }
+    if !rows.is_empty() && rows[0].is_empty() && p.token.key == "on" {
+        fail error("ON CONFLICT cannot follow DEFAULT VALUES")
+    }
+    let upserts = parse_upserts(mut p, alias)?
+    let returning = parse_returning(mut p)?
+    Insert { table, columns, conflict, rows, query, upserts, returning }
 }
 
 priv fn parse_update(mut p: Parser) -> Update fails { SqlError } {
@@ -189,12 +195,7 @@ priv fn parse_update(mut p: Parser) -> Update fails { SqlError } {
     expect(mut p, "set")?
     let columns: Vec<str> = []
     let values: Vec<u64> = []
-    loop {
-        columns.push(identifier(mut p)?)
-        expect(mut p, "=")?
-        values.push(parse_expr(mut p, 1)?)
-        if !eat(mut p, ",")? { break }
-    }
+    parse_assignments(mut p, mut columns, mut values)?
     let filter = optional_expr(mut p, "where")?
-    Update { table, columns, values, filter }
+    Update { table, columns, values, filter, returning: parse_returning(mut p)? }
 }

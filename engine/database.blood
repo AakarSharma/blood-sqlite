@@ -1,8 +1,9 @@
 namespace bloodsql
 
 priv struct Savepoint {
-    priv name: str,
+    priv name: Option<str>,
     priv mark: u64,
+    priv schema_cookie: u32,
     priv dirty: bool,
 }
 
@@ -30,9 +31,16 @@ priv fn savepoint_index(db: Database, name: str) -> u64 fails { SqlError } {
     let i = db.savepoints.len()
     while i > 0 {
         i -= 1
-        if same_name(db.savepoints[i].name, name) { return i }
+        if db.savepoints[i].name is .Some(key) && same_name(key, name) { return i }
     }
     fail error("no such savepoint: $name")
+}
+
+priv fn mark_savepoint(mut db: Database, move name: Option<str>) {
+    db.savepoints.push(Savepoint {
+        name: move name, mark: db.journal.len(), dirty: db.dirty,
+        schema_cookie: db.catalog.format.schema_cookie,
+    })
 }
 
 priv fn transaction(mut db: Database, action: str, name: str) fails { SqlError } {
@@ -40,7 +48,7 @@ priv fn transaction(mut db: Database, action: str, name: str) fails { SqlError }
         "begin" | "savepoint" => {
             if action == "begin" && !db.savepoints.is_empty() { fail error("transaction already open") }
             if db.savepoints.len() >= 64 { fail error("too many savepoints") }
-            db.savepoints.push(Savepoint { name: name.clone(), mark: db.journal.len(), dirty: db.dirty })
+            mark_savepoint(mut db, if action == "begin" { .None } else { .Some(name.clone()) })
         },
         "commit" | "rollback" => {
             if db.savepoints.is_empty() { fail error("no transaction is active") }
@@ -49,7 +57,7 @@ priv fn transaction(mut db: Database, action: str, name: str) fails { SqlError }
         "release" | "rollback to" => {
             let at = savepoint_index(db, name)?
             release_to(mut db, at, action == "rollback to")
-            if action == "rollback to" { db.savepoints.push(Savepoint { name: name.clone(), mark: db.journal.len(), dirty: db.dirty }) }
+            if action == "rollback to" { mark_savepoint(mut db, .Some(name.clone())) }
         },
         _ => fail error("unknown transaction action $action"),
     }
@@ -69,11 +77,11 @@ priv fn create_relation(mut db: Database, def: TableDef, stmt: Statement) -> Rev
 
 priv fn create_access(mut db: Database, def: IndexDef, sql: str) -> Revision fails { SqlError } {
     check_name(def.name)?
+    let id = table_number(db.catalog.tables, def.table)?
     if has_object(db.catalog.tables, def.name) {
         if def.if_absent && (try table_number(db.catalog.tables, def.name)).is_err() { return .Unchanged }
         fail error("object already exists: ${def.name}")
     }
-    let id = table_number(db.catalog.tables, def.table)?
     add_index(mut db.catalog.tables[id], def, schema_sql(sql)?)?
     .CreatedIndex(id)
 }
@@ -103,19 +111,24 @@ pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -
         _ => {},
     }
     if db.readonly { fail error("attempt to write a readonly database") }
+    storage.check_writable(db.catalog.format)?
+    let result = Rows {}
     let revision = match stmt.kind {
         .CreateTable(def) => create_relation(mut db, def, stmt)?,
         .CreateIndex(def) => create_access(mut db, def, stmt.sql)?,
         .Drop(kind, name, if_exists) => drop_object(mut db.catalog, kind, name, if_exists)?,
-        .Insert(insert) => perform_insert(mut db.catalog, stmt.exprs, params, mut db.counters, insert)?,
-        .Update(update) => perform_update(mut db.catalog, stmt.exprs, params, mut db.counters, update)?,
-        .Delete(delete) => perform_delete(mut db.catalog, stmt.exprs, params, mut db.counters, delete)?,
+        .Insert(insert) => perform_insert(mut db.catalog, stmt.exprs, params, mut db.counters, insert, mut result)?,
+        .Update(update) => perform_update(mut db.catalog, stmt.exprs, params, mut db.counters, update, mut result)?,
+        .Delete(delete) => perform_delete(mut db.catalog, stmt.exprs, params, mut db.counters, delete, mut result)?,
         .Pragma(name, arg) => set_pragma(mut db, name, arg)?,
         _ => fail error("unsupported statement"),
+    }
+    if revision is .CreatedTable(_) | .CreatedIndex(_) | .DroppedTable(_, _) | .DroppedIndex(_, _, _) {
+        db.catalog.format.schema_cookie = db.catalog.format.schema_cookie.wrapping_add(1)
     }
     if !(revision is .Unchanged) {
         db.dirty = true
         if !db.savepoints.is_empty() { db.journal.push(move revision) }
     }
-    Rows {}
+    result
 }

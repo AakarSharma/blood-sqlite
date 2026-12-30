@@ -1,4 +1,4 @@
-BLOOD ?= $(if $(wildcard .local/toolchain/blood),.local/toolchain/blood,blood)
+BLOOD ?= $(firstword $(wildcard .local/bin/blood .local/toolchain/blood) blood)
 PYTHON ?= python3
 BINARY := build/blood-sqlite
 SOURCES := $(wildcard *.blood engine/*.blood storage/*.blood) package.lock
@@ -25,6 +25,7 @@ unit: check
 
 integration: $(BINARY)
 	$(PYTHON) tests/storage_interop.py
+	$(PYTHON) tests/transactions.py
 	$(PYTHON) tests/differential.py
 
 test: unit integration

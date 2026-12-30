@@ -1,0 +1,129 @@
+# SQL supported by Blood SQLite
+
+The engine implements a subset of SQLite SQL. [File compatibility](file-format.md) also depends on whether the engine can parse every stored table and index definition.
+
+## Example
+
+```sql
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  region TEXT NOT NULL,
+  amount NUMERIC DEFAULT 0
+);
+CREATE INDEX by_region ON orders(region);
+INSERT INTO orders(region, amount)
+VALUES ('East', 8), ('West', 12), ('East', 7);
+
+WITH totals AS (
+  SELECT region, sum(amount) AS revenue
+  FROM orders
+  GROUP BY region
+)
+SELECT region, revenue FROM totals
+UNION ALL
+SELECT 'Total', sum(revenue) FROM totals
+ORDER BY revenue DESC;
+```
+
+The query returns `Total | 27`, `East | 15` and `West | 12`, in that order.
+
+## Statements
+
+| Family | Supported forms |
+| --- | --- |
+| Schema | `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, `DROP TABLE`, `DROP INDEX`. Creation accepts `IF NOT EXISTS` and removal accepts `IF EXISTS`. |
+| Constraints | Column and table `PRIMARY KEY` and `UNIQUE`, column `NOT NULL`, `DEFAULT` literals and parenthesized constant expressions. `INTEGER PRIMARY KEY` aliases the rowid and accepts `AUTOINCREMENT`. |
+| Inserts | `INSERT [OR ABORT\|IGNORE\|REPLACE] INTO` with optional column names, followed by one or more `VALUES` rows, `DEFAULT VALUES` or a query. `REPLACE INTO` is a shorthand. |
+| Other writes | `UPDATE table SET column = expression [, ...] [WHERE expression]` and `DELETE FROM table [WHERE expression]`. |
+| Transactions | `BEGIN`, `COMMIT` or `END`, `ROLLBACK`, `SAVEPOINT name`, `RELEASE [SAVEPOINT] name`, `ROLLBACK TO [SAVEPOINT] name`. The three `BEGIN` modes all use the same local snapshot mechanism. |
+| Plans | `EXPLAIN QUERY PLAN` or `EXPLAIN` on a simple SELECT returns the engine's scan and sort plan. |
+| Metadata | `PRAGMA table_info(table)`, `index_list(table)`, `index_info(index)`, `encoding`, `foreign_keys`, `integrity_check`, `quick_check`, `user_version` and `application_id`. The latter two also accept assignment. See the file guide for the scope of integrity checks. |
+
+A column may have no declared type, a simple name such as INTEGER, REAL, TEXT, BLOB or NUMERIC, or a multiword or sized type such as `DOUBLE PRECISION` or `DECIMAL(10,2)`. SQLite affinity rules govern conversions. Index keys are ascending column lists with binary comparison.
+
+## Conflicts and returned rows
+
+```sql
+CREATE TABLE counts (
+  item TEXT PRIMARY KEY,
+  quantity INTEGER NOT NULL
+);
+INSERT INTO counts(item, quantity) VALUES ('pear', 2), ('pear', 3)
+ON CONFLICT(item) DO UPDATE
+SET quantity = quantity + excluded.quantity
+WHERE excluded.quantity > 0
+RETURNING item, quantity AS running_total;
+```
+
+The two rows return totals of 2 and 5. An unqualified column in `DO UPDATE` reads the existing row. `excluded.column` reads the proposed insert. An optional `AS` after the target table supplies its name within the update expressions. The assignment expressions read the same original row. If a column appears several times, the rightmost assignment wins.
+
+- A conflict target names a primary key, rowid, UNIQUE constraint or unique index. Multiple `ON CONFLICT` clauses run in order. The first matching clause handles that row. The last clause can omit its target to catch any remaining uniqueness violation.
+- `DO NOTHING` and an update whose WHERE condition is false skip the row. A constraint violation during `DO UPDATE` aborts the entire statement, including earlier input rows. UPSERT does not handle NOT NULL violations. `DEFAULT VALUES` cannot take an UPSERT clause.
+- `RETURNING` accepts a list of expressions, aliases, and bare `*` on INSERT, UPDATE and DELETE. It reads the new row after insertion or update and the old row before deletion. Each changed row contributes one snapshot. Skipped rows are absent. A projection error aborts the write.
+- Qualified wildcards, aggregates and subqueries are unsupported in RETURNING. The `excluded` qualifier belongs only to the UPSERT assignment and filter. UPSERT targets use column names and do not support index expressions or partial-index predicates.
+
+## Query structure
+
+In this outline square brackets mark optional clauses. Repetition uses an ellipsis.
+
+```text
+[WITH [RECURSIVE] name [(column, ...)] AS (query) [, ...]]
+select-core [ (UNION [ALL] | INTERSECT | EXCEPT) select-core ... ]
+[ORDER BY expression [ASC|DESC] [, ...]]
+[LIMIT expression [OFFSET expression]]
+
+select-core =
+  SELECT [ALL|DISTINCT] item [, ...]
+  [FROM source [join ...]]
+  [WHERE expression]
+  [GROUP BY expression [, ...]]
+  [HAVING expression]
+  | VALUES (expression, ...) [, ...]
+```
+
+- Items can be expressions with an optional alias, `*` or `table.*`. Sources can be tables, common table expressions (CTEs) or parenthesized, uncorrelated queries. An alias may omit `AS`.
+- Joins support comma, `JOIN`, `INNER JOIN`, `LEFT [OUTER] JOIN` and `CROSS JOIN`, with optional `ON` expressions.
+- `LIMIT offset, count` reverses the two arguments relative to `LIMIT count OFFSET offset`.
+- Compound operators evaluate left to right. Each arm must have the same width. `UNION ALL` preserves duplicates. The other operators compare whole rows and treat two NULLs as equal. A final compound `ORDER BY` takes output names or one-based positions.
+- Declare CTEs before referencing them. CTEs and subqueries in `FROM` are materialized in memory. A CTE shadows a physical table of the same name. Use `main.table_name` to read the physical table. The engine supports plans only for simple SELECTs.
+- An uncorrelated scalar query in parentheses returns the first row of its single column, or NULL for an empty result. `IN (query)` also requires a single column. `EXISTS (query)` tests whether there is any row. These forms work inside SELECT expressions, including the query in `INSERT ... SELECT`. They are unsupported in update assignments, standalone insert tuples and column defaults.
+- The engine materializes uncorrelated subqueries before evaluating the outer query. An inner expression can therefore raise an error even when an outer conditional would have skipped it. Materialized values retain their storage classes. The engine currently drops the declared affinity of the original column at these query boundaries, which can affect comparisons between numbers and strings.
+- `VALUES` creates a table with columns named `column1`, `column2` and so on. To sort or limit it, wrap it in a SELECT, for example `SELECT * FROM (VALUES (2), (1)) ORDER BY 1`.
+
+## Recursive CTEs
+
+```sql
+WITH RECURSIVE cnt(x) AS (
+  VALUES (1)
+  UNION ALL
+  SELECT x + 1 FROM cnt WHERE x < 1000
+)
+SELECT sum(x) FROM cnt;
+```
+
+The result is `500500`. The seed can be a SELECT or VALUES. Follow it with `UNION` or `UNION ALL` and one ungrouped SELECT that directly references the CTE once. The recursive term can join other tables. The engine processes rows in first-in, first-out order. `UNION` filters duplicates across the whole traversal, which lets graph searches stop at previously visited nodes. `UNION ALL` keeps duplicate paths. The WITH clause can precede an INSERT or its source query.
+
+Place a terminating condition in the recursive SELECT or a LIMIT inside the CTE. That limit includes seed rows. An outer LIMIT runs after materialization. The engine rejects more than 100,000 rows or 64 MiB of estimated value data per recursive CTE. This estimate counts eight bytes per numeric or NULL value and the payload size of text and blobs. It excludes container and index overhead. Recursive terms do not support aggregate functions, nested queries, ORDER BY or OFFSET.
+
+## Expressions
+
+The tokenizer recognizes UTF-8 identifiers, single-quoted strings with doubled quotes, double-quoted and backtick identifiers with doubled delimiters, bracketed names, `--` line comments and `/* ... */` block comments. Keywords and function names use ASCII case folding. Values include NULL, TRUE, FALSE, decimal and hexadecimal integers, decimal reals with optional exponents, text and `X'00FF'` blobs.
+
+From strongest to weakest, the precedence levels are unary `+ - ~`, concatenation `||`, multiplication `* / %`, addition `+ -`, bit operations `<< >> & |`, comparisons `< <= > >=`, equality and predicates, unary `NOT`, `AND` and `OR`. Parentheses override precedence. Predicates include `= == != <>`, `IS [NOT]`, `IS [NOT] DISTINCT FROM`, `ISNULL`, `NOTNULL`, and optionally negated `IN` lists, `BETWEEN`, `LIKE` and `GLOB`. Both forms of `CASE` and `CAST(expression AS type)` are supported.
+
+| Function group | Names |
+| --- | --- |
+| Aggregation | `count`, `sum`, `total`, `avg`, `min`, `max`, `group_concat`, `string_agg`. `DISTINCT` takes one argument. |
+| Numeric and comparison | `abs`, `sign`, `round`, multiargument `min` and `max` |
+| Text and binary | `length`, `octet_length`, `substr`, `substring`, `instr`, `replace`, `trim`, `ltrim`, `rtrim`, `upper`, `lower`, `char`, `unicode`, `concat`, `concat_ws`, `like`, `glob`, `hex`, `unhex`, `zeroblob`, `quote` |
+| Conditional and metadata | `coalesce`, `ifnull`, `nullif`, `iif`, `if`, `typeof`, `changes`, `total_changes`, `last_insert_rowid` |
+
+## Parsing and limits
+
+`prepare_next(sql, mut offset)` advances a byte cursor by one statement. Execute it with `db.execute(prepared, params)`. A semicolon separates statements and is optional at the end. A quoted or commented semicolon does not split the script. A subsequent syntax error can therefore occur after an earlier statement has executed.
+
+Bind slots are one-based in SQL and zero-based in the Blood parameter array. `?N` selects slot N, `?` allocates the next slot after the highest one in use, and repeated `:name`, `@name` or `$name` tokens share the same slot. For example, `SELECT ?2, :x, ?, :x, ?1` reads array entries 1, 2, 3, 2 and 0. Slot allocation spans nested queries and restarts at each statement.
+
+The parser limits expressions to 96 levels, nested queries to 24 levels, compound queries to 500 terms and parameters to 32,766 slots. The binder limits a join to 64 sources.
+
+The subset excludes `ALTER TABLE`, views, triggers, foreign keys, `CHECK`, generated columns, descending or expression indexes, custom collations, `STRICT`, `WITHOUT ROWID`, window functions, correlated subqueries and `ATTACH`. Time-dependent defaults are unsupported.

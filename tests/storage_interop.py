@@ -54,10 +54,13 @@ class StorageInterop(unittest.TestCase):
                     self.assertEqual(db.execute("PRAGMA page_size").fetchone(), (size,))
 
                 self.assertEqual(self.blood("SELECT count(*) FROM items;"), f"{len(rows)}\n")
+                probes = "SELECT id FROM items WHERE score BETWEEN -1.5 AND -1 ORDER BY id;"
+                self.assertEqual(self.blood(probes), "-12\n-11\n-10\n-9\n-8\n")
+                self.assertEqual(self.blood("SELECT id FROM items WHERE id=-9223372036854775808;"), "-9223372036854775808\n")
                 self.blood("INSERT INTO items VALUES (777, 'new', -1.5, X'ff00');")
                 with closing(sqlite3.connect(self.path)) as db:
                     self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
-                    self.assertEqual(db.execute("PRAGMA page_size").fetchone(), (4096,))
+                    self.assertEqual(db.execute("PRAGMA page_size").fetchone(), (size,))
                     self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (-7,))
                     self.assertEqual(db.execute("PRAGMA application_id").fetchone(), (921,))
                     self.assertEqual(db.execute("SELECT count(*) FROM empty").fetchone(), (0,))
@@ -80,6 +83,65 @@ class StorageInterop(unittest.TestCase):
         sql = 'SELECT id FROM "event log" WHERE k=\'c\';'
         self.assertEqual(self.blood(sql, "--readonly"), "101\n")
         self.assertEqual(before, self.path.read_bytes())
+
+    def test_header_versions_follow_commits_and_schema_changes(self):
+        def versions():
+            data = self.path.read_bytes()
+            counter, cookie, valid_for = (int.from_bytes(data[i:i+4], "big") for i in (24, 40, 92))
+            self.assertEqual(counter, valid_for)
+            return counter, cookie
+
+        self.blood("CREATE TABLE t(id INTEGER PRIMARY KEY);")
+        self.assertEqual(versions(), (1, 1))
+        initial = self.path.read_bytes()
+        self.blood("CREATE TABLE IF NOT EXISTS t(id INTEGER); DROP INDEX IF EXISTS missing;")
+        self.blood("BEGIN; CREATE INDEX ix ON t(id); INSERT INTO t VALUES(10); ROLLBACK;")
+        self.assertEqual(self.path.read_bytes(), initial)
+        self.blood("BEGIN; INSERT INTO t VALUES(1); INSERT INTO t VALUES(2); COMMIT;")
+        self.assertEqual(versions(), (2, 1))
+        self.blood("BEGIN; CREATE INDEX ix ON t(id); SAVEPOINT s; DROP INDEX ix; ROLLBACK TO s; COMMIT;")
+        self.assertEqual(versions(), (3, 2))
+        self.blood("DROP INDEX ix; DROP TABLE t;")
+        self.assertEqual(versions(), (5, 4))
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA schema_version").fetchone(), (4,))
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+
+    def test_zeroed_twelve_byte_page_reserves_survive_repacking(self):
+        self.blood("PRAGMA user_version=1;")
+        page = bytearray(self.path.read_bytes())
+        self.assertEqual(len(page), 4096)
+        page[20] = 12
+        page[105:107] = (4096 - 12).to_bytes(2, "big")
+        self.path.write_bytes(page)
+        self.blood("CREATE TABLE t(id INTEGER PRIMARY KEY, s TEXT UNIQUE);")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executemany("INSERT INTO t(s) VALUES(?)", [(str(i) * 4000,) for i in range(30)])
+            db.commit()
+        self.blood("INSERT INTO t(s) VALUES ('more');")
+        data = bytearray(self.path.read_bytes())
+        self.assertEqual(data[20], 12)
+        for end in range(4096, len(data) + 1, 4096):
+            self.assertEqual(data[end - 12:end], bytes(12))
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(db.execute("SELECT count(*) FROM t").fetchone(), (31,))
+        data[-1] = 9
+        self.path.write_bytes(data)
+        self.assertEqual(self.blood("SELECT count(*) FROM t;"), "31\n")
+        self.blood("DELETE FROM t;", success=False)
+        self.assertEqual(self.path.read_bytes(), data)
+
+    def test_auto_vacuum_files_are_read_only(self):
+        for mode in (1, 2):
+            with self.subTest(auto_vacuum=mode):
+                self.path = self.path.with_name(f"vacuum-{mode}.db")
+                with closing(sqlite3.connect(self.path)) as db:
+                    db.executescript(f"PRAGMA auto_vacuum={mode}; CREATE TABLE t(n); INSERT INTO t VALUES(9);")
+                data = self.path.read_bytes()
+                self.assertEqual(self.blood("PRAGMA auto_vacuum; SELECT * FROM t;"), f"{mode}\n9\n")
+                self.blood("DELETE FROM t;", success=False)
+                self.assertEqual(self.path.read_bytes(), data)
 
     def test_savepoint_and_rollback_survive_reopen(self):
         self.blood("""

@@ -54,6 +54,7 @@ priv fn release_to(mut db: Database, index: u64, rollback: bool) {
             revert(mut db.catalog, move entry)
         }
         db.dirty = db.savepoints[index].dirty
+        db.catalog.format.schema_cookie = db.savepoints[index].schema_cookie
     }
     db.savepoints.truncate(index)
     if db.savepoints.is_empty() { db.journal.clear() }

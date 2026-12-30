@@ -1,7 +1,7 @@
 namespace bloodsql.storage
 
 priv fn encode(image: Image) -> Vec<u8> fails { bloodsql.SqlError } {
-    let writer = Writer.new()
+    let writer = Writer.new(image.format)?
     for table in image.tables {
         writer.table(TableView { name: table.name, sql: table.sql.clone(), rows: table.rows })?
     }
@@ -109,4 +109,21 @@ test "damaged cell and header bytes never trap the reader" (seed: u64, mut tape:
     let at = starts[tape.pick(starts.len())] + tape.pick(96)
     file[at] = tape.pick(256).to_u8()
     let _ = try decode(file)
+}
+
+test "SQLite page-size sentinels and unsigned counter rollover" {
+    let format = Format { page_size: 65536, change_counter: std.u32.MAX, schema_cookie: 318 }
+    let bytes = encode(Image { format })?
+    assert bytes.len() == 65536
+    assert std.bytes.load_u16_be(bytes, 16) == 1
+    assert std.bytes.load_u16_be(bytes, 105) == 0
+    assert std.bytes.load_u32_be(bytes, 24) == 0
+    assert std.bytes.load_u32_be(bytes, 92) == 0
+    let restored = decode(bytes)?
+    assert restored.format.schema_cookie == 318
+    assert restored.format.page_size == 65536
+    assert (try Writer.new(Format { page_size: 513 })).is_err()
+    assert (try Writer.new(Format { page_size: 512, reserved: 33 })).is_err()
+    assert (try Writer.new(Format { auto_vacuum: true })).is_err()
+    assert (try Writer.new(Format { extension_data: true })).is_err()
 }

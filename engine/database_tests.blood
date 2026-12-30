@@ -91,3 +91,30 @@ test "sum distinguishes integer overflow from sums with a later REAL input" {
     let result = batch(mut db, "INSERT INTO s VALUES(0.0); SELECT typeof(sum(v)), sum('2') FROM s")?
     assert result.data == [[.Text("real"), .Int(6)]]
 }
+
+test "unnamed BEGIN is distinct from an explicitly empty savepoint name" {
+    let db = Database.new()
+    let _ = batch(mut db, "BEGIN")?
+    assert (try batch(mut db, "RELEASE ''")).is_err()
+    assert (try batch(mut db, "ROLLBACK TO ''")).is_err()
+    let _ = batch(mut db, "SAVEPOINT ''; CREATE TABLE t(a); RELEASE ''; ROLLBACK")?
+    assert (try batch(mut db, "SELECT * FROM t")).is_err()
+}
+
+test "schema cookie counts successful DDL only and reverts with savepoints" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(a); CREATE INDEX ix ON t(a); CREATE INDEX IF NOT EXISTS ix ON t(a)")?
+    assert batch(mut db, "PRAGMA schema_version")?.data == [[.Int(2)]]
+    assert (try batch(mut db, "CREATE INDEX IF NOT EXISTS ix ON missing(a)")).is_err()
+    let _ = batch(mut db, "BEGIN; DELETE FROM t; SAVEPOINT s; DROP INDEX ix; ROLLBACK TO s; COMMIT")?
+    assert batch(mut db, "PRAGMA schema_version")?.data == [[.Int(2)]]
+}
+
+test "INSERT values see prior rowids except when RETURNING buffers the input first" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, prev); INSERT INTO t(prev) VALUES(last_insert_rowid()),(last_insert_rowid())")?
+    assert batch(mut db, "SELECT * FROM t")?.data == [[.Int(1), .Int(0)], [.Int(2), .Int(1)]]
+    let rows = batch(mut db, "INSERT INTO t(prev) VALUES(last_insert_rowid()),(last_insert_rowid()) RETURNING id,prev,last_insert_rowid()")?
+    assert rows.data == [[.Int(3), .Int(2), .Int(3)], [.Int(4), .Int(2), .Int(4)]]
+    assert batch(mut db, "UPDATE t SET prev=abs(-9223372036854775808),prev=9 WHERE id=1 RETURNING prev")?.data == [[.Int(9)]]
+}
