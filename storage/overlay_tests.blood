@@ -1,0 +1,48 @@
+namespace bloodsql.storage
+
+priv fn packed_table(format: Format, rows: [Row], base: Option<view Backing> = .None) -> Vec<u8> fails { bloodsql.SqlError } {
+    let w = Writer.new(format)?
+    w.table(TableView { name: "t", sql: "CREATE TABLE t(x)", rows }, base)?
+    w.finish(0, 0)?
+}
+
+test "saved runs split at canonical page boundaries across rowid varint widths" {
+    let starts: Vec<i64> = [-60, 61, 16300, 2097100, std.i64.MAX - 399]
+    let format = Format { page_size: 512, reserved: 12 }
+    for start in starts {
+        let rows: Vec<Row> = []
+        for i in 0..400 {
+            rows.push(Row { rowid: start + i.to_i64(), values: [.Text("payload-$i")] })
+        }
+        let bytes = packed_table(format, rows)?
+        let key = start + 35
+        let plan = EditPlan {
+            root: Snapshot.open(bytes)?.schema()?.tables[0].rootpage, fields: 1, alias: std.u64.MAX,
+            ranges: [RowRange { first: key, last: key }],
+        }
+        let .Some(loaded) = decode_overlay(bytes, [plan])? else { fail bloodsql.error("expected an overlay") }
+        let selected = std.mem.take(mut loaded.image.tables[0].rows)
+        assert selected.len() == 1
+        if start == 61 { assert loaded.base[0].cells.len() < 40 }
+        for n in [0u64, 1, 43, 800, 1330] {
+            let value = bloodsql.Value.Blob(Vec.filled<u8>(n, 42))
+            selected[0].values[0] = value.clone()
+            rows[35].values[0] = move value
+            assert packed_table(format, selected, .Some(loaded.base[0]))? == packed_table(format, rows)?
+        }
+    }
+}
+
+test "an integer index cursor must consume every rowid exactly once" {
+    let cases: Vec<Vec<i64>> = [[1], [1, 1], [2, 1], [1, 2, 3], [1, 2]]
+    for ids in cases {
+        let w = Writer.new()?
+        let rows: Vec<Row> = [Row { rowid: 1, values: [.Int(7)] }, Row { rowid: 2, values: [.Int(7)] }]
+        w.table(TableView { name: "t", sql: "CREATE TABLE t(x)", rows })?
+        let records: Vec<Vec<bloodsql.Value>> = []
+        for id in ids { records.push([.Int(7), .Int(id)]) }
+        w.index(IndexView { name: "i", table: "t", sql: "CREATE INDEX i ON t(x)", records })?
+        let plan = EditPlan { root: 2, fields: 1, alias: std.u64.MAX, index: 3, column: 0 }
+        assert decode_overlay(w.finish(0, 0)?, [plan])?.is_some() == (ids == [1i64, 2])
+    }
+}

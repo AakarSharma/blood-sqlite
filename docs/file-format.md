@@ -53,7 +53,9 @@ For a batch of writes, the [planner](../engine/overlay.blood) can determine ever
 
 The [storage reader](../storage/overlay.blood) still walks every page, validates every record including UTF-8 and rowid aliases, and checks every index entry against its row. The optimization supports plain rowid tables with at most one nonunique integer index and small inline records. More complex constraints, implicit rowid allocation, changing a primary key, large working sets, overflow records and unsupported SQL use the ordinary loader. A later syntax error still allows earlier valid statements to commit.
 
-At each commit, the writer merges the current rows with the saved cells in rowid order and combines their index entries. Rollbacks use the same transaction journal as other operations. No file pages are modified in place.
+For an indexed table, the reader first collects the ordered rowids for each integer key. As it walks the table in rowid order, each row must match the next rowid for its key. The reader checks that all lists are exhausted at the end. This detects stale, duplicated, missing and out-of-order entries without building a second copy of the keys.
+
+The reader groups adjacent, validated cells with consecutive rowids into runs within a single leaf page. It checks each offset and record length, switching to the general cell reader at a gap or a long header. At each commit, the writer merges the current rows with the saved runs in rowid order and combines their index entries. It splits a run wherever a page fills and adjusts the cell pointers to their new positions. Rollbacks use the same transaction journal as other operations. No file pages are modified in place.
 
 ## How saving works
 

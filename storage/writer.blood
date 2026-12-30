@@ -136,9 +136,53 @@ priv fn table_level(
     parents
 }
 
+// Split a run at the same boundary as packing cells one at a time. Offsets
+// decrease in source order, so the last pointer gives the total byte width.
+priv fn append_saved(
+    mut file: Pages, mut page: Page, source: [u8], span: SavedRun, skip: u64,
+) -> u64 {
+    let src = span.pointers.to_u64() + 2 * skip
+    let old = span.at.to_u64() % file.stride
+    let top = if skip == 0 { old + span.length.to_u64() } else { std.bytes.load_u16_be(source, src - 2).to_u64() }
+    let count = span.count.to_u64() - skip
+    let budget = available(page)
+    if top - old + 2 * count > budget {
+        let upper = count
+        count = 0
+        while count < upper {
+            let mid = (count + upper + 1) / 2
+            let offset = std.bytes.load_u16_be(source, src + 2 * (mid - 1)).to_u64()
+            if top - offset + 2 * mid <= budget { count = mid } else { upper = mid - 1 }
+        }
+        if count == 0 { return 0 }
+    }
+    let bottom = std.bytes.load_u16_be(source, src + 2 * (count - 1)).to_u64()
+    let width = top - bottom
+    page.tail -= width
+    file.bytes.copy_from_slice(page.base + page.tail, source, span.at.to_u64() - old + bottom, width)
+    let dst = page.pointers + 2 * page.count
+    if bottom == page.tail {
+        file.bytes.copy_from_slice(dst, source, src, 2 * count)
+    } else {
+        for i in 0..count {
+            let offset = std.bytes.load_u16_be(source, src + 2 * i).to_u64()
+            file.bytes.put_u16_be(dst + 2 * i, (offset - bottom + page.tail).to_u16())
+        }
+    }
+    page.count += count
+    count
+}
+
+priv fn next_leaf(mut file: Pages, mut page: Page, mut children: Vec<Child>, previous: i64) fails { bloodsql.SqlError } {
+    finish_page(mut file, page, 0)
+    children.push(Child { page: page.number, maximum: previous })
+    let next = allocate(mut file)?
+    page = begin_page(mut file, next, TABLE_LEAF)
+}
+
 priv fn write_table(
     mut file: Pages, rows: [Row], schema: bool, alias: u64 = std.u64.MAX,
-    saved: [SavedCell] = [], source: [u8] = [],
+    saved: [SavedRun] = [], source: [u8] = [],
 ) -> u64 fails { bloodsql.SqlError } {
     let root_leaf = schema && schema_fits(rows, file.usable)?
     let first = if root_leaf { 1 } else { allocate(mut file)? }
@@ -148,14 +192,25 @@ priv fn write_table(
     let previous: i64 = 0
     let live: u64 = 0
     let kept: u64 = 0
+    let within: u64 = 0
     while live < rows.len() || kept < saved.len() {
         let reuse = kept < saved.len() && (live == rows.len() || saved[kept].rowid < rows[live].rowid)
-        let key = if reuse { saved[kept].rowid } else { rows[live].rowid }
+        let key = if reuse { saved[kept].rowid + within.to_i64() } else { rows[live].rowid }
         if page.count > 0 && key <= previous {
             fail bloodsql.error("SQLite rowids must be strictly increasing")
         }
         let encoded = if reuse {
             let record = saved[kept]
+            if record.count > 1 {
+                let written = append_saved(mut file, mut page, source, record, within)
+                if written != 0 { previous = key + written.to_i64() - 1 }
+                within += written
+                if within == record.count.to_u64() {
+                    within = 0
+                    kept += 1
+                } else { next_leaf(mut file, mut page, mut children, previous)? }
+                continue
+            }
             let start = record.at.to_u64()
             kept += 1
             source[start..start + record.length.to_u64()]
@@ -166,10 +221,7 @@ priv fn write_table(
             cell.view_of()
         }
         if encoded.len() + 2 > available(page) {
-            finish_page(mut file, page, 0)
-            children.push(Child { page: page.number, maximum: previous })
-            let next = allocate(mut file)?
-            page = begin_page(mut file, next, TABLE_LEAF)
+            next_leaf(mut file, mut page, mut children, previous)?
         }
         append_cell(mut file, mut page, encoded)
         previous = key

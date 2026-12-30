@@ -11,11 +11,12 @@ pub struct EditPlan {
 }
 
 @derive(Copy)
-priv struct SavedCell {
+priv struct SavedRun {
     priv rowid: i64,
-    priv key: i64,
     priv at: u32,
     priv length: u16,
+    priv count: u16 = 1,
+    priv pointers: u32 = 0,
 }
 
 pub struct Backing {
@@ -23,7 +24,7 @@ pub struct Backing {
     priv usable: u64,
     priv root: u64,
     priv column: u64,
-    priv cells: Vec<SavedCell>,
+    priv cells: Vec<SavedRun>,
     pub postings: Postings = Postings {},
 }
 
@@ -33,10 +34,18 @@ pub struct Overlay {
     pub base: Vec<Backing> = [],
 }
 
+priv struct PostingCursor {
+    priv read: u64 = 0,
+    priv kept: u64 = 0,
+    priv selected: Vec<i64> = [],
+}
+
 priv struct Gather {
+    priv original: Postings = Postings {},
+    priv cursors: Vec<PostingCursor> = [],
     priv plan: Option<EditPlan> = .None,
     priv interval: u64 = 0,
-    priv cells: Vec<SavedCell> = [],
+    priv cells: Vec<SavedRun> = [],
     priv supported: bool = true,
     priv columns: Columns = Columns {},
 }
@@ -75,69 +84,76 @@ priv enum Capture { Decode, Saved, Unsupported }
 priv fn gather_cell(
     mut g: Gather, mut cell: std.bytes.Reader, size: u64, rowid: i64, at: u64, usable: u64,
 ) -> Capture {
-    let .Some(plan) = g.plan else { return .Unsupported }
     if size > usable - 35 { return .Unsupported }
     let probe = cell
     let .Some(payload) = probe.take(size) else { return .Unsupported }
+    let action = gather_payload(mut g, payload, rowid, at, cell.pos() + size)
+    if action is .Saved { let _ = cell.skip(size) }
+    action
+}
+
+priv fn gather_payload(
+    mut g: Gather, payload: [u8], rowid: i64, at: u64, width: u64, ptr: u64 = 0,
+) -> Capture {
+    let .Some(plan) = g.plan else { return .Unsupported }
     if !g.columns.integers.is_empty() {
         if !column_record(plan, mut g.columns, rowid, payload) { return .Unsupported }
-        let _ = cell.skip(size)
         return .Saved
     }
     let .Some(key) = stored_key(plan, payload) else { return .Unsupported }
     while g.interval < plan.ranges.len() && rowid > plan.ranges[g.interval].last { g.interval += 1 }
     let keep = g.interval == plan.ranges.len() || rowid < plan.ranges[g.interval].first
-    let length = if keep { (cell.pos() + size).to_u16() } else { 0 }
-    g.cells.push(SavedCell { rowid, key, at: at.to_u32(), length })
+    if plan.index != 0 && !consume_key(mut g.original, mut g.cursors, key, rowid, keep) {
+        return .Unsupported
+    }
     if !keep { return .Decode }
-    let _ = cell.skip(size)
+    if ptr != 0 && !g.cells.is_empty() {
+        let i = g.cells.len() - 1
+        let last = g.cells[i]
+        if last.pointers != 0 && last.pointers.to_u64() + 2 * last.count.to_u64() == ptr &&
+            last.at.to_u64() == at + width && last.rowid + last.count.to_i64() == rowid {
+            g.cells[i].count += 1
+            g.cells[i].at = at.to_u32()
+            g.cells[i].length += width.to_u16()
+            return .Saved
+        }
+    }
+    g.cells.push(SavedRun { rowid, at: at.to_u32(), length: width.to_u16(), pointers: ptr.to_u32() })
     .Saved
 }
 
-priv fn find_cell(cells: [SavedCell], rowid: i64) -> u64 {
-    if cells.is_empty() { return 0 }
-    let offset = rowid.to_u64().wrapping_sub(cells[0].rowid.to_u64())
-    if offset < cells.len() && cells[offset].rowid == rowid { return offset }
-    let lo: u64 = 0
-    let hi = cells.len()
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if cells[mid].rowid < rowid { lo = mid + 1 } else { hi = mid }
+// The table yields strictly increasing rowids. Each key must consume exactly
+// the next id in its posting list, so duplicates or out-of-order entries fail.
+priv fn consume_key(mut index: Postings, mut cursors: Vec<PostingCursor>, key: i64, rowid: i64, keep: bool) -> bool {
+    let i = key.to_u64().wrapping_sub(index.first.to_u64())
+    if key < index.first || i >= index.lists.len() { return false }
+    let at = cursors[i].read
+    if at == index.lists[i].len() || index.lists[i][at] != rowid { return false }
+    if keep {
+        let kept = cursors[i].kept
+        if kept != at { index.lists[i][kept] = rowid }
+        cursors[i].kept += 1
+    } else {
+        cursors[i].selected.push(rowid)
     }
-    lo
+    cursors[i].read += 1
+    true
 }
 
-// Verify the entire sorted index against every row before splitting either stream.
-priv fn split_index(mut index: Index, mut base: Backing) -> bool {
-    if !index.records.is_empty() { return false }
-    let first = index.postings.first
-    base.postings.first = first
-    let total: u64 = 0
-    for list in mut index.postings.lists {
-        let key = first + base.postings.lists.len().to_i64()
-        let ids: Vec<i64> = []
-        let kept: u64 = 0
-        for j in 0..list.len() {
-            let id = list[j]
-            if j > 0 && id <= list[j - 1] { return false }
-            let at = find_cell(base.cells, id)
-            if at == base.cells.len() || base.cells[at].rowid != id || base.cells[at].key != key { return false }
-            if base.cells[at].length == 0 {
-                ids.push(id)
-            } else {
-                list[kept] = id
-                kept += 1
-            }
-        }
-        total += list.len()
-        list.truncate(kept)
-        base.postings.lists.push(std.mem.replace(mut list, move ids))
+priv fn finish_keys(mut g: Gather, mut index: Index) -> bool {
+    index.postings.first = g.original.first
+    for i in 0..g.cursors.len() {
+        if g.cursors[i].read != g.original.lists[i].len() { return false }
+        g.original.lists[i].truncate(g.cursors[i].kept)
+        index.postings.lists.push(std.mem.take(mut g.cursors[i].selected))
     }
-    total == base.cells.len()
+    true
 }
 
 priv fn valid_plans(plans: [EditPlan]) -> bool {
+    let indexes = std.Set.new<u64>()
     for plan in plans {
+        if plan.index != 0 && !indexes.insert(plan.index) { return false }
         if plan.fields == 0 || plan.fields > 126 ||
             (plan.alias != std.u64.MAX && plan.alias >= plan.fields) ||
             (plan.index != 0 && (plan.column >= plan.fields || plan.column == plan.alias)) { return false }

@@ -216,6 +216,45 @@ priv fn verify_layout(
     if gaps + (packed_start - end) != node.fragments { fail bloodsql.error("Invalid SQLite fragment count") }
 }
 
+// Packed leaves use adjacent, descending cell offsets. Consume only the
+// contiguous prefix with a verified short header. The ordinary walker resumes
+// at the first gap, long varint or overflow record.
+priv fn packed_prefix(
+    page: [u8], node: Node, base: u64, mut tree: Tree, mut end: u64,
+) -> u64 fails { bloodsql.SqlError } {
+    let i: u64 = 0
+    while i < node.count {
+        let at = std.bytes.load_u16_be(page, node.pointers + i * 2).to_u64()
+        if at < node.tail || at + 4 > end { break }
+        let size = page[at].to_u64()
+        if size >= 128 || at + size >= end { break }
+        let body = end - size
+        let a = page[at + 1].to_i64()
+        let rowid = if body == at + 2 && a < 128 {
+            a
+        } else if body == at + 3 && a >= 128 && page[at + 2] < 128 {
+            ((a & 127) << 7) | page[at + 2].to_i64()
+        } else if body == at + 4 && a >= 128 && page[at + 2] >= 128 && page[at + 3] < 128 {
+            ((a & 127) << 14) | ((page[at + 2].to_i64() & 127) << 7) | page[at + 3].to_i64()
+        } else { break }
+        if tree.previous is .Some(old) && rowid <= old { fail bloodsql.error("Out-of-order or duplicate SQLite rowid") }
+        if tree.rows.len() >= MAX_EDIT_ROWS { break }
+        let payload = page[body..end]
+        match gather_payload(mut tree.gather, payload, rowid, base + at, end - at, base + node.pointers + 2 * i) {
+            .Unsupported => {
+                tree.gather.supported = false
+                return 0
+            },
+            .Saved => {},
+            .Decode => tree.rows.push(Row { rowid, values: read_record(payload)? }),
+        }
+        tree.previous = .Some(rowid)
+        end = at
+        i += 1
+    }
+    i
+}
+
 priv fn walk(
     file: Snapshot, mut seen: std.BitSet, number: u64, depth: u64, mut tree: Tree, expected: Option<ExpectedIndex> = .None,
 ) fails { bloodsql.SqlError } {
@@ -229,8 +268,12 @@ priv fn walk(
     }
     let areas: Vec<Extent> = []
     let packed_start = page.len()
-    let occupied: u64 = 0
-    for i in 0..node.count {
+    let first = if node.leaf && tree.gather.plan.is_some() {
+        packed_prefix(page, node, (number - 1) * file.page_size, mut tree, mut packed_start)?
+    } else { 0 }
+    if !tree.gather.supported { return }
+    let occupied = page.len() - packed_start
+    for i in first..node.count {
         let cell = cell_reader(page, node, i)?
         let at = page.len() - cell.remaining()
         if !node.leaf {
@@ -343,6 +386,19 @@ pub fn decode(data: [u8], compact: bool = false) -> Image fails { bloodsql.SqlEr
     loaded.image
 }
 
+priv fn decode_index(
+    file: Snapshot, mut seen: std.BitSet, mut index: Index, compact: bool, expected: Option<ExpectedIndex> = .None,
+) -> bool fails { bloodsql.SqlError } {
+    let tree = Tree { index: true, entries: Entries { compact } }
+    walk(file, mut seen, index.rootpage, 1, mut tree, expected)?
+    index.records = move tree.entries.records
+    index.postings = move tree.entries.postings
+    if expected is .Some(check) {
+        return tree.gather.supported && index.records.is_empty() && tree.matched == check.rowids.len()
+    }
+    true
+}
+
 priv fn read_image(
     data: [u8], compact: bool, move plans: Vec<EditPlan>, columnar: bool = false,
 ) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
@@ -356,41 +412,56 @@ priv fn read_image(
     let columns: Vec<Columns> = []
     let project = !plans.is_empty()
     if project && plans.len() != image.tables.len() { return .None }
+    let editing = project && !columnar
+    if editing {
+        for index in mut image.indexes {
+            if !decode_index(file, mut seen, mut index, true)? || !index.records.is_empty() { return .None }
+        }
+    }
+    let checked: u64 = 0
     for table in mut image.tables {
         let tree = Tree { index: false }
+        let index: Option<u64> = .None
         if project {
             let .Some(plan) = plans.try_pop() else { return .None }
             if plan.root != table.rootpage { return .None }
-            if columnar { tree.gather.columns = new_columns(plan.fields) }
+            if columnar {
+                tree.gather.columns = new_columns(plan.fields)
+            } else if plan.index != 0 {
+                let .Some(i) = image.indexes.find_index({ idx => idx.rootpage == plan.index }) else { return .None }
+                index = .Some(i)
+                tree.gather.original = std.mem.replace(mut image.indexes[i].postings, Postings {})
+                tree.gather.cursors = Vec.filled(tree.gather.original.lists.len(), PostingCursor {})
+            }
             tree.gather.plan = .Some(move plan)
         }
         walk(file, mut seen, table.rootpage, 1, mut tree)?
         table.rows = move tree.rows
         if project {
             if !tree.gather.supported { return .None }
+            if index is .Some(i) {
+                if !finish_keys(mut tree.gather, mut image.indexes[i]) { return .None }
+                checked += 1
+            }
             let .Some(plan) = tree.gather.plan else { return .None }
             if columnar { columns.push(move tree.gather.columns) }
-            base.push(Backing { source: data, usable: file.usable, cells: move tree.gather.cells, root: plan.index, column: plan.column })
+            base.push(Backing {
+                source: data, usable: file.usable, cells: move tree.gather.cells,
+                root: plan.index, column: plan.column, postings: move tree.gather.original,
+            })
         }
     }
-    for index in mut image.indexes {
-        let tree = Tree { index: true, entries: Entries { compact } }
-        let owner = base.find_index({ b => b.root == index.rootpage })
-        let expected: Option<ExpectedIndex> = if columnar {
-            let .Some(i) = owner else { return .None }
-            .Some(ExpectedIndex { rowids: columns[i].rowids, values: columns[i].integers[base[i].column] })
-        } else { .None }
-        walk(file, mut seen, index.rootpage, 1, mut tree, expected)?
-        index.records = move tree.entries.records
-        index.postings = move tree.entries.postings
-        if expected is .Some(check) {
-            if !tree.gather.supported || !index.records.is_empty() || tree.matched != check.rowids.len() { return .None }
-        } else if project {
-            let .Some(i) = owner else { return .None }
-            if !split_index(mut index, mut base[i]) { return .None }
+    if editing {
+        if checked != image.indexes.len() { return .None }
+    } else {
+        for index in mut image.indexes {
+            let expected: Option<ExpectedIndex> = if columnar {
+                let .Some(i) = base.find_index({ b => b.root == index.rootpage }) else { return .None }
+                .Some(ExpectedIndex { rowids: columns[i].rowids, values: columns[i].integers[base[i].column] })
+            } else { .None }
+            if !decode_index(file, mut seen, mut index, compact, expected)? { return .None }
         }
     }
-    if !columnar { for b in mut base { b.cells.retain { cell => cell.length != 0 } } }
     if seen.len() != file.pages { fail bloodsql.error("Unreferenced SQLite page") }
     .Some(Overlay { image: move image, base: move base, columns: move columns })
 }
