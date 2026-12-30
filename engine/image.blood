@@ -265,6 +265,28 @@ priv fn sequence_rows(catalog: Catalog) -> Vec<storage.Row> {
     rows
 }
 
+// The backing lists omit all live rows. Count untouched entries before each
+// edited key, then include the edits that already precede it in index order.
+priv fn write_overlay_index(
+    mut writer: storage.Writer, table: str, idx: Access, original: storage.Postings,
+) fails { SqlError } {
+    let expanded = if compact(idx) { idx.postings.records() } else { [] }
+    let edits = if compact(idx) { expanded } else { idx.entries }
+    let prefix = Vec.with_capacity<u64>(original.lists.len() + 1)
+    prefix.push(0)
+    for list in original.lists { prefix.push(prefix[prefix.len() - 1] + list.len()) }
+    let ordinals = Vec.with_capacity<u64>(edits.len())
+    for entry in edits {
+        let bucket = posting_bound(original, entry[0], false)
+        let before = prefix[bucket]
+        if bucket < original.lists.len() && compare(.Int(original.first + bucket.to_i64()), entry[0]) == .Equal {
+            before += posting_position(original.lists[bucket], record_rowid(entry))
+        }
+        ordinals.push(before + ordinals.len())
+    }
+    writer.integer_index(idx.name, table, idx.sql, original.first, original.lists, edits, ordinals)?
+}
+
 priv fn export_catalog(catalog: Catalog, base: [storage.Backing] = [], bulk: Option<view BulkTable> = .None) -> Vec<u8> fails { SqlError } {
     let writer = storage.Writer.new(catalog.format)?
     for i in 0..catalog.tables.len() {
@@ -276,12 +298,7 @@ priv fn export_catalog(catalog: Catalog, base: [storage.Backing] = [], bulk: Opt
         }, source, data)?
         for idx in t.indexes {
             if source is .Some(b) && !b.postings.lists.is_empty() {
-                let merged = Access {
-                    name: idx.name.clone(), sql: idx.sql.clone(), columns: idx.columns.clone(),
-                    unique: false, postings: b.postings.clone(),
-                }
-                for row in t.rows { add_index_row(mut merged, row) }
-                write_access(mut writer, t.name, merged)?
+                write_overlay_index(mut writer, t.name, idx, b.postings)?
             } else { write_access(mut writer, t.name, idx)? }
         }
     }

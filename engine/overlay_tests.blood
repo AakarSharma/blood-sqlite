@@ -56,3 +56,17 @@ test "a bad index outside every planned interval still rejects the write" {
     assert prepare_edits(bytes, sql)?.is_none()
     assert (try Database.from_image(bytes)).is_err()
 }
+
+test "sparse edits interleave signed rowids and mixed keys after savepoints" {
+    let bytes = dense_index_fixture(false)?
+    compare_edits(bytes, "BEGIN;
+        UPDATE t SET x=-9223372036854775808 WHERE id=0;
+        UPDATE t SET x=9223372036854775807 WHERE id=3;
+        UPDATE t SET x=0.75 WHERE id=6;
+        UPDATE t SET x=NULL WHERE id=9;
+        SAVEPOINT s; DELETE FROM t WHERE id=0; ROLLBACK TO s; RELEASE s; COMMIT;
+        UPDATE t SET x='changed' WHERE id=12;
+        INSERT INTO t VALUES(601,x'deadbeef'), (602,2), (603,0);
+        BEGIN; UPDATE t SET x=125 WHERE id BETWEEN 12 AND 18; ROLLBACK;
+        INSERT OR REPLACE INTO t VALUES(601,0); DELETE FROM t WHERE id=603;")?
+}

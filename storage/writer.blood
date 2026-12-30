@@ -246,31 +246,33 @@ priv struct Keys {
     priv records: [Vec<bloodsql.Value>],
     priv first: i64,
     priv lists: [Vec<i64>],
+    priv ordinals: [u64] = [],
 }
 
 @derive(Copy)
 priv struct Position {
     priv list: u64 = 0,
     priv record: u64 = 0,
+    priv edit: u64 = 0,
 }
 
 @derive(Copy)
+priv enum KeySource { Record(u64), Integer(i64, i64) }
+
+@derive(Copy)
 priv struct Key {
-    priv at: Position,
+    priv source: KeySource,
     priv size: RecordLayout,
     priv left: u64 = 0,
 }
 
-priv fn next_key(keys: Keys, level: [Key], mut pos: Position) -> Key fails { bloodsql.SqlError } {
-    if !level.is_empty() {
-        pos.record += 1
-        return level[pos.record - 1]
-    }
-    if keys.lists.is_empty() {
-        check_key(keys.records[pos.record])?
-        let key = Key { at: pos, size: measure(keys.records[pos.record])? }
-        pos.record += 1
-        return key
+priv fn next_key(keys: Keys, level: [Key], ordinal: u64, mut pos: Position) -> Key fails { bloodsql.SqlError } {
+    if !level.is_empty() { return level[ordinal] }
+    if keys.lists.is_empty() || (pos.edit < keys.ordinals.len() && keys.ordinals[pos.edit] == ordinal) {
+        let record = pos.edit
+        pos.edit += 1
+        check_key(keys.records[record])?
+        return Key { source: .Record(record), size: measure(keys.records[record])? }
     }
     while pos.record == keys.lists[pos.list].len() {
         pos.list += 1
@@ -280,10 +282,11 @@ priv fn next_key(keys: Keys, level: [Key], mut pos: Position) -> Key fails { blo
     if pos.record > 0 && keys.lists[pos.list][pos.record - 1] >= rowid {
         fail bloodsql.error("Unordered SQLite index rowids")
     }
-    let tag = integer_type(keys.first + pos.list.to_i64())
+    let value = keys.first + pos.list.to_i64()
+    let tag = integer_type(value)
     let id = integer_type(rowid)
     let size = RecordLayout { header: 3, payload: 3 + field_size(tag) + field_size(id), packed_types: tag | (id << 8) }
-    let key = Key { at: pos, size }
+    let key = Key { source: .Integer(value, rowid), size }
     pos.record += 1
     key
 }
@@ -303,7 +306,7 @@ priv fn put_number(mut dst: std.bytes.Bytes, at: u64, n: i64, tag: u64) {
     }
 }
 
-priv fn append_integer_key(mut file: Pages, mut page: Page, keys: Keys, key: Key) {
+priv fn append_integer_key(mut file: Pages, mut page: Page, key: Key, value: i64, rowid: i64) {
     // Two integer serial types fit a three-byte header and never spill to overflow.
     let child: u64 = if key.left != 0 { 4 } else { 0 }
     let at = reserve_cell(mut file, mut page, key.size.payload + 1 + child)
@@ -312,8 +315,8 @@ priv fn append_integer_key(mut file: Pages, mut page: Page, keys: Keys, key: Key
     let header = key.size.payload | (3 << 8) | (key.size.packed_types << 16)
     file.bytes.put_u32_le(at, header.to_u32())
     let tag = key.size.packed_types & 255
-    put_number(mut file.bytes, at + 4, keys.first + key.at.list.to_i64(), tag)
-    put_number(mut file.bytes, at + 4 + field_size(tag), keys.lists[key.at.list][key.at.record], key.size.packed_types >> 8)
+    put_number(mut file.bytes, at + 4, value, tag)
+    put_number(mut file.bytes, at + 4 + field_size(tag), rowid, key.size.packed_types >> 8)
 }
 
 priv fn index_cell_width(usable: u64, key: Key) -> u64 {
@@ -336,6 +339,11 @@ priv fn write_index(
         }
         for list in keys.lists { total += list.len() }
     }
+    for i in 0..keys.ordinals.len() {
+        if keys.ordinals[i] >= total || (i > 0 && keys.ordinals[i - 1] >= keys.ordinals[i]) {
+            fail bloodsql.error("Invalid SQLite index edit position")
+        }
+    }
     let level: Vec<Key> = []
     let last_child: u64 = 0
     let cell = std.bytes.Bytes.new()
@@ -346,24 +354,27 @@ priv fn write_index(
         let parents: Vec<Key> = []
         let page = new_index_page(mut file, leaf)?
         for i in 0..count {
-            let key = next_key(keys, level, mut pos)?
+            let key = next_key(keys, level, i, mut pos)?
             let width = index_cell_width(file.usable, key)
             if count - i == 3 {
                 // Promote now if a later split would leave fewer than two keys on the right.
                 let ahead = pos
-                width += index_cell_width(file.usable, next_key(keys, level, mut ahead)?)
-                width += index_cell_width(file.usable, next_key(keys, level, mut ahead)?)
+                width += index_cell_width(file.usable, next_key(keys, level, i + 1, mut ahead)?)
+                width += index_cell_width(file.usable, next_key(keys, level, i + 2, mut ahead)?)
             }
             if width > available(page) {
                 finish_page(mut file, page, key.left)
                 parents.push(Key { left: page.number, ..key })
                 page = new_index_page(mut file, leaf)?
-            } else if !keys.lists.is_empty() {
-                append_integer_key(mut file, mut page, keys, key)
             } else {
-                pack_cell(mut cell, mut file, keys.records[key.at.record], key.size, .None, key.left)?
-                if cell.len() < 4 { cell.resize(4, 0) }
-                append_cell(mut file, mut page, cell)
+                match key.source {
+                    .Integer(value, rowid) => append_integer_key(mut file, mut page, key, value, rowid),
+                    .Record(record) => {
+                        pack_cell(mut cell, mut file, keys.records[record], key.size, .None, key.left)?
+                        if cell.len() < 4 { cell.resize(4, 0) }
+                        append_cell(mut file, mut page, cell)
+                    },
+                }
             }
         }
         finish_page(mut file, page, last_child)
@@ -483,12 +494,15 @@ pub fn Writer.index(mut w: Writer, move index: IndexView) fails { bloodsql.SqlEr
 }
 
 /// Build an index from sorted integer posting lists without expanding them into records.
+/// Optional sorted edits occupy the supplied zero-based positions in the merged index.
 pub fn Writer.integer_index(
     mut w: Writer, name: str, table: str, sql: str, first: i64, lists: [Vec<i64>],
+    edits: [Vec<bloodsql.Value>] = [], ordinals: [u64] = [],
 ) fails { bloodsql.SqlError } {
     let start = w.file.bytes.len()
     errdefer { w.file.bytes.truncate(start) }
-    let root = write_index(mut w.file, Keys { records: [], first, lists })?
+    if edits.len() != ordinals.len() { fail bloodsql.error("Missing SQLite index edit positions") }
+    let root = write_index(mut w.file, Keys { records: edits, first, lists, ordinals })?
     w.schema.push(schema_entry(Schema {
         kind: "index", name: name.clone(), table: table.clone(), sql: sql.clone(), root,
     }, w.schema.len() + 1))

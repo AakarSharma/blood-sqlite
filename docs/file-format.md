@@ -57,6 +57,8 @@ For an indexed table, the reader first collects the ordered rowids for each inte
 
 The reader groups adjacent, validated cells with consecutive rowids into runs within a single leaf page. It checks each offset and record length, switching to the general cell reader at a gap or a long header. At each commit, the writer merges the current rows with the saved runs in rowid order and combines their index entries. It splits a run wherever a page fills and adjusts the cell pointers to their new positions. Rollbacks use the same transaction journal as other operations. No file pages are modified in place.
 
+Untouched integer index entries stay in their original lists. The [exporter](../engine/image.blood) counts all preceding keys, smaller rowids with the same key, and prior edits to find each changed record's final position. The writer interleaves these records with the original lists. Changing one integer to text or a value far outside the old range no longer expands the entire index into individual records.
+
 ## How saving works
 
 [writer.blood](../storage/writer.blood) packs a fresh main file in memory, borrowing rows and sorted index records from the engine. A table page grows its pointer array from the front and its cell data from the back. When a table needs more than one leaf, the writer groups children into parent levels using the largest rowid in each left subtree. Index splits promote one record into the parent and omit it from the children. Large payloads spill into singly linked overflow pages using the thresholds in the [SQLite file format specification](https://sqlite.org/fileformat2.html).
