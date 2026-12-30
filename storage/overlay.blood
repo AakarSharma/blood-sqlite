@@ -150,17 +150,18 @@ priv fn finish_keys(mut g: Gather, mut index: Index) -> bool {
     true
 }
 
+priv fn valid_plan(plan: EditPlan) -> bool {
+    plan.fields > 0 && plan.fields <= 126 &&
+        (plan.alias == std.u64.MAX || plan.alias < plan.fields) &&
+        (plan.index == 0 || (plan.column < plan.fields && plan.column != plan.alias)) &&
+        valid_ranges(plan.ranges)
+}
+
 priv fn valid_plans(plans: [EditPlan]) -> bool {
     let indexes = std.Set.new<u64>()
     for plan in plans {
         if plan.index != 0 && !indexes.insert(plan.index) { return false }
-        if plan.fields == 0 || plan.fields > 126 ||
-            (plan.alias != std.u64.MAX && plan.alias >= plan.fields) ||
-            (plan.index != 0 && (plan.column >= plan.fields || plan.column == plan.alias)) { return false }
-        for i in 0..plan.ranges.len() {
-            let r = plan.ranges[i]
-            if r.first > r.last || (i != 0 && r.first <= plan.ranges[i - 1].last) { return false }
-        }
+        if !valid_plan(plan) { return false }
     }
     !plans.is_empty()
 }

@@ -105,10 +105,17 @@ priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request:
     let ranges = union_keys(move request.keys)
     let entries = snapshot.read_entries_from(idx.rootpage, ranges.len(), !idx.unique && idx.columns.len() == 1,
         { key, i => key_position(key, ranges[i]) })?
+    let keys = Vec.with_capacity<i64>(entries.records.len())
+    for entry in entries.records { keys.push(record_rowid(entry)) }
+    let ids = requested_ids(move keys, entries.postings)
     idx.entries = move entries.records
-    let keys = Vec.with_capacity<i64>(idx.entries.len())
-    for entry in idx.entries { keys.push(record_rowid(entry)) }
-    for list in entries.postings.lists { for key in list { keys.push(key) } }
+    restore_rows(mut t, snapshot.read_rows_from(t.rootpage, ids)?)?
+    restore_keys(mut idx, t.rows, move entries.postings)?
+    t.indexes.push(move idx)
+}
+
+priv fn requested_ids(move keys: Vec<i64>, index: storage.Postings) -> Vec<storage.RowRange> {
+    for list in index.lists { keys.append_copy(list) }
     std.slice.sort_i64(mut keys)
     let ids = Vec.with_capacity<storage.RowRange>(keys.len())
     for key in keys {
@@ -118,9 +125,7 @@ priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request:
             ids.push(storage.RowRange { first: key, last: key })
         }
     }
-    restore_rows(mut t, snapshot.read_rows_from(t.rootpage, ids)?)?
-    restore_keys(mut idx, t.rows, move entries.postings)?
-    t.indexes.push(move idx)
+    ids
 }
 
 priv fn load_selected(snapshot: storage.Snapshot, mut catalog: Catalog, statements: [Prepared])

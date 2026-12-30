@@ -1,0 +1,65 @@
+namespace bloodsql
+
+priv fn projected_file(bytes: [u8], sql: str, flags: Options, mut out: Vec<u8>) -> bool fails { SqlError } {
+    let file = storage.Snapshot.open(bytes)?
+    let catalog = restore_catalog(file.schema()?)?
+    let offset: u64 = 0
+    let .Some(first) = prepare_next(sql, mut offset)? else { return false }
+    provide { storage.PageRead.Memory } {
+        project_selected(file, catalog, first.statement, sql, offset, flags, mut out)?
+    }
+}
+
+priv fn check_projected_file(bytes: [u8], sql: str) fails { SqlError } {
+    let flags = Options { header: true, separator: " / " }
+    let expected: Vec<u8> = []
+    let actual: Vec<u8> = []
+    execute_read(load_catalog(bytes)?, probe_batch(sql)?, flags, mut expected)?
+    if !projected_file(bytes, sql, flags, mut actual)? { fail error("unexpected fallback: $sql") }
+    assert actual == expected
+}
+
+test "projected seeks retain aliases, key order and limits across disjoint and repeated requests" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, tag TEXT, k INT);
+        CREATE INDEX ix ON t(k);
+        INSERT INTO t VALUES (-2,'tea',5),(1,'',3),(4,'oak',3),(5,'β',5),(6,'pine',3),(77,'fir',3)")?
+    let bytes = db.to_image()?
+    check_projected_file(bytes, "SELECT tag AS a, id FROM t WHERE id BETWEEN 1 AND 6 ORDER BY id DESC LIMIT 3 OFFSET 1;
+        SELECT *,rowid FROM t WHERE id<0; SELECT id FROM t WHERE rowid=2;
+        SELECT id FROM t WHERE id<=5 AND id>1 ORDER BY 1; SELECT tag FROM t WHERE id>5 AND id<3;
+        SELECT k FROM t WHERE id=77 LIMIT 0; SELECT _rowid_ FROM t WHERE id>9223372036854775807")?
+    check_projected_file(bytes, "SELECT tag FROM t WHERE k=7; SELECT * FROM t WHERE k=5 ORDER BY id;
+        SELECT id AS item, tag, k FROM t WHERE k IS 3 ORDER BY id DESC LIMIT 2 OFFSET 1;
+        SELECT k, oid FROM t WHERE 3=k; SELECT * FROM t WHERE k=5 LIMIT 12 OFFSET 15")?
+    check_projected_file(bytes, "SELECT tag FROM t WHERE k=0; SELECT id FROM t WHERE k=17")?
+}
+
+test "projected seeks compare selected index entries to sparse signed rowids before emitting output" {
+    let sql = "SELECT id FROM t WHERE x=1 ORDER BY id DESC; SELECT x,id FROM t WHERE x=2 ORDER BY id"
+    check_projected_file(dense_index_fixture(false)?, sql)?
+    let out: Vec<u8> = []
+    assert !projected_file(dense_index_fixture(true)?, sql, Options {}, mut out)?
+    assert out.is_empty()
+}
+
+test "projected seeks defer mixed numeric index ranges and partial batches without emitting a prefix" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY,k INTEGER,v TEXT); CREATE INDEX i ON t(k);
+        INSERT INTO t VALUES(1,0.25,'a'),(2,1,'b'),(3,1.5,'c'),(4,2,'d'),(5,'abc','e')")?
+    let bytes = db.to_image()?
+    for sql in [
+        "SELECT id,v FROM t WHERE k>0 AND k<2",
+        "SELECT id,v FROM t WHERE k>9223372036854775806",
+        "SELECT k FROM t WHERE id=1",
+        "SELECT id FROM t WHERE id=2; SELECT id FROM t WHERE k=2",
+        "SELECT id FROM t WHERE id=2; SELECT id FROM missing WHERE id=2",
+        "SELECT id FROM t WHERE id=2; SELECT FROM",
+        "SELECT id FROM t WHERE id=2; DELETE FROM t WHERE id=2",
+        "SELECT DISTINCT v FROM t WHERE id=2",
+    ] {
+        let out: Vec<u8> = []
+        assert !projected_file(bytes, sql, Options {}, mut out)?
+        assert out.is_empty()
+    }
+}

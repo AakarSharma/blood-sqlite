@@ -1,0 +1,163 @@
+namespace bloodsql
+
+priv struct KeyProjection {
+    priv columns: Vec<str>,
+    priv fields: Vec<Projection>,
+    priv bounds: storage.RowRange,
+    priv offset: u64,
+    priv stop: u64,
+    priv reverse: bool,
+}
+
+priv struct ColumnLookup {
+    priv source: u64 = NONE,
+    priv index: u64 = NONE,
+    priv project: u64 = 0,
+    priv ranges: Vec<storage.RowRange> = [],
+    priv keys: Vec<KeyRange> = [],
+    priv queries: Vec<KeyProjection> = [],
+}
+
+priv fn project_keys(tables: [Relation], stmt: Statement, mut batch: ColumnLookup) -> bool fails { SqlError } {
+    let .Select(q) = stmt.kind else { return false }
+    if q.distinct || q.sources.len() != 1 || q.sources[0].on != NONE || !simple_read(stmt) { return false }
+    let p = bind_program(tables, stmt.exprs, [], Counters {}, q.sources, q.items, true, q.windows)?
+    if !p.windows.is_empty() || !p.aggregates.is_empty() { return false }
+    let plan = make_plan(p, q)?
+    if plan.grouped || !plan.orders.is_empty() || !plan.projections.all({ col => col.source == 0 }) { return false }
+    let filter = ScanFilter {}
+    if !compile_filter(p, q.filter, mut filter) || !filter.prefixes.is_empty() || filter.ranges.len() != 1 { return false }
+    let source = p.sources[0]
+    let t = tables[source]
+    let scan = plan.scans[0]
+    if scan.bounds.is_empty() || (batch.source != NONE && (batch.source != source || batch.index != scan.index)) { return false }
+    let target = filter.ranges[0]
+    let bounds = target.bounds
+    if scan.index == NONE {
+        if target.column != t.rowid_column { return false }
+        if bounds.first <= bounds.last { batch.ranges.push(bounds) }
+    } else {
+        // An open range can contain non-integer keys even if it contains just one integer.
+        if target.column != t.indexes[scan.index].columns[0] || bounds.first != bounds.last ||
+            !scan.bounds.any({ b => b.kind is .Equal }) { return false }
+        let key = KeyRange {}
+        constrain_key(mut key, .Equal, .Int(bounds.first))
+        batch.keys.push(move key)
+    }
+    batch.source = source
+    batch.index = scan.index
+    for col in plan.projections {
+        if col.column < 64 { batch.project |= 1 << col.column }
+    }
+    batch.queries.push(KeyProjection {
+        columns: move plan.columns, fields: move plan.projections, bounds,
+        offset: plan.offset, stop: plan.stop, reverse: plan.reverse,
+    })
+    true
+}
+
+priv fn column_bound(data: storage.Columns, key: i64, after: bool) -> u64 {
+    let low: u64 = 0
+    let high = data.len()
+    while low < high {
+        let mid = low + (high - low) / 2
+        let id = data.rowid(mid)
+        if id < key || (after && id == key) { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+// Table keys arrive in strict rowid order. Match the next entry for each
+// integer key and keep its position in the projected columns.
+priv fn key_positions(data: storage.Columns, column: u64, postings: storage.Postings) -> Option<Vec<Vec<u64>>> {
+    let positions = Vec.with_capacity<Vec<u64>>(postings.lists.len())
+    for list in postings.lists { positions.push(Vec.with_capacity(list.len())) }
+    for pos in 0..data.len() {
+        let key = data.integers[column].at(pos)
+        let i = key.to_u64().wrapping_sub(postings.first.to_u64())
+        if key < postings.first || i >= positions.len() { return .None }
+        let j = positions[i].len()
+        if j == postings.lists[i].len() || postings.lists[i][j] != data.rowid(pos) { return .None }
+        positions[i].push(pos)
+    }
+    for i in 0..positions.len() {
+        if positions[i].len() != postings.lists[i].len() { return .None }
+    }
+    .Some(move positions)
+}
+
+priv fn projection_batch(tables: [Relation], first: Statement, sql: str, start: u64) -> Option<ColumnLookup> fails { SqlError } {
+    let batch = ColumnLookup {}
+    if !project_keys(tables, first, mut batch)? { return .None }
+    let offset = start
+    while prepare_next(sql, mut offset)? is .Some(query) {
+        if !project_keys(tables, query.statement, mut batch)? { return .None }
+    }
+    .Some(move batch)
+}
+
+priv fn project_selected(snapshot: storage.Snapshot, catalog: Catalog, first: Statement, sql: str, start: u64,
+                         flags: Options, mut output: Vec<u8>)
+    -> bool needs { storage.PageRead } fails { SqlError } {
+    let .Some(plans) = storage_plans(catalog, true) else { return false }
+    let .Some(batch) = projection_batch(catalog.tables, first, sql, start) ?? .None else { return false }
+    let plan = plans.remove(batch.source) catch { NotFound => return false }
+    plan.project = batch.project
+    let postings = storage.Postings {}
+    if batch.index == NONE {
+        coalesce_ranges(mut batch.ranges)
+        plan.ranges = move batch.ranges
+    } else {
+        let keys = union_keys(move batch.keys)
+        let entries = snapshot.read_entries_from(plan.index, keys.len(), true, { key, i => key_position(key, keys[i]) })?
+        if !entries.records.is_empty() { return false }
+        postings = move entries.postings
+        plan.ranges = requested_ids([], postings)
+    }
+    let column = plan.column
+    let .Some(data) = snapshot.select_columns(move plan)? else { return false }
+    let positions: Vec<Vec<u64>> = []
+    if batch.index != NONE {
+        let .Some(found) = key_positions(data, column, postings) else { return false }
+        positions = move found
+    }
+    for q in batch.queries {
+        append_projection(q, data, batch.index != NONE, postings.first, positions, flags, mut output)
+    }
+    true
+}
+
+priv fn append_projection(
+    q: KeyProjection, data: storage.Columns, indexed: bool, first: i64, positions: [Vec<u64>],
+    flags: Options, mut output: Vec<u8>,
+) {
+    let start: u64 = 0
+    let count: u64 = 0
+    let key = q.bounds.first.to_u64().wrapping_sub(first.to_u64())
+    if !indexed {
+        if q.bounds.first > q.bounds.last { return }
+        start = column_bound(data, q.bounds.first, false)
+        count = column_bound(data, q.bounds.last, true) - start
+    } else {
+        if q.bounds.first < first || key >= positions.len() { return }
+        count = positions[key].len()
+    }
+    let end = std.num.min(count, q.stop)
+    if q.offset >= end { return }
+    if flags.header {
+        output.push_str(std.text.join(q.columns, flags.separator))
+        output.push_byte('\n')
+    }
+    for j in q.offset..end {
+        let at = if q.reverse { count - 1 - j } else { j }
+        let pos = if !indexed { start + at } else { positions[key][at] }
+        for i in 0..q.fields.len() {
+            if i != 0 { output.push_str(flags.separator) }
+            let col = q.fields[i].column
+            if data.is_rowid(col) { output.push_i64(data.rowid(pos)) }
+            else if !data.integers[col].is_empty() { output.push_i64(data.integers[col].at(pos)) }
+            else { output.push_str(data.texts[col].at(pos)) }
+        }
+        output.push_byte('\n')
+    }
+}

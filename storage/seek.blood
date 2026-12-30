@@ -27,6 +27,10 @@ priv fn lower_cell(page: [u8], node: Node, start: u64, key: i64) -> u64 fails { 
 priv struct Selection {
     priv seen: std.BitSet,
     priv rows: Vec<Row> = [],
+    priv plan: Option<EditPlan> = .None,
+    priv columns: Columns = Columns {},
+    priv supported: bool = true,
+    priv last: Option<i64> = .None,
     priv leaf_depth: u64 = 0,
 }
 
@@ -46,12 +50,24 @@ priv fn select_rows(
                 pos += 1
                 continue
             }
-            if rowid < interval.first ||
-                (!result.rows.is_empty() && result.rows[result.rows.len() - 1].rowid >= rowid) {
+            if rowid < interval.first || (result.last is .Some(previous) && previous >= rowid) {
                 fail bloodsql.error("Out-of-order SQLite rowid")
             }
-            let values = read_payload(file, mut result.seen, mut cell, size, false)?
-            result.rows.push(Row { rowid, values })
+            result.last = .Some(rowid)
+            if result.plan is .Some(plan) {
+                if size > file.usable - 35 || size > cell.remaining() {
+                    result.supported = false
+                    return
+                }
+                let .Some(payload) = cell.take(size) else { fail bloodsql.error("Truncated SQLite cell") }
+                if !column_record(plan, mut result.columns, rowid, payload) {
+                    result.supported = false
+                    return
+                }
+            } else {
+                let values = read_payload(file, mut result.seen, mut cell, size, false)?
+                result.rows.push(Row { rowid, values })
+            }
             pos += 1
         }
     }
@@ -85,22 +101,39 @@ priv fn seek_rows(
         let stop = start + 1
         while stop < ranges.len() && ranges[stop].first <= upper { stop += 1 }
         seek_rows(file, child.to_u64(), ranges[start..stop], depth + 1, mut result)?
+        if !result.supported { return }
         // Only the final interval can continue into the following child.
         start = if ranges[stop - 1].last > upper { stop - 1 } else { stop }
         pos += 1
     }
 }
 
+priv fn valid_ranges(ranges: [RowRange]) -> bool {
+    for i in 0..ranges.len() {
+        if ranges[i].first > ranges[i].last || (i > 0 && ranges[i - 1].last >= ranges[i].first) { return false }
+    }
+    true
+}
+
 /// Visit sorted disjoint inclusive ranges, reading payloads only for matching keys.
 pub fn Snapshot.read_rows_from(file: Snapshot, root: u64, ranges: [RowRange]) -> Vec<Row>
     needs { PageRead } fails { bloodsql.SqlError } {
     if ranges.is_empty() { return [] }
-    for i in 0..ranges.len() {
-        if ranges[i].first > ranges[i].last || (i > 0 && ranges[i - 1].last >= ranges[i].first) {
-            fail bloodsql.error("Expected sorted disjoint SQLite rowid ranges")
-        }
-    }
+    if !valid_ranges(ranges) { fail bloodsql.error("Expected sorted disjoint SQLite rowid ranges") }
     let result = Selection { seen: std.BitSet.new() }
     seek_rows(file, root, ranges, 1, mut result)?
     result.rows
+}
+
+/// Read only matching rows and retain the projected fields in key order.
+pub fn Snapshot.select_columns(file: Snapshot, move plan: EditPlan) -> Option<Columns>
+    needs { PageRead } fails { bloodsql.SqlError } {
+    if !valid_plan(plan) { return .None }
+    let ranges = std.mem.take(mut plan.ranges)
+    let root = plan.root
+    let columns = new_columns(plan.fields, plan.alias)
+    let result = Selection { seen: std.BitSet.new(), plan: .Some(move plan), columns: move columns }
+    if !ranges.is_empty() { seek_rows(file, root, ranges, 1, mut result)? }
+    if !result.supported { return .None }
+    .Some(move result.columns)
 }

@@ -72,3 +72,23 @@ test "secondary seeks retain duplicate prefixes promoted into interior pages" {
         assert id == n * 10 + (i % 10).to_i64() - 30
     }
 }
+
+test "projected seeks reject invalid ranges and column metadata before reading" {
+    let bytes = column_fixture(false)?
+    let file = Snapshot.open(bytes)?
+    let plan = column_plan(bytes, 13)?
+    provide { PageRead.Memory } {
+        let invalid = plan.clone()
+        invalid.alias = invalid.fields
+        assert file.select_columns(move invalid)?.is_none()
+        invalid = plan.clone()
+        invalid.column = invalid.alias
+        assert file.select_columns(move invalid)?.is_none()
+        invalid = plan.clone()
+        invalid.ranges = [RowRange { first: 5, last: 1 }]
+        assert file.select_columns(move invalid)?.is_none()
+        invalid = plan.clone()
+        invalid.ranges = [RowRange { last: 0 }, RowRange { first: 0 }]
+        assert file.select_columns(move invalid)?.is_none()
+    }
+}

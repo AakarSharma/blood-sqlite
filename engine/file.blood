@@ -31,9 +31,8 @@ pub fn Database.to_image(db: Database) -> Vec<u8> fails { SqlError } {
     export_catalog(db.catalog, [], .Some(db.bulk))?
 }
 
-priv fn read_batch(sql: str) -> Vec<Prepared> fails { SqlError } {
-    let statements: Vec<Prepared> = []
-    let offset: u64 = 0
+priv fn read_batch(sql: str, start: u64 = 0, move statements: Vec<Prepared> = []) -> Vec<Prepared> fails { SqlError } {
+    let offset = start
     while prepare_next(sql, mut offset)? is .Some(stmt) {
         if !(stmt.statement.kind is .Select(_)) || stmt.statement.params != 0 { return [] }
         statements.push(move stmt)
@@ -50,13 +49,12 @@ priv fn execute_read(move catalog: Catalog, statements: [Prepared], flags: Optio
     }
 }
 
-priv fn positioned_read(path: str, previous: std.sys.Stat, statements: [Prepared], flags: Options, mut output: Vec<u8>) -> bool
+priv fn positioned_read(path: str, previous: std.sys.Stat, sql: str, mut statements: Vec<Prepared>, flags: Options, mut output: Vec<u8>) -> bool
     needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
-    if previous.len < 100 || statements.is_empty() { return false }
-    let bounded = statements.all({ stmt => simple_read(stmt.statement) })
-    let columns = statements.all({ stmt => !stmt.statement.explain && stmt.statement.kind is .Select(q) &&
-        q.sources.len() == 1 && q.compounds.is_empty() && q.subqueries.is_empty() })
-    if !bounded && !columns { return false }
+    if previous.len < 100 { return false }
+    let offset: u64 = 0
+    let .Some(first) = prepare_next(sql, mut offset) ?? .None else { return false }
+    if !(first.statement.kind is .Select(_)) || first.statement.params != 0 { return false }
     if previous.len > MAX_FILE_BYTES { fail error("database exceeds the 1 GiB file limit") }
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move fd)
@@ -66,11 +64,18 @@ priv fn positioned_read(path: str, previous: std.sys.Stat, statements: [Prepared
     if count != 100 { fail error("short read of SQLite header") }
     let snapshot = storage.Snapshot.open_header(header.view_of(), previous.len)?
     let catalog = provide { storage.PageRead.File(fd) } { restore_catalog(snapshot.schema_from()?)? }
-    let selected = bounded && provide { storage.PageRead.File(fd) } { load_selected(snapshot, mut catalog, statements)? }
     let staged: Vec<u8> = []
-    let decoded = !selected && columns && provide { storage.PageRead.File(fd) } {
-        column_snapshot(snapshot, catalog, statements, flags, mut staged)?
+    let projected = simple_read(first.statement) && provide { storage.PageRead.File(fd) } {
+        project_selected(snapshot, catalog, first.statement, sql, offset, flags, mut staged)?
     }
+    if !projected { statements = read_batch(sql, offset, [move first]) ?? [] }
+    let bounded = !statements.is_empty() && statements.all({ stmt => simple_read(stmt.statement) })
+    let columns = !statements.is_empty() && statements.all({ stmt => !stmt.statement.explain && stmt.statement.kind is .Select(q) &&
+        q.sources.len() == 1 && q.compounds.is_empty() && q.subqueries.is_empty() })
+    let selected = bounded && provide { storage.PageRead.File(fd) } { load_selected(snapshot, mut catalog, statements)? }
+    let decoded = projected || (!selected && columns && provide { storage.PageRead.File(fd) } {
+        column_snapshot(snapshot, catalog, statements, flags, mut staged)?
+    })
     if std.sys.Fs.stat_fd(fd)? != previous || inspect_file(path)? != .Some(previous) {
         fail error("database changed while reading")
     }
@@ -106,8 +111,8 @@ priv fn run_file(path: str, sql: str, flags: Options, mut output: Vec<u8>)
     let previous = inspect_file(path)?
     let db = Database.new()
     if previous is .Some(info) {
-        let statements: Vec<Prepared> = read_batch(sql) ?? []
-        if positioned_read(path, info, statements, flags, mut output)? { return }
+        let statements: Vec<Prepared> = []
+        if positioned_read(path, info, sql, mut statements, flags, mut output)? { return }
         let bytes = read_offline(path, previous)?
         if !statements.is_empty() {
             return execute_read(load_for_read(bytes.view_of(), statements)?, statements, flags, mut output)?

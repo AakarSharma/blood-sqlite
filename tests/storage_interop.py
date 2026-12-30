@@ -419,6 +419,24 @@ class StorageInterop(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("SELECT n FROM t ORDER BY n").fetchall(), [(1,), (2,)])
 
+    def test_bounded_reads_preserve_noninteger_index_matches_and_statement_boundaries(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""
+                CREATE TABLE t(id INTEGER PRIMARY KEY, k INTEGER, v TEXT);
+                CREATE INDEX lookup ON t(k);
+                INSERT INTO t VALUES (1,0.25,'a'),(2,1,'b'),(3,1.5,'c'),(4,2,'d'),(5,'abc','e');
+            """)
+            for predicate in ["k > 0 AND k < 2", "k > 9223372036854775806", "k = 1", "k IS 2"]:
+                sql = f"SELECT id, v FROM t WHERE {predicate} ORDER BY id;"
+                expected = "".join(f"{i}|{v}\n" for i, v in db.execute(sql))
+                self.assertEqual(self.blood(sql, "--readonly"), expected)
+        first = "SELECT v FROM t WHERE k = 1;"
+        self.assertEqual(self.blood(first + " UPDATE t SET v='β' WHERE id=2;" + first), "b\nβ\n")
+        self.blood(first + " UPDATE t SET v='kept' WHERE id=2; SELECT FROM;", success=False)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute(first).fetchall(), [("kept",)])
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+
     def test_no_write_when_readonly_or_sidecars_present(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("CREATE TABLE t(n)")
