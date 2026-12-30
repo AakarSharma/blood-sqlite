@@ -1,16 +1,42 @@
 namespace bloodsql
 
 @derive(Copy)
-priv enum IntegerGroup { Column(u64), UnixDay(u64) }
+priv struct IntegerScale {
+    priv column: u64,
+    priv factor: i64,
+    priv offset: i64,
+}
+
+@derive(Copy)
+priv enum IntegerGroup { Number(IntegerScale), UnixDay(u64, Option<IntegerScale>) }
+
+priv fn constant_operand(p: Program, id: u64, op: str) -> Option<(u64, i64)> {
+    let .Binary(operator, a, b) = p.exprs[id] else { return .None }
+    if operator != op { return .None }
+    if filter_constant(p, b) is .Some(.Int(n)) { return .Some((a, n)) }
+    if filter_constant(p, a) is .Some(.Int(n)) { return .Some((b, n)) }
+    .None
+}
+
+// Preserve the expression tree's operation order. SQLite promotes overflowing
+// integers to real, even if a later operation would bring them back in range.
+priv fn integer_scale(p: Program, id: u64) -> Option<IntegerScale> {
+    let (term, offset) = constant_operand(p, id, "+") ?? (id, 0)
+    let (input, factor) = constant_operand(p, term, "*") ?? (term, 1)
+    let slot = p.slots[input]
+    if slot.source != 0 { return .None }
+    .Some(IntegerScale { column: slot.column, factor, offset })
+}
 
 priv fn integer_group(p: Program, id: u64) -> Option<IntegerGroup> {
     let expr = if p.slots[id].alias == NONE { id } else { p.slots[id].alias }
     let slot = p.slots[expr]
-    if slot.source == 0 { return .Some(.Column(slot.column)) }
     if slot.scalar < p.specialized.len() && p.specialized[slot.scalar] is .UnixDate &&
         p.exprs[expr] is .Call(call) {
-        return .Some(.UnixDay(call.args[0]))
+        let arg = call.args[0]
+        return .Some(.UnixDay(arg, integer_scale(p, arg)))
     }
+    if integer_scale(p, expr) is .Some(scale) { return .Some(.Number(scale)) }
     .None
 }
 
@@ -58,6 +84,13 @@ priv fn group_number(p: Program, pos: u64, column: u64) -> Option<i64> {
     .None
 }
 
+@inline(always)
+priv fn scaled_key(p: Program, pos: u64, scale: IntegerScale) -> Option<i64> {
+    let .Some(n) = group_number(p, pos, scale.column) else { return .None }
+    let .Ok(product) = try n.checked_mul(scale.factor) else { return .None }
+    try product.checked_add(scale.offset)
+}
+
 // Keep the tentative groups local. A mixed type or arithmetic overflow must
 // restart from the original scan with the ordinary SQL accumulators.
 priv fn reduce_groups(p: Program, id: u64, span: ScanRange, predicate: ScanFilter, measures: [Measure],
@@ -80,12 +113,18 @@ priv fn reduce_groups(p: Program, id: u64, span: ScanRange, predicate: ScanFilte
         positions[0] = pos
         let frame = Frame { positions, totals: [] }
         let key = match by {
-            .Column(column) => {
-                let .Some(n) = group_number(p, pos, column) else { return false }
+            .Number(scale) => {
+                let .Some(n) = scaled_key(p, pos, scale) else { return false }
                 n
             },
-            .UnixDay(arg) => {
-                let .Int(seconds) = evaluate(p, frame, arg)? else { return false }
+            .UnixDay(arg, transform) => {
+                let seconds = if transform is .Some(scale) {
+                    let .Some(n) = scaled_key(p, pos, scale) else { return false }
+                    n
+                } else {
+                    let .Int(n) = evaluate(p, frame, arg)? else { return false }
+                    n
+                }
                 let .Some(day) = unix_day(seconds) else { return false }
                 day
             },
@@ -106,8 +145,8 @@ priv fn reduce_groups(p: Program, id: u64, span: ScanRange, predicate: ScanFilte
     groups.items.reserve(index.buckets.len())
     for bucket in index.buckets {
         let key = match by {
-            .Column(_) => Value.Int(bucket.key),
-            .UnixDay(_) => Value.Text(date_format_day(date_civil_from_day(bucket.key))),
+            .Number(_) => Value.Int(bucket.key),
+            .UnixDay(_, _) => Value.Text(date_format_day(date_civil_from_day(bucket.key))),
         }
         emit_stats(p, measures, [move key], bucket.stats, mut groups)
     }

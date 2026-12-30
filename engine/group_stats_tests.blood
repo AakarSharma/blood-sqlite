@@ -63,3 +63,18 @@ test "Unix date scans group by civil day and preserve signed years and out-of-ra
     check_group_scan(mut db, projection, "1")?
     check_group_scan(mut db, "date(k,'unixepoch','+1 day'),count(*)", "1")?
 }
+
+test "scaled grouping keys retain integer operation order and restart after overflow" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE measures(k, x);
+        INSERT INTO measures VALUES (-8,1),(7,3),(12,2),(7,1),(9,3)")?
+    for expression in ["k*13+7", "7+13*k", "k+7", "rowid*0", "date(123456+3600*k,'unixepoch')",
+                       "date(0+k*86400,'unixepoch')", "date((k+3600)*24,'unixepoch')"] {
+        check_group_scan(mut db, "$expression AS g,count(*),sum(x)", "g", "ORDER BY 1")?
+    }
+    let _ = batch(mut db, "INSERT INTO measures VALUES (9223372036854775807,1),(-9223372036854775808,4)")?
+    check_group_scan(mut db, "k+1,count(*),sum(x)", "1", "ORDER BY 1")?
+    check_group_scan(mut db, "k*3+4,count(*)", "1", "ORDER BY 1")?
+    let _ = batch(mut db, "INSERT INTO measures VALUES ('2',10),(NULL,4),(1.5,5)")?
+    check_group_scan(mut db, "date(7200*k+123456,'unixepoch'),sum(x)", "1", "ORDER BY 1")?
+}
