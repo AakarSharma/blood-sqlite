@@ -304,8 +304,8 @@ priv fn explain_plan(p: Program, plan: Plan) -> Rows {
 priv enum QueryMode { Run, Describe, Explain }
 
 priv fn simple_select(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, mode: QueryMode) -> Rows fails { SqlError } {
+    if mode == .Run && point_projection(tables, exprs, params, q)? is .Some(rows) { return move rows }
     let p = bind_program(tables, exprs, params, counters, q.sources, q.items, true, q.windows)?
-    if mode == .Run && point_projection(p, q)? is .Some(rows) { return move rows }
     let plan = make_plan(p, q, mode == .Describe)?
     if mode == .Explain { return explain_plan(p, plan) }
     if mode == .Describe { return describe_projection(p, plan) }

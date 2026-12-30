@@ -4,8 +4,7 @@ priv fn point_query(sql: str, params: [Value]) -> Option<Rows> fails { SqlError 
     let statements = parse(sql)?
     let .Select(q) = statements[0].kind else { fail error("expected SELECT") }
     let tables = [demo_table()?]
-    let p = bind_program(tables, statements[0].exprs, params, Counters {}, q.sources, q.items, true, q.windows)?
-    point_projection(p, q)?
+    point_projection(tables, statements[0].exprs, params, q)?
 }
 
 test "point projections preserve wildcard expansion, aliases, affinities and headers on misses" {
@@ -56,4 +55,37 @@ test "point lookups leave computed arguments, ordering, aggregation and coercion
     assert (try sample_query("SELECT * FROM t WHERE id=999 ORDER BY 8")).is_err()
     assert sample_query("SELECT id AS k FROM t WHERE k=2")?.data == [[.Int(2)]]
     assert sample_query("SELECT score FROM t WHERE id='01'")?.data == [[.Int(10)]]
+}
+
+test "projection aliases can shadow implicit rowids only in unqualified predicates" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE a(k INTEGER PRIMARY KEY,x INTEGER);
+        INSERT INTO a VALUES(1,2),(2,1),(3,1)")?
+    for name in ["rowid", "_rowid_", "oid"] {
+        let sql = "SELECT k,x AS $name FROM a AS b WHERE "
+        assert batch(mut db, "$sql$name=1")?.data == [[.Int(2),.Int(1)],[.Int(3),.Int(1)]]
+        assert batch(mut db, "${sql}b.$name=1")?.data == [[.Int(1),.Int(2)]]
+    }
+    assert (try batch(mut db, "SELECT a.k FROM a AS b WHERE b.k=99")).is_err()
+    assert (try batch(mut db, "SELECT * FROM a AS b WHERE a.k=99")).is_err()
+    assert (try batch(mut db, "SELECT missing(*) FROM a WHERE k=99")).is_err()
+}
+
+test "reusing a point query rebinds names, parameters and types on every execution" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);
+        INSERT INTO t VALUES (5,'a'),(6,'b')")?
+    let offset: u64 = 0
+    let .Some(stmt) = prepare_next("SELECT t.*, v AS x FROM t WHERE id=?1", mut offset)? else {
+        fail error("expected prepared SELECT")
+    }
+    assert db.execute(stmt, [.Int(5)])?.data == [[.Int(5),.Text("a"),.Text("a")]]
+    assert db.execute(stmt, [.Text("06")])?.data == [[.Int(6),.Text("b"),.Text("b")]]
+    assert db.execute(stmt, [])?.data.is_empty()
+    let _ = batch(mut db, "DROP TABLE t; CREATE TABLE t(v INT, ID INTEGER PRIMARY KEY);
+        INSERT INTO t VALUES (7,5)")?
+    let result = db.execute(stmt, [.Int(5)])?
+    assert result.columns == ["v","ID","x"]
+    assert result.affinities == [.Integer,.Integer,.Integer]
+    assert result.data == [[.Int(7),.Int(5),.Int(7)]]
 }

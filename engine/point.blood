@@ -1,22 +1,56 @@
 namespace bloodsql
 
-priv fn point_projection(p: Program, q: Select) -> Option<Rows> fails { SqlError } {
-    if p.sources.len() != 1 || q.filter == NONE || !q.orders.is_empty() || q.limit != NONE ||
+priv fn point_column(t: Relation, source: Source, expr: Expr) -> Option<u64> {
+    let .Column(qualifier, name) = expr else { return .None }
+    if !qualifier.is_empty() && !same_name(qualifier, source_name(source)) { return .None }
+    let .Ok(col) = try column_number(t, name) else { return .None }
+    .Some(col)
+}
+
+priv fn project_point(mut rows: Rows, mut values: Vec<Value>, t: Relation, at: u64, col: u64, alias: str) {
+    let name = if !alias.is_empty() { alias.clone() } else if col == NONE { "rowid" } else { t.fields[col].name.clone() }
+    rows.columns.push(move name)
+    rows.affinities.push(if col == NONE { .Integer } else { t.fields[col].affinity })
+    if at != NONE { values.push(row_value(t.rows[at], col)) }
+}
+
+priv fn point_projection(tables: [Relation], exprs: [Expr], params: [Value], q: Select) -> Option<Rows> fails { SqlError } {
+    if q.sources.len() != 1 || q.filter == NONE || !q.orders.is_empty() || q.limit != NONE ||
         q.offset != NONE || !q.groups.is_empty() || q.having != NONE || q.sources[0].on != NONE ||
-        !p.aggregates.is_empty() || !p.windows.is_empty() { return .None }
-    let .Binary(op, a, b) = p.exprs[q.filter] else { return .None }
+        !q.windows.is_empty() || !q.sources[0].using_columns.is_empty() { return .None }
+    let .Binary(op, a, b) = exprs[q.filter] else { return .None }
     if op != "=" && op != "is" { return .None }
-    let t = p.tables[p.sources[0]]
-    let rhs = if p.slots[a].source == 0 && p.slots[a].column == t.rowid_column { b } else
-        if p.slots[b].source == 0 && p.slots[b].column == t.rowid_column { a } else { return .None }
-    let .Some(.Int(key)) = filter_constant(p, rhs) else { return .None }
-    let plan = Plan {}
-    for item in q.items { expand_item(p, q, item, mut plan)? }
-    if !plan.projections.all({ col => col.source == 0 }) { return .None }
-    let rows = Rows { columns: move plan.columns, affinities: projection_affinities(p, plan.projections) }
-    let at = locate(t.rows, key)
-    if at < t.rows.len() && t.rows[at].rowid == key {
-        rows.data.push(project_columns(t.rows[at], plan.projections))
+    let (lhs, rhs) = if exprs[a] is .Column(_, _) { (a, b) } else { (b, a) }
+    let key = match exprs[rhs] {
+        .Literal(.Int(n)) => n,
+        .Param(i) if i < params.len() => {
+            let .Int(n) = params[i] else { return .None }
+            n
+        },
+        _ => return .None,
     }
+    let source = q.sources[0]
+    let t = tables[table_number(tables, source.table)?]
+    if t.sql.is_empty() { return .None }
+    let .Some(pk) = point_column(t, source, exprs[lhs]) else { return .None }
+    if pk != t.rowid_column { return .None }
+    // Result aliases can shadow implicit rowid names in WHERE.
+    if exprs[lhs] is .Column(qualifier, name) && qualifier.is_empty() && is_rowid(name) &&
+        q.items.any({ item => same_name(item.alias, name) }) { return .None }
+
+    let at = probe_row(t, key)
+    let rows = Rows { columns: Vec.with_capacity(q.items.len()), affinities: Vec.with_capacity(q.items.len()) }
+    let values = Vec.with_capacity<Value>(if at != NONE { q.items.len() } else { 0 })
+    for item in q.items {
+        if exprs[item.expr] is .Star(name) {
+            if !name.is_empty() && !same_name(name, source_name(source)) { return .None }
+            if t.fields.is_empty() { return .None }
+            for i in 0..t.fields.len() { project_point(mut rows, mut values, t, at, i, "") }
+        } else {
+            let .Some(i) = point_column(t, source, exprs[item.expr]) else { return .None }
+            project_point(mut rows, mut values, t, at, i, item.alias)
+        }
+    }
+    if at != NONE { rows.data.push(move values) }
     .Some(move rows)
 }
