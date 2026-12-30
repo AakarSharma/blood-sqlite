@@ -94,75 +94,71 @@ priv fn tile(at: u64, size: u64, n: i64) -> Value fails { SqlError } {
     .Int((group + 1).to_i64())
 }
 
-priv fn relative_value(p: Program, rows: [WindowRow], keys: [WindowKey], at: u64, call: SqlCall) -> Value fails { SqlError } {
-    let frame = rows[keys[at].row].frame()
-    let target = NONE
-    let offset = if call.args.len() < 2 {
-        Value.Int(1)
-    } else {
-        apply_affinity(evaluate(p, frame, call.args[1])?, .Integer)
-    }
-    if offset is .Int(n) {
-        let delta = if call.name == "lead" { n } else { 0i64.saturating_sub(n) }
-        let index = at.to_i64().saturating_add(delta)
-        if index >= 0 { target = index.to_u64() }
-    }
-    if target < keys.len() { return evaluate(p, rows[keys[target].row].frame(), call.args[0])? }
-    if call.args.len() == 3 { return evaluate(p, frame, call.args[2])? }
-    .Null
+priv struct WindowArgs {
+    priv first: Vec<Value> = [],
+    priv second: Vec<Value> = [],
+    priv third: Vec<Value> = [],
 }
 
-priv fn analytic_value(p: Program, rows: [WindowRow], keys: [WindowKey], pos: WindowPosition,
-                       call: SqlCall) -> Value fails { SqlError } {
-    let size = keys.len()
+priv fn window_arguments(p: Program, rows: [WindowRow], keys: [WindowKey], call: SqlCall)
+    -> WindowArgs fails { SqlError } {
+    let args = WindowArgs {}
+    let star = call.args.is_empty() || p.exprs[call.args[0]] is .Star(_)
+    if star && call.filter == NONE { return args }
+    args.first.reserve(keys.len())
+    if call.args.len() >= 2 { args.second.reserve(keys.len()) }
+    if call.args.len() >= 3 { args.third.reserve(keys.len()) }
+    for key in keys {
+        let frame = rows[key.row].frame()
+        let value = if star { Value.Int(1) } else { evaluate(p, frame, call.args[0])? }
+        if call.args.len() >= 2 { args.second.push(evaluate(p, frame, call.args[1])?) }
+        if call.args.len() >= 3 { args.third.push(evaluate(p, frame, call.args[2])?) }
+        if !passes(p, frame, call.filter)? { value = .Null }
+        args.first.push(move value)
+    }
+    args
+}
+
+priv fn relative_value(args: WindowArgs, at: u64, lead: bool) -> Value {
+    let offset = if args.second.is_empty() { Value.Int(1) } else { apply_affinity(args.second[at].clone(), .Integer) }
+    if offset is .Int(n) {
+        let index = if lead { at.to_i64().saturating_add(n) } else { at.to_i64().saturating_sub(n) }
+        if index >= 0 && index.to_u64() < args.first.len() { return args.first[index.to_u64()].clone() }
+    }
+    if args.third.is_empty() { .Null } else { args.third[at].clone() }
+}
+
+priv fn analytic_value(args: WindowArgs, size: u64, pos: WindowPosition, name: str) -> Value fails { SqlError } {
     let at = pos.index
     let span = pos.bounds
-    match call.name {
+    match name {
         "row_number" => .Int((at + 1).to_i64()),
         "rank" => .Int((pos.peer_start + 1).to_i64()),
         "dense_rank" => .Int(pos.dense_rank.to_i64()),
         "percent_rank" => .Real(if size <= 1 { 0.0 } else { pos.peer_start.to_f64() / (size - 1).to_f64() }),
         "cume_dist" => .Real(pos.peer_end.to_f64() / size.to_f64()),
-        "ntile" => tile(at, size, to_integer(evaluate(p, rows[keys[0].row].frame(), call.args[0])?))?,
-        "lead" | "lag" => relative_value(p, rows, keys, at, call)?,
+        "ntile" => tile(at, size, to_integer(args.first[0]))?,
+        "lead" | "lag" => relative_value(args, at, name == "lead"),
         "first_value" | "last_value" | "nth_value" => {
             let rank: u64 = 1
-            if call.name == "nth_value" {
-                let arg = evaluate(p, rows[keys[at].row].frame(), call.args[1])?
-                let .Int(n) = apply_affinity(move arg, .Integer) else { fail error("invalid nth_value position") }
+            if name == "nth_value" {
+                let .Int(n) = apply_affinity(args.second[at].clone(), .Integer) else { fail error("invalid nth_value position") }
                 if n < 1 { fail error("invalid nth_value position") }
                 rank = n.to_u64()
             }
             if rank > span.end - span.start { return .Null }
-            let index = if call.name == "last_value" { span.end - 1 } else { span.start + rank - 1 }
-            evaluate(p, rows[keys[index].row].frame(), call.args[0])?
+            let index = if name == "last_value" { span.end - 1 } else { span.start + rank - 1 }
+            args.first[index].clone()
         },
-        _ => fail error("unknown window function ${call.name}"),
+        _ => fail error("unknown window function $name"),
     }
-}
-
-priv struct RunningAggregate {
-    priv value: Accumulator = Accumulator {},
-    priv start: u64 = 0,
-    priv end: u64 = 0,
-}
-
-priv fn window_aggregate(p: Program, rows: [WindowRow], keys: [WindowKey], span: Span, id: u64,
-                         mut agg: RunningAggregate) -> Value fails { SqlError } {
-    if span.start != agg.start {
-        agg = RunningAggregate { start: span.start, end: span.start }
-    }
-    while agg.end < span.end {
-        let _ = step_aggregate(p, rows[keys[agg.end].row].frame(), mut agg.value, id)?
-        agg.end += 1
-    }
-    finish_aggregate(agg.value, p.exprs[id])?
 }
 
 priv fn evaluate_partition(p: Program, mut rows: Vec<WindowRow>, keys: [WindowKey], kind: WindowFrame, id: u64)
     fails { SqlError } {
     let .Call(call) = p.exprs[id] else { fail error("expected a window expression") }
     let aggregate = aggregate_call(call.name, call.args.len())
+    let args = window_arguments(p, rows, keys, call)?
     let running = RunningAggregate {}
     let first: u64 = 0
     let rank: u64 = 0
@@ -173,10 +169,10 @@ priv fn evaluate_partition(p: Program, mut rows: Vec<WindowRow>, keys: [WindowKe
         for at in first..end {
             let span = frame_span(kind, at, end, keys.len())
             let value = if aggregate {
-                window_aggregate(p, rows, keys, span, id, mut running)?
+                window_aggregate(args, span, call.name, p.exprs[id], mut running)?
             } else {
                 let pos = WindowPosition { index: at, peer_start: first, peer_end: end, dense_rank: rank, bounds: span }
-                analytic_value(p, rows, keys, pos, call)?
+                analytic_value(args, keys.len(), pos, call.name)?
             }
             rows[keys[at].row].totals[p.aggregates.len() + p.slots[id].window] = move value
         }

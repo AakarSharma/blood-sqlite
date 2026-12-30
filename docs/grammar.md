@@ -144,7 +144,7 @@ select-core =
 
 ## Analytics
 
-Use [window functions](windows.md) in a SELECT list or its ORDER BY. A filter on an ordinary aggregate or a window aggregate has the form `sum(amount) FILTER (WHERE amount > 0)`. The filter is checked before the argument and before eliminating duplicates.
+Use [window functions](windows.md) in a SELECT list or its ORDER BY. A filter on an ordinary aggregate or a window aggregate has the form `sum(amount) FILTER (WHERE amount > 0)`. An ordinary aggregate checks its filter before evaluating the argument and eliminating duplicates. Window functions evaluate arguments for the partition before applying the filter to each frame.
 
 ## Recursive CTEs
 

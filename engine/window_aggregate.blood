@@ -1,0 +1,93 @@
+namespace bloodsql
+
+priv struct RunningAggregate {
+    priv value: Accumulator = Accumulator {},
+    priv start: u64 = 0,
+    priv end: u64 = 0,
+    priv candidates: Vec<u64> = [],
+    priv head: u64 = 0,
+}
+
+priv fn subtract_value(mut a: Accumulator, value: Value) {
+    if sum_integer(value) is .Some(i) {
+        if !a.fractional {
+            if (try a.whole.checked_sub(i)) is .Ok(total) {
+                a.whole = total
+                return
+            }
+            a.fractional = true
+            a.overflow = true
+            compensated_int(mut a, a.whole)
+        }
+        let remainder = i % 16384
+        add_real(mut a, -(i - remainder).to_f64())
+        add_real(mut a, -remainder.to_f64())
+    } else {
+        add_real(mut a, -to_real(value))
+    }
+}
+
+// Candidate positions are monotone by value. A better new value removes
+// older candidates because it also leaves the frame later.
+priv fn window_extreme(values: [Value], span: Span, maximum: bool, mut agg: RunningAggregate) -> Value {
+    while agg.head < agg.candidates.len() && agg.candidates[agg.head] < span.start { agg.head += 1 }
+    for i in std.num.max(agg.end, span.start)..span.end {
+        if values[i] is .Null { continue }
+        while agg.head < agg.candidates.len() {
+            let back = agg.candidates[agg.candidates.len() - 1]
+            let cmp = compare(values[i], values[back])
+            if cmp == .Equal || (cmp == .Greater) != maximum { break }
+            let _ = agg.candidates.try_pop()
+        }
+        agg.candidates.push(i)
+    }
+    agg.end = span.end
+    if agg.head == agg.candidates.len() { .Null } else { values[agg.candidates[agg.head]].clone() }
+}
+
+priv fn window_concat(args: WindowArgs, span: Span, mut agg: RunningAggregate) -> Value {
+    if agg.start != span.start { agg = RunningAggregate { start: span.start, end: span.start } }
+    for i in agg.end..span.end {
+        if args.first[i] is .Null { continue }
+        if agg.value.count > 0 {
+            if args.second.is_empty() { agg.value.text.push(",") } else { agg.value.text.push(args.second[i].to_text()) }
+        }
+        agg.value.text.push(args.first[i].to_text())
+        agg.value.count += 1
+    }
+    agg.end = span.end
+    if agg.value.count == 0 { .Null } else { .Text(agg.value.text.clone()) }
+}
+
+priv fn expire_before(mut agg: RunningAggregate, values: [Value], start: u64, measure: bool) {
+    while agg.start < start && agg.start < agg.end {
+        let v = values[agg.start]
+        if !(v is .Null) {
+            agg.value.count -= 1
+            if measure { subtract_value(mut agg.value, v) }
+        }
+        agg.start += 1
+    }
+}
+
+priv fn window_aggregate(args: WindowArgs, span: Span, name: str, expr: Expr,
+                         mut agg: RunningAggregate) -> Value fails { SqlError } {
+    match name {
+        "min" | "max" => return window_extreme(args.first, span, name == "max", mut agg),
+        "group_concat" | "string_agg" => return window_concat(args, span, mut agg),
+        "count" if args.first.is_empty() => return .Int((span.end - span.start).to_i64()),
+        _ => {},
+    }
+    let measure = name != "count"
+    expire_before(mut agg, args.first, span.start, measure)
+    while agg.end < span.end {
+        let v = args.first[agg.end]
+        if !(v is .Null) {
+            agg.value.count += 1
+            if measure { sum_step(mut agg.value, v) }
+        }
+        agg.end += 1
+    }
+    expire_before(mut agg, args.first, span.start, measure)
+    finish_aggregate(agg.value, expr)?
+}

@@ -85,3 +85,29 @@ test "invalid aggregate filters and windows fail before executing a write" {
     }
     assert batch(mut db, "SELECT count(*), sum(score) FROM sales")?.data == [[.Int(5),.Int(8)]]
 }
+
+test "window arguments are evaluated even when no output row selects the value" {
+    let db = sales_window()?
+    for sql in [
+        "SELECT lag(abs(-9223372036854775808)) OVER ()",
+        "SELECT lead(id,0,abs(-9223372036854775808)) OVER () FROM sales",
+        "SELECT first_value(abs(-9223372036854775808)) OVER (ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)",
+        "SELECT count(abs(-9223372036854775808)) FILTER(WHERE 0) OVER()",
+    ] {
+        assert (try batch(mut db, sql)).is_err()
+    }
+}
+
+test "a moving sum keeps real precision after a fractional row leaves the frame" {
+    let db = Database.new()
+    let rows = batch(mut db, "WITH t(x) AS (VALUES(1.25),(NULL),(3),(4),(5))
+        SELECT sum(x) OVER (ROWS 1 PRECEDING), min(x) OVER (ROWS 1 PRECEDING),
+               max(x) OVER (ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING) FROM t")?
+    assert rows.data == [
+        [.Real(1.25),.Real(1.25),.Int(3)],
+        [.Real(1.25),.Real(1.25),.Int(4)],
+        [.Real(3.0),.Int(3),.Int(5)],
+        [.Real(7.0),.Int(3),.Int(5)],
+        [.Real(9.0),.Int(4),.Int(5)],
+    ]
+}

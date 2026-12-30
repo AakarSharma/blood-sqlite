@@ -34,7 +34,7 @@ An ordered window defaults to `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
 
 ## Execution costs and tests
 
-The [window evaluator](../engine/window.blood) materializes input rows in memory. It reuses a sort for adjacent calls over the same named window. Running aggregates extend a shared accumulator while the start of the frame stays fixed. Moving the start recomputes that frame, so very wide moving windows can take quadratic time. Consider using a running aggregate if it answers the intended question.
+The [window evaluator](../engine/window.blood) materializes input rows in memory. It reuses a sort for adjacent calls over the same named window. Moving sums, averages and counts maintain the current aggregate as rows enter and leave. A monotone queue tracks candidates for moving minima and maxima. Moving string concatenation still rebuilds the text when the start of a frame changes. Producing a long concatenated string per row can take quadratic time and space.
 
 [Window tests](../tests/window_sql.py) compare 3,696 combinations with [native SQLite](https://sqlite.org/windowfunctions.html) on a nine-row dataset. Some CLI versions print floating-point results at different precision. The matrix accepts a relative difference up to `6e-15` for real-valued percent ranks, cumulative distributions and averages. The other cases use exact text comparisons.
 
