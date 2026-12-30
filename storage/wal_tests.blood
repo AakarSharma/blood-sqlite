@@ -1,0 +1,83 @@
+namespace bloodsql.storage
+
+priv fn wal_test_main(version: i64) -> Vec<u8> fails { bloodsql.SqlError } {
+    let bytes = encode(Image { format: Format { page_size: 512 }, user_version: version })?
+    bytes[18] = 2
+    bytes[19] = 2
+    bytes
+}
+
+priv fn wal_test_header(little: bool) -> std.bytes.Bytes {
+    let log = std.bytes.Bytes.zeroed(32)
+    log.put_u32_be(0, if little { 0x377f0682 } else { 0x377f0683 })
+    log.put_u32_be(4, 3007000)
+    log.put_u32_be(8, 512)
+    log.put_u32_be(16, 0x12345678)
+    log.put_u32_be(20, 0xabcdef90)
+    log.put_u32_be(24, if little { 0x4d213725 } else { 0x2839214f })
+    log.put_u32_be(28, if little { 0x95eadc75 } else { 0x7adfea98 })
+    log
+}
+
+priv fn wal_test_frame(mut log: std.bytes.Bytes, mut sum: WalChecksum, page: u32, count: u32, data: [u8]) {
+    let header = std.bytes.Bytes.zeroed(24)
+    header.put_u32_be(0, page)
+    header.put_u32_be(4, count)
+    header.copy_from_slice(8, log.view_of(), 16, 8)
+    wal_accumulate(mut sum, header.view_range(0, 8))
+    wal_accumulate(mut sum, data)
+    header.put_u32_be(16, sum.first)
+    header.put_u32_be(20, sum.second)
+    log.push_bytes(header.view_of())
+    log.push_bytes(data)
+}
+
+priv fn wal_version(wal: [u8]) -> i64 fails { bloodsql.SqlError } {
+    let main = std.bytes.Bytes.from_vec(wal_test_main(7)?)
+    wal_snapshot(move main, wal, 1048576)?.user_version
+}
+
+test "WAL checksum word order is independent of stored big-endian checksum fields" {
+    for little in [true, false] {
+        let header = wal_test_header(little)
+        let _ = wal_header(header.view_of(), 512)?
+        for i in 0..32 {
+            let bad = wal_test_header(little)
+            bad.set(i, bad.view_of()[i] ^ 1)
+            assert (try wal_header(bad.view_of(), 512)).is_err()
+        }
+    }
+}
+
+test "WAL reader exposes only complete commits in a chain of repeated page versions" {
+    assert wal_version([])? == 7
+    for little in [true, false] {
+        let log = wal_test_header(little)
+        let sum = wal_header(log.view_of(), 512)?
+        assert wal_version(log.view_of())? == 7
+        wal_test_frame(mut log, mut sum, 1, 0, wal_test_main(8)?)
+        assert wal_version(log.view_of())? == 7
+        wal_test_frame(mut log, mut sum, 1, 1, wal_test_main(9)?)
+        assert wal_version(log.view_of())? == 9
+        wal_test_frame(mut log, mut sum, 1, 1, wal_test_main(10)?)
+        assert wal_version(log.view_range(0, log.len() - 1))? == 9
+        assert wal_version(log.view_of())? == 10
+        log.set(log.len() - 1, 1)
+        assert (try wal_version(log.view_of())).is_err()
+    }
+}
+
+test "WAL reader checks sizes and page ownership before accepting the snapshot" {
+    for count in [2u32, 3, 4294967295] {
+        let log = wal_test_header(true)
+        let sum = wal_header(log.view_of(), 512)?
+        wal_test_frame(mut log, mut sum, 1, count, wal_test_main(9)?)
+        assert (try wal_version(log.view_of())).is_err()
+    }
+    let log = wal_test_header(true)
+    let sum = wal_header(log.view_of(), 512)?
+    wal_test_frame(mut log, mut sum, 0, 0, wal_test_main(9)?)
+    assert (try wal_version(log.view_of())).is_err()
+    let main = std.bytes.Bytes.from_vec(wal_test_main(7)?)
+    assert (try wal_snapshot(move main, [], 511)).is_err()
+}

@@ -15,11 +15,12 @@ Blood reads standalone, UTF-8 SQLite 3 main files with power-of-two page sizes f
 | Large data | Multiple B-tree levels, multi-page schemas and overflow chains for table and index records |
 | Metadata | Page size, zero-filled page reserves, change counter, schema cookie, persistent cache size, user version, application ID and AUTOINCREMENT state in `sqlite_sequence` |
 | Read-only inputs | Auto-vacuum and incremental-vacuum databases, files with SQLite statistics tables, trailing physical pages or data in reserved header or page space |
-| Unsupported inputs | WAL mode, UTF-16, WITHOUT ROWID, virtual tables, triggers and unsupported SQL definitions |
+| Copied WAL pairs | [Explicit read-only WAL snapshot mode](wal.md) for a matched, offline main file and write-ahead log |
+| Unsupported inputs | Live SQLite connections, WAL writes, UTF-16, WITHOUT ROWID, virtual tables, triggers and unsupported SQL definitions |
 
 SQLite's `ANALYZE` can create [statistics tables](https://sqlite.org/fileformat2.html#the_sqlite_stat1_table). Blood accepts the standard definitions for `sqlite_stat1` through `sqlite_stat4`. You can query these tables, run read-only PRAGMAs and read the application data. The planner does not use or maintain the statistics, so Blood refuses writes and image export for the entire database.
 
-For a WAL database, use SQLite to create a separate rollback-mode copy. Keep all live journal files with their original database. The Blood CLI refuses a database with a `-wal`, `-shm` or `-journal` sidecar.
+For a WAL database, use SQLite to create a separate rollback-mode copy or use the [offline WAL reader](wal.md) on a consistent copy of both files. Keep all live journal files with their original database. The ordinary CLI path refuses a database with a `-wal`, `-shm` or `-journal` sidecar.
 
 ## How a full load works
 

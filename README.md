@@ -4,7 +4,7 @@
 
 An experimental SQL engine written from scratch in [Blood](https://github.com/anomalyco/blood). It parses SQL, plans queries, maintains indexes and transactions, and reads and writes a subset of the SQLite 3 file format. The executable has no SQLite dependency. The test suite and benchmarks use real SQLite as an independent reference.
 
-**Use offline copies of disposable databases.** Blood SQLite loads the database into memory and replaces the whole file on commit. It has no SQLite-compatible locking, WAL or crash-recovery journal. Keep native SQLite connections closed while Blood is working on a file.
+**Use offline copies of disposable databases.** Blood SQLite loads the database into memory and replaces the whole file on commit. It has no SQLite-compatible locking, WAL writes or crash-recovery journal. A separate [read-only WAL mode](docs/wal.md) accepts a matched pair of copied files. Keep native SQLite connections closed while Blood is working on a file.
 
 [Benchmarks and raw samples](bench/results/README.md) · [SQL reference](docs/grammar.md) · [Storage compatibility](docs/file-format.md) · [Architecture and API](docs/architecture.md)
 
@@ -79,7 +79,7 @@ SQLite should print `ok` and `7`. Blood should then read the updated total of `8
 
 | Area | Implemented |
 | --- | --- |
-| Queries | Filters, inner and left joins, aggregates, grouping, DISTINCT, sorting, limits, set operations, uncorrelated subqueries and bounded recursive CTEs |
+| Queries | Filters, inner and left joins with ON, USING or NATURAL, aggregates, grouping, DISTINCT, sorting, limits, set operations, uncorrelated subqueries and bounded recursive CTEs |
 | Schema and writes | Rowid tables, CREATE TABLE AS, ADD COLUMN, primary and secondary indexes, UNIQUE, NOT NULL, CHECK, STRICT, [immediate foreign keys](docs/foreign-keys.md), defaults, AUTOINCREMENT, INSERT, UPDATE, DELETE, UPSERT and RETURNING |
 | Transactions | Statement rollback, BEGIN, COMMIT, ROLLBACK, nested savepoints and transactional schema changes |
 | Files | UTF-8 SQLite 3 rowid tables, B-trees, overflow pages, 512–65,536 byte pages, supported indexes and metadata |

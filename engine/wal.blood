@@ -1,0 +1,38 @@
+namespace bloodsql
+
+@derive(Eq)
+priv struct WalPair {
+    priv database: std.sys.Stat,
+    priv log: std.sys.Stat,
+}
+
+priv fn inspect_wal_pair(path: str, wal: str) -> WalPair needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let other = "$path$suffix"
+        if suffix == "-wal" && wal == other { continue }
+        if file_stat(other)?.is_some() { fail error("refusing WAL snapshot with SQLite sidecar $other") }
+    }
+    let .Some(database) = file_stat(path)? else { fail error("missing WAL snapshot main file") }
+    let .Some(log) = inspect_file(wal)? else { fail error("missing WAL snapshot log file") }
+    if database.kind != .File || database.nlink != 1 {
+        fail error("expected a regular WAL snapshot main file with one link")
+    }
+    let .Some(first) = database.file_id() else { fail error("cannot identify WAL snapshot main file") }
+    let .Some(second) = log.file_id() else { fail error("cannot identify WAL snapshot log file") }
+    if first == second { fail error("expected distinct SQLite database and WAL files") }
+    if database.len > MAX_FILE_BYTES || log.len > MAX_FILE_BYTES - database.len {
+        fail error("WAL snapshot inputs exceed the combined 1 GiB limit")
+    }
+    WalPair { database, log }
+}
+
+priv fn open_wal_pair(path: str, wal: str) -> Database needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
+    let pair = inspect_wal_pair(path, wal)?
+    let main = std.sys.Fs.read_regular_bounded_nofollow(path, pair.database.len)?
+    let log = std.sys.Fs.read_regular_bounded_nofollow(wal, pair.log.len)?
+    if main.len() != pair.database.len || log.len() != pair.log.len || inspect_wal_pair(path, wal)? != pair {
+        fail error("WAL snapshot files changed while reading")
+    }
+    let image = storage.wal_snapshot(move main, log.view_of(), MAX_FILE_BYTES)?
+    Database { catalog: restore_catalog(move image)?, readonly: true }
+}

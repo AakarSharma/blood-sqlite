@@ -1,10 +1,11 @@
 namespace bloodsql
 
-priv const USAGE: str = "Usage: blood-sqlite [--header] [--readonly] [--separator TEXT] [--nullvalue TEXT] [DATABASE [SQL]]\n\nDATABASE defaults to :memory:. Supply SQL as an argument or on stdin.\nUse only offline copies of SQLite files. Writers replace the complete file on commit.\n"
+priv const USAGE: str = "Usage: blood-sqlite [--header] [--readonly [--wal-snapshot WAL_PATH]] [--separator TEXT] [--nullvalue TEXT] [DATABASE [SQL]]\n\nDATABASE defaults to :memory:. Supply SQL as an argument or on stdin.\nUse --readonly --wal-snapshot WAL_PATH MAIN_PATH only with an offline, matched pair.\nUse only offline copies of SQLite files. Writers replace the complete file on commit.\n"
 
 priv struct Options {
     priv header: bool = false,
     priv readonly: bool = false,
+    priv wal: Option<str> = .None,
     priv separator: str = "|",
     priv nullvalue: str = "",
     priv setup: str = "",
@@ -22,6 +23,12 @@ priv fn options(args: [str]) -> Options fails { SqlError } {
         match flag {
             "--header" | "-header" => flags.header = true,
             "--readonly" | "-readonly" => flags.readonly = true,
+            "--wal-snapshot" => {
+                if flags.wal.is_some() { fail error("duplicate --wal-snapshot flag") }
+                if i == args.len() || args[i].is_empty() { fail error("missing WAL_PATH for --wal-snapshot") }
+                flags.wal = .Some(args[i].clone())
+                i += 1
+            },
             "--separator" | "--nullvalue" | "--bench" => {
                 if i == args.len() { fail error("missing argument for $flag") }
                 if flag == "--separator" { flags.separator = args[i].clone() }
@@ -41,6 +48,9 @@ priv fn options(args: [str]) -> Options fails { SqlError } {
         i += 1
     }
     if i < args.len() { fail error("too many arguments") }
+    if flags.wal.is_some() && (!flags.readonly || flags.path == ":memory:" || flags.path.is_empty()) {
+        fail error("--wal-snapshot requires --readonly and an offline main database path")
+    }
     if !flags.setup.is_empty() && flags.path != ":memory:" { fail error("--bench requires :memory:") }
     flags
 }
@@ -84,6 +94,10 @@ priv fn measure(mut db: Database, sql: str, flags: Options, mut output: Vec<u8>)
 
 priv fn run_cli(flags: Options, sql: str, mut output: Vec<u8>)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { SqlError, std.sys.IoError, std.Malformed } {
+    if flags.wal is .Some(wal) {
+        let db = open_wal_pair(flags.path, wal)?
+        return execute_memory(mut db, sql, flags, mut output)?
+    }
     if flags.path != ":memory:" { return execute_file(flags.path, sql, flags, mut output)? }
     let db = Database.new()
     db.readonly = flags.readonly

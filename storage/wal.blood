@@ -1,0 +1,114 @@
+namespace bloodsql.storage
+
+priv const WAL_HEADER: u64 = 32
+priv const FRAME_HEADER: u64 = 24
+
+@derive(Copy)
+priv struct WalChecksum {
+    priv little: bool,
+    priv first: u32 = 0,
+    priv second: u32 = 0,
+}
+
+priv fn wal_word(data: [u8], at: u64, little: bool) -> u32 {
+    if little { std.bytes.load_u32_le(data, at) } else { std.bytes.load_u32_be(data, at) }
+}
+
+priv fn wal_accumulate(mut sum: WalChecksum, data: [u8]) {
+    let i: u64 = 0
+    while i < data.len() {
+        sum.first = sum.first.wrapping_add(wal_word(data, i, sum.little)).wrapping_add(sum.second)
+        sum.second = sum.second.wrapping_add(wal_word(data, i + 4, sum.little)).wrapping_add(sum.first)
+        i += 8
+    }
+}
+
+priv fn WalChecksum.matches(sum: WalChecksum, data: [u8], at: u64) -> bool {
+    sum.first == std.bytes.load_u32_be(data, at) && sum.second == std.bytes.load_u32_be(data, at + 4)
+}
+
+priv fn wal_header(wal: [u8], size: u64) -> WalChecksum fails { bloodsql.SqlError } {
+    if wal.len() < WAL_HEADER { fail bloodsql.error("Truncated SQLite WAL header") }
+    let magic = std.bytes.load_u32_be(wal, 0)
+    if magic != 0x377f0682 && magic != 0x377f0683 { fail bloodsql.error("Invalid SQLite WAL magic") }
+    if std.bytes.load_u32_be(wal, 4) != 3007000 { fail bloodsql.error("Unsupported SQLite WAL version") }
+    if std.bytes.load_u32_be(wal, 8).to_u64() != size { fail bloodsql.error("SQLite WAL page size mismatch") }
+    let sum = WalChecksum { little: magic == 0x377f0682 }
+    wal_accumulate(mut sum, wal[..24])
+    if !sum.matches(wal, 24) { fail bloodsql.error("Invalid SQLite WAL header checksum") }
+    sum
+}
+
+// Only the private input buffer is normalized for the ordinary rollback-mode decoder.
+priv fn wal_main_size(mut main: std.bytes.Bytes) -> u64 fails { bloodsql.SqlError } {
+    if main.len() < 100 || main.view_of()[18] != 2 || main.view_of()[19] != 2 {
+        fail bloodsql.error("Expected a SQLite WAL-mode main file")
+    }
+    main.set(18, 1)
+    main.set(19, 1)
+    let snapshot = Snapshot.open(main.view_of())?
+    if snapshot.pages != main.len() / snapshot.page_size {
+        fail bloodsql.error("SQLite WAL snapshot size disagrees with database header")
+    }
+    snapshot.page_size
+}
+
+priv fn apply_commit(
+    mut main: std.bytes.Bytes, frames: [u8], size: u64, pages: u64,
+) fails { bloodsql.SqlError } {
+    let old = main.len() / size
+    let stride = size + FRAME_HEADER
+    if pages > old + frames.len() / stride { fail bloodsql.error("Impossible SQLite WAL growth") }
+    let added = std.BitSet.new()
+    main.resize(pages * size, 0)
+    let at: u64 = 0
+    while at < frames.len() {
+        let page = std.bytes.load_u32_be(frames, at).to_u64()
+        if page <= pages {
+            if page > old && !added.set(page - old - 1) { fail bloodsql.error("SQLite WAL page out of range") }
+            main.copy_from_slice((page - 1) * size, frames, at + FRAME_HEADER, size)
+        }
+        at += stride
+    }
+    if pages > old && added.len() != pages - old { fail bloodsql.error("Missing SQLite WAL growth page") }
+}
+
+priv fn replay_wal(mut main: std.bytes.Bytes, wal: [u8], size: u64, limit: u64) fails { bloodsql.SqlError } {
+    let sum = wal_header(wal, size)?
+    let stride = size + FRAME_HEADER
+    let pending = WAL_HEADER
+    let at = WAL_HEADER
+    while wal.len() - at >= stride {
+        if wal[at + 8..at + 16] != wal[16..24] {
+            if pending == WAL_HEADER { fail bloodsql.error("SQLite WAL salt mismatch before first commit") }
+            break
+        }
+        wal_accumulate(mut sum, wal[at..at + 8])
+        wal_accumulate(mut sum, wal[at + FRAME_HEADER..at + stride])
+        if !sum.matches(wal, at + 16) { fail bloodsql.error("Invalid SQLite WAL frame checksum") }
+        let page = std.bytes.load_u32_be(wal, at).to_u64()
+        let pages = std.bytes.load_u32_be(wal, at + 4).to_u64()
+        if page == 0 || page > limit / size || page == lock_page(size) {
+            fail bloodsql.error("Invalid SQLite WAL page number")
+        }
+        at += stride
+        if pages != 0 {
+            if pages > limit / size || page > pages { fail bloodsql.error("Invalid SQLite WAL commit size") }
+            apply_commit(mut main, wal[pending..at], size, pages)?
+            pending = at
+        }
+    }
+}
+
+/// Read a detached main/WAL pair. No bytes are published or passed to a file writer.
+pub fn wal_snapshot(move main: std.bytes.Bytes, wal: [u8], limit: u64) -> Image fails { bloodsql.SqlError } {
+    if main.len() > limit || wal.len() > limit - main.len() { fail bloodsql.error("SQLite WAL input too large") }
+    let size = wal_main_size(mut main)?
+    if !wal.is_empty() {
+        main.set(18, 2)
+        main.set(19, 2)
+        replay_wal(mut main, wal, size, limit)?
+        if wal_main_size(mut main)? != size { fail bloodsql.error("SQLite WAL changed the page size") }
+    }
+    decode(main.view_of())?
+}

@@ -55,6 +55,7 @@ The [executable example](../examples/embedding.blood) creates a schema, executes
 - Native Blood tests check expressions, checks and constraints, query planning, rollback, B-tree records and snapshots. Property tests exercise varints and damaged pages.
 - [CLI tests](../tests/cli.py) run the documented example and check output, errors and native SQLite interoperability.
 - [File tests](../tests/storage_interop.py) use a separate SQLite implementation to create and inspect databases.
+- [WAL tests](../tests/wal_snapshot.py) reconstruct SQLite-created offline snapshots and verify checksums and commit boundaries.
 - [Foreign key tests](../tests/foreign_keys.py) compare immediate checks with native SQLite and verify rollback after failed writes.
 - [Transaction tests](../tests/transactions.py) compare committed data and schema against the SQLite CLI across successful and failed statements.
 - [Differential tests](../tests/differential.py) generate repeatable SQL scripts and compare outputs with SQLite. Their scope is the tested SQL subset.
