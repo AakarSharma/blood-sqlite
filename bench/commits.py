@@ -394,6 +394,11 @@ def markdown(report):
     if source["git_revision"]:
         status = "modified" if source["working_tree_dirty"] else "clean"
         revision = f"Git revision `{source['git_revision'][:12]}` with a {status} working tree."
+    cases = report["cases"]
+    faster = sum(c["summary"]["sqlite_over_blood"] > 1 for c in cases)
+    blood_clear = sum(c["summary"]["ci95"][0] > 1 for c in cases)
+    sqlite_clear = sum(c["summary"]["ci95"][1] < 1 for c in cases)
+    overlap = len(cases) - blood_clear - sqlite_clear
     lines = [
         "# Disk commits with CLI defaults" + (" (smoke test)" if smoke else ""), "",
         f"SQLite {sqlite['version']} (`{sqlite['executable_sha256'][:12]}`) and "
@@ -402,6 +407,9 @@ def markdown(report):
         f"Each case ran {config['measurement_pairs']} measured pairs after "
         f"{config['warmup_pairs']} warm-up pairs. Each adjacent block used both launch orders.",
         revision, "",
+        f"**Blood had the lower median in {faster} of {len(cases)} workloads.** "
+        f"The per-workload intervals favored Blood in {blood_clear} and SQLite in {sqlite_clear}. "
+        f"Another {overlap} included parity. These intervals have no correction for multiple comparisons.", "",
         "Times are milliseconds per complete CLI invocation. Every sample used a missing "
         "file or a fresh, checksum-verified copy of a SQLite fixture. The OS cache was left "
         "in place. Native SQLite verified integrity, schema and every row after each run. "
@@ -449,7 +457,7 @@ def main(argv=None):
     parser.add_argument("--candidate", default="build/blood-sqlite")
     parser.add_argument("--blood-compiler")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
-    parser.add_argument("--runs", type=int, default=24)
+    parser.add_argument("--runs", type=int, default=40)
     parser.add_argument("--warmups", type=int, default=4)
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--smoke", action="store_true", help="four small validation cases")

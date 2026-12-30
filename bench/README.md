@@ -24,7 +24,7 @@ To compare against an upstream release independently of installed SQLite librari
 make sqlite-reference
 ref=build/sqlite-3.55.0
 python3 bench/run.py --reference "$ref/sqlite3" --sqlite-timer "$ref/sqlite_timer" \
-  --rows 1000 5000 20000 100000 --runs 10 --warmups 2 \
+  --rows 1000 5000 20000 100000 --runs 20 --warmups 4 \
   --blood-compiler .local/toolchain/blood --json build/upstream.json > build/upstream.md
 python3 bench/verify.py build/upstream.json --live --reference "$ref/sqlite3" --exact-fixtures
 ```
@@ -76,7 +76,7 @@ SQLite runs each case before timing to establish the expected stdout bytes. The 
 
 The runner alternates engine order within each case and flips the starting engine across adjacent cases. The table shows the median elapsed milliseconds and median absolute deviation, with warm-up samples excluded. The ratio divides the SQLite median by the Blood median, so values above 1 favor Blood. Compare timings within the same scope. A ratio close to 1 and a large spread warrant reading the raw samples before drawing a conclusion.
 
-Use the raw JSON with the Markdown table when reporting results. JSON records all pairs in order, both engines' elapsed nanoseconds, medians, deviations, minima and maxima, executable hashes, SQLite build information, fixture settings, and digests for the SQL and checked output. It records the Git revision, worktree status and available compiler information without machine names, executable paths or usernames. The fixture's journal mode and synchronous settings describe the SQLite file baseline. Blood uses a whole-file write and rename on commit, so report persistence performance alongside the commit semantics for each engine.
+Use the raw JSON with the Markdown table when reporting results. JSON records all pairs in order, both engines' elapsed nanoseconds, medians, deviations, minima and maxima, executable hashes, SQLite build information, fixture settings, and digests for the SQL and checked output. It records the Git revision, worktree status and available compiler information without machine names, executable paths or usernames. The fixture's journal mode and synchronous settings describe the SQLite file baseline. Blood can journal changed pages, patch a private clone or replace the complete file. Read the [commit and recovery details](../docs/file-format.md#how-saving-works) when comparing file timings.
 
 ## Verify a report
 
@@ -106,6 +106,10 @@ python3 bench/plot.py benchmark.json > memory.svg
 
 The plotter verifies the report and renders all in-memory workloads at the largest row count. Pass `--rows 20000` to select another measured size. Bar lengths use the base-2 logarithm of the ratio, so halving or doubling the time produces equal lengths on opposite sides of the center line. The two time columns give the original batch medians in milliseconds.
 
+## Default disk commits
+
+The [dedicated disk suite](commits.md) adds 30 workloads with different data, page sizes, indexes and transaction boundaries. It runs each workload in both launch orders, records p95 and paired intervals, and checks the complete database and change counter after each process. The [default disk results](results/commits-m4-pro.md) are separate from the 157-case suite.
+
 ## Separate macOS measurements
 
 Run these commands from a clean checkout after `make` and `make sqlite-reference`. Use fresh JSON paths for each run.
@@ -116,7 +120,7 @@ for mode in fullfsync fsync; do
   python3 bench/fullsync.py --suite --mode "$mode" \
     --reference "$ref/sqlite3" --sqlite-timer "$ref/sqlite_timer" \
     --blood-compiler .local/toolchain/blood \
-    --rows 1000 5000 20000 100000 --runs 10 --warmups 2 \
+    --rows 1000 5000 20000 100000 --runs 20 --warmups 4 \
     --json "build/$mode.json" > "build/$mode.md"
 done
 python3 bench/footprint.py --reference "$ref/sqlite3" --rows 100000 --runs 6 \
@@ -124,7 +128,7 @@ python3 bench/footprint.py --reference "$ref/sqlite3" --rows 100000 --runs 6 \
 python3 bench/file_replace.py --json build/replacement.json > build/replacement.md
 ```
 
-Each flush experiment repeats the complete suite with fresh timings. The [full-flush experiment](results/diagnostics/fullsync-m4-pro.md) adds `-cmd 'PRAGMA fullfsync=ON;'` to each file-backed SQLite invocation, including reads. The CLI clock includes that startup work. The [ordinary fsync experiment](results/diagnostics/fsync-m4-pro.md) passes `--sync fsync` only to file-backed Blood invocations. The commands for in-memory databases stay unchanged. See [flush policy](../docs/file-format.md#flush-policy) for how the two commit protocols differ. Equal flush requests do not establish equal crash safety.
+Each flush experiment repeats the complete suite with fresh timings. The [full-flush experiment](results/diagnostics/fullsync-m4-pro.md) adds `-cmd 'PRAGMA fullfsync=ON;'` to each file-backed SQLite invocation, including reads, and passes `--sync full` to Blood. This also selects full image replacement. The CLI clock includes that startup work. The [ordinary fsync experiment](results/diagnostics/fsync-m4-pro.md) repeats the default policy with an explicit `--sync fsync` on file-backed Blood invocations. The commands for in-memory databases stay unchanged. See [flush policy](../docs/file-format.md#flush-policy) for how the two commit protocols differ. Equal flush requests do not establish equal crash safety.
 
 The runner checks the effective SQLite pragma on a separate database before timing. The outer JSON records the exact file arguments. Its `benchmark` field contains the same verified format as a default run. To replay the SQL and state checks for a published experiment, extract that field and use the ordinary verifier.
 

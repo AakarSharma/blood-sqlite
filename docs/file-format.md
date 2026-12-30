@@ -1,6 +1,6 @@
 # SQLite file compatibility
 
-Use a local, offline copy of the database. Close every SQLite connection before opening the file in Blood and close Blood before reopening it in SQLite. Both engines can read the same file format, but they use different locks. Replacing a file while another process holds it open can lose writes or leave a journal associated with the wrong file. See [SQLite's locking and rename guidance](https://sqlite.org/howtocorrupt.html).
+Use a disposable, offline copy on a local drive in a private directory you control. Close every SQLite connection before opening the file in Blood and close Blood before reopening it in SQLite. The journal writer takes a SQLite byte-range lock, but other paths use different locks. Replacing a file while another process holds it open can lose writes or leave a journal associated with the wrong file. See [SQLite's locking and rename guidance](https://sqlite.org/howtocorrupt.html).
 
 ## Supported snapshots
 
@@ -53,7 +53,7 @@ For a supported file query the reader fetches pages on demand. When consecutive 
 
 ## Bounded file edits
 
-For a batch of writes, the [planner](../engine/overlay.blood) can determine every rowid the statements might touch before execution. Eligible operations include updates, deletes and reads bounded by integer primary key literals, inserts with explicit integer keys, and transaction controls. The planner combines the intervals across the entire batch. The engine executes against complete rows in that union and keeps the remaining cells in the immutable input bytes.
+For a batch of writes, the [planner](../engine/overlay.blood) can often determine every rowid the statements might touch before execution. Eligible operations include updates, deletes and reads bounded by integer primary key literals, inserts with explicit signed integer keys, direct equality tests against integer columns, and transaction controls. The planner combines the intervals across the entire batch. The engine executes against complete rows in that union and keeps the remaining cells in the immutable input bytes.
 
 ### Transactions that cannot commit a change
 
@@ -65,9 +65,11 @@ When no change can persist, the [selective reader](../engine/file.blood) can loa
 
 The [storage reader](../storage/overlay.blood) still walks every page, validates every record including UTF-8 and rowid aliases, and checks every index entry against its row. The optimization supports plain rowid tables with at most one nonunique integer index and small inline records. More complex constraints, implicit rowid allocation, changing a primary key, large working sets, overflow records and unsupported SQL use the ordinary loader. A later syntax error still allows earlier valid statements to commit.
 
-For an indexed table, the reader first collects the ordered rowids for each integer key. As it walks the table in rowid order, each row must match the next rowid for its key. The reader checks that all lists are exhausted at the end. This detects stale, duplicated, missing and out-of-order entries without building a second copy of the keys.
+For an indexed table, the reader first collects the ordered rowids for each integer key. As it walks the table in rowid order, each row must match the next rowid for its key. The reader checks that all lists are exhausted at the end. This detects stale, duplicated, missing and out-of-order entries.
 
-The reader groups adjacent, validated table cells with consecutive rowids into runs within a single leaf page. For integer indexes, a contiguous run can also be checked as one region against the freeblocks and remaining cells. The reader checks each offset and record length, switching to the general cell reader at a gap or a long header. At each commit, the writer merges the current rows with the saved runs in rowid order and combines their index entries. It splits a run wherever a page fills and adjusts the cell pointers to their new positions. Rollbacks use the same transaction journal as other operations. No file pages are modified in place.
+At 3 MiB and above, the CLI can [validate table leaves in parallel](../storage/leaf_jobs.blood). A first pass claims all pages and collects the bounds on each leaf. Up to four workers check consecutive ranges against the same immutable file snapshot. Each worker checks its slice of the index, including every rowid it skips for execution. The caller merges results in key order and requires complete index coverage. The worker slices can temporarily hold an extra copy of the rowids. Tables with more than 512 posting lists stay on the sequential path.
+
+The reader groups adjacent, validated table cells with consecutive rowids into runs within a single leaf page. For integer indexes, a contiguous run can also be checked as one region against the freeblocks and remaining cells. The reader checks each offset and record length, switching to the general cell reader at a gap or a long header. For a full rewrite, the writer merges the current rows with the saved runs in rowid order and combines their index entries. It splits a run wherever a page fills and adjusts the cell pointers to their new positions. Rollbacks use the same transaction journal as other operations.
 
 Untouched integer index entries stay in their original lists. The [exporter](../engine/image.blood) counts all preceding keys, smaller rowids with the same key, and prior edits to find each changed record's final position. The writer interleaves these records with the original lists. Changing one integer to text or a value far outside the old range no longer expands the entire index into individual records.
 
@@ -75,21 +77,50 @@ Many consecutive cells on an index leaf share a length, record header and intege
 
 ## How saving works
 
+Every dirty autocommit statement, outermost savepoint release or explicit commit has its own persistence boundary. Rollback and read-only work do not write the main file.
+
+### Small changes to an existing file
+
+The [batch executor](../engine/bounded_commit.blood) compares the materialized rows with their values at the last successful commit. The [page editor](../storage/page_patch.blood) updates table and integer index leaves, propagates splits through parent pages and updates the database header. It retains changed pages for later statements in the same batch. Validation still covers the full input.
+
+This path has limits on the number of rows, dirty pages and retained pages. It needs a standalone writable database with no freelist, schema format 4 and supported inline records. A wide change, a new overflow record or a tree change requiring unsupported rebalancing can trigger a full rebuild. The decision happens before modifying the file. An I/O failure stops the batch. Blood never retries a failed journal commit through a different writer.
+
+Under the default policy, a qualifying batch on macOS or Linux can use a [rollback journal](../engine/rollback_file.blood) on a file at least 96 KiB with pages of 4 KiB or more. The writer assumes a local filesystem with reliable byte-range locks and writes isolated to sectors of at most 4 KiB. It keeps the Blood writer lock, takes SQLite's [pending, reserved and shared lock bytes](https://sqlite.org/lockingv3.html) exclusively and creates a private `-journal` sidecar. This protects one write path. Live sharing with SQLite remains unsupported.
+
+1. Copy the old version of each existing dirty page from the locked descriptor into the [SQLite journal format](https://sqlite.org/fileformat2.html#the_rollback_journal). Record the original database size and page checksums. Leave the header inactive.
+2. Truncate any stale tail, sync the journal body and sync the directory on creation. Write and sync the active header before touching the database.
+3. Write the changed pages and sync the main file. Verify the database and journal identities, clear the journal header and sync it. This completes one transaction.
+4. Reuse the descriptors for the next eligible transaction. On clean completion, remove the inactive journal and sync its directory.
+
+For pages smaller than 4 KiB on macOS, a qualifying file at least 1 MiB can use a [copy-on-write clone](../engine/patch_file.blood) on supported filesystems. The writer patches the private sibling, syncs it, verifies both paths and renames it over the database. The directory is then synced. An unsupported clone operation can fall back before publication.
+
+### Full image replacement
+
+Creation, broad changes, the interactive shell and `--sync full` use the complete image writer. The writer stages a private sibling, syncs it, renames it over the target and syncs the directory.
+
 The [writer](../storage/writer.blood) encodes short bulk records directly from the column buffers. The first completed leaf provides an allocation estimate, capped at 8 MiB. Large records use the regular overflow writer. Consecutive integer index entries can share a record layout until the rowid's serial type changes, an edit intervenes or a page fills. The writer still checks the order of every rowid.
 
 [writer.blood](../storage/writer.blood) packs a fresh main file in memory, borrowing rows and sorted index records from the engine. A table page grows its pointer array from the front and its cell data from the back. When a table needs more than one leaf, the writer groups children into parent levels using the largest rowid in each left subtree. Index splits promote one record into the parent and omit it from the children. Large payloads spill into singly linked overflow pages using the thresholds in the [SQLite file format specification](https://sqlite.org/fileformat2.html).
 
 New files use 4,096-byte pages, UTF-8 and schema format 4. Existing files retain their page size and the number of reserved bytes at the end of each page. The writer keeps those bytes zeroed, including the 12-byte reserve used by some Apple SQLite builds. The writer also preserves the [suggested cache size](https://sqlite.org/fileformat2.html#suggested_cache_size) at offset 48. Blood refuses to rewrite data in header bytes 72 through 91 or in page reserves.
 
-Each file replacement increments the 32-bit change counter and writes the same value to the version-valid-for field. Successful schema changes increment the schema cookie. Rolling back restores its earlier value. Ordinary data changes leave the cookie alone.
+Each saved transaction increments the 32-bit change counter and writes the same value to the version-valid-for field. Successful schema changes increment the schema cookie. Rolling back restores its earlier value. Ordinary data changes leave the cookie alone.
 
-Saving repacks the entire file and removes free pages. Physical page numbers, schema rowids and free space can change. The input, working catalog and new image must fit in memory. Batch writes inside an explicit transaction to avoid rebuilding the file after each statement.
+A full rewrite repacks the entire file and removes free pages. Physical page numbers, schema rowids and free space can change. The input, working catalog and new image must fit in memory. Group related writes in a transaction to pay for one commit.
 
 ## Flush policy
 
-The default `--sync full` uses Blood's synced atomic replacement. It writes a private sibling file, requests a flush, renames the file over the target and flushes the parent directory. On macOS the Blood runtime requests `F_FULLFSYNC` with a fallback to `fsync`. SQLite exposes its own [fullfsync setting](https://sqlite.org/pragma.html#pragma_fullfsync). The SQL engines still use different locking, journaling and recovery protocols.
+The default `--sync fsync` requests ordinary POSIX `fsync` for the database or staged file, the journal when used, and directory changes. On macOS this matches the ordinary flush request used with SQLite's [fullfsync option](https://sqlite.org/pragma.html#pragma_fullfsync) off. The protocols and number of calls differ. **A power cut can lose a recent acknowledged commit.**
 
-On macOS, `--sync fsync` opts into ordinary POSIX `fsync` on the staging file and parent directory. This gives up the extra request to flush the device cache. A power failure can lose a commit that has already returned. On Linux the default already uses `fsync`. The [macOS implementation](../engine/sync.blood) uses Blood's standard libc interface for file permissions and sync. A directory flush error can occur **after** replacement. Inspect the database before retrying a failed commit.
+On macOS, `--sync full` requests a hardware cache flush through Blood's synced file replacement, with a fallback to `fsync`. On Linux both modes use ordinary sync requests. The two modes can select different writers. The [sync implementation](../engine/sync.blood) never turns syncing off.
+
+### After an interruption
+
+Stop all writers. Preserve the database and its sidecars together. Blood refuses to open an ordinary database with an existing journal. Never delete or pair a journal by guesswork. After confirming the files belong together, work on a copy of the pair with native SQLite. Opening a writable copy and reading the database lets SQLite [recover a hot journal](https://sqlite.org/lockingv3.html#hot_journals). Run `PRAGMA integrity_check;` and check the application data before deciding whether a commit succeeded. A failure while clearing a journal or syncing a directory can occur after data has reached the database. Retrying blindly can apply a change twice.
+
+An inactive journal can remain after a successful SQLite read. Use the SQLite CLI's `.backup` command to make a **new** standalone database from the verified copy. Check that new file with SQLite before using it with Blood. If identity, integrity or the expected transaction state is uncertain, return to a known-good backup.
+
+The [process exit tests](../tests/journal_recovery.py) let native SQLite recover files after interrupted journal and database writes. The [fault tests](../tests/journal_native.blood.fixture) inject short writes, sync failures and file changes. Neither simulates a physical power cut.
 
 ## Checking interoperability
 
@@ -99,6 +130,9 @@ After building the CLI, run the following from the repository root.
 .local/toolchain/blood --frozen test storage
 .local/toolchain/blood --frozen test engine/image_tests.blood engine/seek_tests.blood engine/overlay_tests.blood
 python3 tests/storage_interop.py
+python3 tests/page_commits.py
+python3 tests/positioned_reads.py
+python3 tests/journal_recovery.py
 ```
 
 Set `BLOOD_SQLITE` to test a different executable. The Python test uses temporary databases and Python's SQLite library as an independent reader and writer. It checks all eight page sizes, full row contents, SQLite's `PRAGMA integrity_check`, page reserves, freelist damage, commit counters, transactions, analyzed files, STRICT and CHECK constraints, read-only access and failure cases. SQLite is a test dependency only.

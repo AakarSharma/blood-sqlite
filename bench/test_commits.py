@@ -3,6 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 import os
+from xml.etree import ElementTree
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 import commit_cases as jobs
 import commits
+import plot
 import run
 
 
@@ -90,18 +92,24 @@ class CommitStatistics(unittest.TestCase):
                 self.assertEqual(batch.actions, dict(auto.actions, commits=1))
         self.assertNotEqual(jobs.plan(31, True)[0], jobs.plan(32, True)[0])
 
-    def test_published_reports_regenerate_their_tables(self):
+    def test_published_commit_results(self):
         root = Path(__file__).with_name("results")
-        for folder in (root, root / "diagnostics"):
-            path = folder / "commits-m4-pro.json"
-            table = path.with_suffix(".md")
-            if not path.exists() and not table.exists():
-                continue
-            with self.subTest(path=path.name):
-                report = commits.read_report(path)
-                self.assertEqual(report["kind"], "disk-commits")
-                commits.verify_report(report)
-                self.assertEqual(commits.markdown(report), table.read_text(encoding="utf-8"))
+        path = root / "commits-m4-pro.json"
+        main = commits.read_report(root / "upstream-m4-pro.json")
+        report = commits.read_report(path)
+        self.assertEqual(report["kind"], "disk-commits")
+        self.assertEqual(len(report["cases"]), 30)
+        self.assertEqual(report["config"]["measurement_pairs"], 40)
+        self.assertEqual(report["config"]["warmup_pairs"], 4)
+        self.assertEqual(report["source"], main["source"])
+        self.assertEqual(report["blood_compiler"], main["blood_compiler"])
+        self.assertEqual(report["engines"], main["sections"][0]["engines"])
+        self.assertEqual(report["scripts"], commits.sources())
+        self.assertEqual(commits.markdown(report), path.with_suffix(".md").read_text(encoding="utf-8"))
+        chart = plot.render(report)
+        self.assertEqual(chart, path.with_suffix(".svg").read_text(encoding="utf-8"))
+        dots = ElementTree.fromstring(chart).findall(".//{http://www.w3.org/2000/svg}circle")
+        self.assertEqual(len(dots), len(report["cases"]))
 
 
 @unittest.skipUnless(shutil.which("sqlite3"), "requires a native SQLite CLI")

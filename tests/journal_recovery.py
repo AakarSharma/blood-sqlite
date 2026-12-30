@@ -26,9 +26,9 @@ INSERT INTO jobs SELECT x,(x*17)%53, (x%9000)+100, printf('entry-%028d',x) FROM 
 CREATE INDEX lane_ix ON jobs(lane);
 COMMIT;
 """
-FIRST = """
+FIRST = f"""
 BEGIN;
-UPDATE jobs SET lane=17, units=5051, note='first-aaaaaaaaaaaaaaaaaaaaaaaaaaaa' WHERE id=1200;
+UPDATE jobs SET lane=17, units=5051, note='first-{'a' * 1100}' WHERE id=1200;
 UPDATE jobs SET units=6222, note='first-bbbbbbbbbbbbbbbbbbbbbbbbbbbb' WHERE id=11770;
 UPDATE jobs SET units=7333, note='first-cccccccccccccccccccccccccccc' WHERE id=29870;
 COMMIT;
@@ -126,6 +126,9 @@ class JournalRecovery(unittest.TestCase):
                 self.assertEqual(self.counter(images[-1]), counter + i)
                 expected.append(audit)
 
+            # A split grows the main file. Recovery must truncate it to the
+            # pre-transaction length when the new pages have reached disk.
+            self.assertGreater(len(images[1]), len(original))
             sizes = {}
             for tx in (1, 2):
                 for stage, exit_code in EXITS.items():
@@ -155,7 +158,9 @@ class JournalRecovery(unittest.TestCase):
                         # Let SQLite see the untouched journal and perform recovery itself.
                         committed = tx if stage == "committed" else tx - 1
                         self.assertEqual(sqlite(path, AUDIT), expected[committed])
-                        self.assertEqual(self.counter(path.read_bytes()), counter + committed)
+                        recovered = path.read_bytes()
+                        self.assertEqual(len(recovered), len(images[committed]))
+                        self.assertEqual(self.counter(recovered), counter + committed)
                         if journal.exists():
                             self.assertNotEqual(journal.read_bytes()[:8], MAGIC)
             self.assertLess(sizes[2], sizes[1])

@@ -147,7 +147,7 @@ def markdown(report):
             "[`PRAGMA fullfsync=ON`](https://sqlite.org/pragma.html#pragma_fullfsync) "
             "via `-cmd`. CLI timings include that startup work. "
             "File-backed Blood commands pass [`--sync full`](../../../docs/file-format.md#flush-policy) "
-            "to request `F_FULLFSYNC` with a fallback to `fsync`."
+            "to request `F_FULLFSYNC` with a fallback to `fsync`. Blood uses full image replacement for commits in this mode."
         )
     elif report["kind"] in ("macos-fsync-file-writes", "macos-fsync-suite"):
         title = "ordinary fsync"
@@ -156,7 +156,7 @@ def markdown(report):
         policy = (
             "SQLite keeps `fullfsync=OFF`. File-backed Blood commands explicitly repeat "
             "the default policy with [`--sync fsync`](../../../docs/file-format.md#flush-policy), requesting "
-            "ordinary `fsync` on the staged file and its parent directory."
+            "ordinary `fsync` for files and directory changes. Eligible Blood edits can use a rollback journal."
         )
     else:
         raise run.BenchmarkError("Unknown file sync comparison")
