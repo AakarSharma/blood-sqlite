@@ -1,0 +1,82 @@
+namespace bloodsql
+
+priv fn rebuild_patches(mut file: Vec<u8>, patch: SparseCommit) {
+    let stride = patch.changes.pages()[0].bytes.len()
+    let prior: u64 = 0
+    for item in patch.changes.pages() {
+        assert item.number > prior && item.bytes.len() == stride
+        prior = item.number
+        if !item.dirty { continue }
+        let at = (item.number - 1) * stride
+        assert at <= file.len()
+        if at == file.len() {
+            file.push_bytes(item.bytes.view_of())
+        } else {
+            for pos in 0..stride { file[at + pos] = item.bytes.view_of()[pos] }
+        }
+    }
+}
+
+priv fn sparse_sequence(source: [u8], sql: str) -> u64 fails { SqlError } {
+    let .Some(batch) = prepare_edits(source, sql)? else { fail error("expected planned edit") }
+    let .Some(session) = sparse_commit(source, batch.db.catalog) else { fail error("expected candidate") }
+    session.budget = 128
+    let file = source.to_vec()
+    let baseline = Database.from_image(source)?
+    let published: u64 = 0
+    for stmt in batch.statements {
+        let expected = baseline.execute(stmt, [])?
+        assert batch.db.execute(stmt, [])?.data == expected.data
+        if !batch.db.dirty || !batch.db.savepoints.is_empty() { continue }
+        let canonical = export_catalog(batch.db.catalog, batch.base)?
+        assert canonical == baseline.to_image()?
+        if !prepare_pages(mut session, source, batch.db.catalog)? { break }
+        rebuild_patches(mut file, session)
+        applied_pages(mut session, mut batch.db.catalog)
+        batch.db.dirty = false
+        baseline.dirty = false
+        let loaded = Database.from_image(file)?
+        assert loaded.catalog.format.change_counter == batch.db.catalog.format.change_counter
+        baseline.catalog.format.change_counter = loaded.catalog.format.change_counter
+        assert loaded.to_image()? == baseline.to_image()?
+        published += 1
+    }
+    published
+}
+
+test "page commits track integer index entries, savepoints and row replacement across transactions" {
+    let source = dense_index_fixture(false)?
+    assert sparse_sequence(source,
+        "UPDATE t SET x=8 WHERE id=0;
+         BEGIN; DELETE FROM t WHERE id=6; SAVEPOINT a; UPDATE t SET x=7 WHERE id=3;
+         ROLLBACK TO a; RELEASE a; INSERT INTO t VALUES(601,9); COMMIT;
+         UPDATE t SET x=42 WHERE id=601;
+         BEGIN; DELETE FROM t WHERE id=601; ROLLBACK;
+         INSERT OR REPLACE INTO t VALUES (601,1);")? == 4
+}
+
+test "page commits keep rowids sorted, signed and exact while expanding leaves" {
+    let rows: Vec<storage.Row> = []
+    for i in 0..1200 {
+        rows.push(storage.Row { rowid: i.to_i64(), values: [.Null,.Text("message-$i")] })
+    }
+    for stride in [512u64, 1024, 4096, 8192, 16384, 32768, 65536] {
+        let writer = storage.Writer.new(storage.Format { page_size: stride, reserved: 12, change_counter: 4294967294 })?
+        writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY, x TEXT)", rows })?
+        let source = writer.finish(7, 19)?
+        assert sparse_sequence(source, "UPDATE t SET x='bigger and wider than it used to be' WHERE id=10;
+            DELETE FROM t WHERE id=120; INSERT INTO t VALUES (-100,'abc');
+            UPDATE t SET x='☕' WHERE id=10; INSERT INTO t VALUES (9223372036854775807,'max');")? == 5
+    }
+}
+
+test "page commits decline changes needing overflow, incompatible keys and root splits" {
+    let source = dense_index_fixture(false)?
+    assert sparse_sequence(source, "UPDATE t SET x=4 WHERE id=0; UPDATE t SET x='mixed' WHERE id=0")? == 1
+    let db = Database.new()
+    db.catalog.format.page_size = 512
+    let _ = batch(mut db, "CREATE TABLE p(id INTEGER PRIMARY KEY, x); INSERT INTO p VALUES (1,'a')")?
+    let small = db.to_image()?
+    assert sparse_sequence(small, "UPDATE p SET x=zeroblob(1024) WHERE id=1")? == 0
+    assert sparse_sequence(small, "INSERT INTO p VALUES (2,zeroblob(300)),(3,zeroblob(300))")? == 0
+}

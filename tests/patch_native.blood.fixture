@@ -1,0 +1,159 @@
+namespace bloodsql
+
+priv const PATCH_TARGET: str = "/patch/live.db"
+
+priv fn test_page(number: u64, byte: u8, dirty: bool = true) -> storage.PagePatch {
+    let bytes = std.bytes.Bytes.zeroed(512)
+    bytes.set(0, byte)
+    bytes.set(511, byte)
+    storage.PagePatch { number, bytes: move bytes, dirty }
+}
+
+test "page publisher replaces only dirty pages and appends without gaps" {
+    provide { std.sys.MemFs, std.os.Libc } {
+        std.sys.Fs.make_dir_all("/patch")?
+        let original = Vec.filled<u8>(1024, 17)
+        std.sys.Fs.write(PATCH_TARGET, original)?
+        let pages = [test_page(4, 4), test_page(1, 1), test_page(2, 2, false), test_page(3, 3)]
+        let before = std.sys.Fs.lstat(PATCH_TARGET)?
+        assert publish_pages(PATCH_TARGET, before, 512, pages)?
+        let bytes = std.sys.Fs.read(PATCH_TARGET)?
+        assert bytes.len() == 2048
+        for i in 0..bytes.len() {
+            let wanted: u8 = if i / 512 == 1 { 17 }
+                else if i % 512 == 0 || i % 512 == 511 { (i / 512 + 1).to_u8() }
+                else { 0 }
+            assert bytes[i] == wanted
+        }
+        assert std.sys.Fs.list("/patch")?.len() == 1
+    }
+}
+
+@derive(Copy)
+priv enum PatchFault { Open, Short, Stalled, FileSync, Close, Rename, DirSync, Replace, Sidecar }
+
+priv layer PatchFailure(target: str, fault: PatchFault): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if how is .WriteOnlyNoFollow && fault is .Open { fail std.sys.io_of(std.os.EIO, target) }
+        std.sys.Fs.open(path, how)?
+    }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        if fault is .Stalled && at != 0 { return 0 }
+        if fault is .Replace { std.sys.Fs.write(target, b"replacement")? }
+        if fault is .Sidecar { std.sys.Fs.write("$target-wal", b"late sidecar")? }
+        let n = if fault is .Short | .Stalled { std.num.min(bytes.len(), 47) } else { bytes.len() }
+        std.sys.Fs.write_at(fd, at, bytes[..n])?
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        if fault is .FileSync { fail std.sys.io_of(std.os.EIO, target) }
+        std.sys.Fs.sync(fd, how)?
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        std.sys.Fs.close(move fd)?
+        if fault is .Close { fail std.sys.io_of(std.os.EIO, target) }
+    }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if fault is .Rename { fail std.sys.io_of(std.os.EIO, target) }
+        std.sys.Fs.rename_os(from, to)?
+    }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        if fault is .DirSync { fail std.sys.io_of(std.os.EIO, target) }
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    ..
+}
+
+priv fn check_patch_failure(target: str, fault: PatchFault)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, SqlError } {
+    let original = Vec.filled<u8>(512, 42)
+    std.sys.Fs.write(target, original)?
+    if fault is .Short {
+        let source = std.sys.Fs.open(target, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move source)
+        if std.sys.Fs.native_fd(source).is_some() {
+            std.os.fchmod(source.borrow().raw_fd(), 0o640) catch {
+                std.os.Errno { code } => fail std.sys.io_of(code, target),
+            }
+        }
+    }
+    let before = std.sys.Fs.lstat(target)?
+    let pages = [test_page(1, 7)]
+    let success = try {
+        provide { PosixFlush(before.mode.to_u32()), PatchFailure(target, fault) } {
+            assert publish_staged_pages(target, before, 512, pages)?
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        _ => ?,
+    }
+    assert success == (fault is .Short)
+    if fault is .Sidecar { std.sys.Fs.remove("$target-wal")? }
+    let contents = std.sys.Fs.read(target)?
+    if fault is .Replace { assert contents == b"replacement" }
+    else if fault is .Short | .DirSync {
+        assert contents == pages[0].bytes.view_of()
+        let after = std.sys.Fs.lstat(target)?
+        assert after.file_id() != before.file_id() && after.mode == before.mode
+    } else { assert contents == original }
+}
+
+test "page publisher fails closed until rename and never unwinds a completed rename" {
+    provide { std.sys.MemFs, std.os.Libc } {
+        std.sys.Fs.make_dir_all("/patch")?
+        for fault in [PatchFault.Open, .Short, .Stalled, .FileSync, .Close, .Rename, .DirSync, .Replace, .Sidecar] {
+            check_patch_failure(PATCH_TARGET, fault)?
+            assert std.sys.Fs.list("/patch")?.len() == 1
+        }
+    }
+}
+
+test "page publisher uses native clones when supported" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("pages")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp)
+        let target = "$dir/live.db"
+        let original = Vec.filled<u8>(512, 42)
+        std.sys.Fs.write(target, original)?
+        let source = std.sys.Fs.open(target, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move source)
+        let probe = "$dir/probe.db"
+        let supported = std.os.clone_file_fd_to_path(source, probe)?
+        if supported {
+            std.sys.Fs.remove(probe)?
+            for fault in [PatchFault.Open, .Short, .Stalled, .FileSync, .Close, .Rename, .DirSync] {
+                check_patch_failure(target, fault)?
+            }
+        } else {
+            let before = std.sys.Fs.lstat(target)?
+            assert !publish_pages(target, before, 512, [test_page(1, 17)])?
+            assert std.sys.Fs.read(target)? == original
+        }
+        assert std.sys.Fs.list(dir)?.len() == 1
+    }
+}
+
+test "page publisher refuses incomplete extents, duplicate writes and stale snapshots" {
+    provide { std.sys.MemFs, std.os.Libc } {
+        std.sys.Fs.make_dir_all("/patch")?
+        let original = Vec.filled<u8>(512, 7)
+        std.sys.Fs.write(PATCH_TARGET, original)?
+        let before = std.sys.Fs.lstat(PATCH_TARGET)?
+        let partial = storage.PagePatch { number: 1, bytes: std.bytes.Bytes.zeroed(511) }
+        let invalid: Vec<Vec<storage.PagePatch>> = [
+            [test_page(0, 2)], [test_page(1, 1, false)], [test_page(2, 2)],
+            [test_page(1, 1), test_page(1, 2)], [test_page(1, 1), test_page(3, 3)], [move partial],
+        ]
+        for entries in invalid {
+            let result: Option<bool> = try publish_pages(PATCH_TARGET, before, 512, entries)
+            assert result.is_none()
+        }
+        assert std.sys.Fs.read(PATCH_TARGET)? == original
+        std.sys.Fs.write(PATCH_TARGET, b"replacement")?
+        let stale: Option<bool> = try publish_pages(PATCH_TARGET, before, 512, [test_page(1, 5)])
+        assert stale.is_none()
+        assert std.sys.Fs.read(PATCH_TARGET)? == b"replacement"
+        assert std.sys.Fs.list("/patch")?.len() == 1
+    }
+}

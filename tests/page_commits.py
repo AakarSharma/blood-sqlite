@@ -1,0 +1,130 @@
+"""Compare small, successive commits to large native SQLite databases."""
+
+from contextlib import closing
+from itertools import zip_longest
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = os.environ.get("BLOOD_SQLITE", str(ROOT / "build" / "blood-sqlite"))
+MIN_ID, MAX_ID = -(2**63), 2**63 - 1
+
+
+def create_fixture(path, page_size, indexed):
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(f"""
+            PRAGMA page_size={page_size};
+            PRAGMA auto_vacuum=NONE;
+            PRAGMA user_version=73;
+            CREATE TABLE jobs(id INTEGER PRIMARY KEY, lane INTEGER, units INTEGER, note TEXT);
+        """)
+        keys = [MIN_ID, *range(-32768, 32768, 2), MAX_ID]
+        rows = ((k, k % 53 - 26, k % 8000, f"☕{k % 9999}-" + "x" * (34 + k % 9)) for k in keys)
+        db.executemany("INSERT INTO jobs VALUES(?,?,?,?)", rows)
+        if indexed:
+            db.execute("CREATE INDEX by_lane ON jobs(lane)")
+        db.commit()
+
+
+class PageCommits(unittest.TestCase):
+    def counter(self, path):
+        with path.open("rb") as file:
+            header = file.read(100)
+        self.assertEqual(len(header), 100)
+        self.assertEqual(header[24:28], header[92:96])
+        return int.from_bytes(header[24:28], "big")
+
+    def compare(self, sql, commits, *, page_size=4096, indexed=True, flags=(), duplicate=False):
+        with TemporaryDirectory() as directory:
+            reference = Path(directory) / "sqlite.db"
+            candidate = Path(directory) / "blood.db"
+            create_fixture(reference, page_size, indexed)
+            self.assertGreater(reference.stat().st_size, 1536 * 1024)
+            shutil.copyfile(reference, candidate)
+            expected_counter = self.counter(reference) + commits
+
+            with closing(sqlite3.connect(reference)) as db:
+                if duplicate:
+                    with self.assertRaisesRegex(sqlite3.IntegrityError, "UNIQUE"):
+                        db.executescript(sql)
+                else:
+                    db.executescript(sql)
+            result = subprocess.run(
+                [CLI, *flags, str(candidate)], input=sql.encode(), capture_output=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, int(duplicate), result.stderr)
+            if duplicate:
+                self.assertIn(b"unique", result.stderr.lower())
+            else:
+                self.assertEqual(result.stderr, b"")
+            self.assertEqual(result.stdout, b"")
+            for path in (reference, candidate):
+                self.assertEqual(self.counter(path), expected_counter)
+            with closing(sqlite3.connect(reference)) as ref, closing(sqlite3.connect(candidate)) as got:
+                self.assertEqual(got.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                self.assertEqual(got.execute("PRAGMA page_size").fetchone(), (page_size,))
+                self.assertEqual(got.execute("PRAGMA user_version").fetchone(), (73,))
+                self.assertEqual(got.execute("PRAGMA schema_version").fetchone(),
+                                 ref.execute("PRAGMA schema_version").fetchone())
+                schema = "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name"
+                self.assertEqual(got.execute(schema).fetchall(), ref.execute(schema).fetchall())
+                rows = "SELECT id, lane, units, note, typeof(lane), typeof(units) FROM jobs ORDER BY id"
+                for expected, actual in zip_longest(ref.execute(rows), got.execute(rows)):
+                    self.assertEqual(actual, expected)
+
+    def test_chained_edits_across_page_sizes(self):
+        for size in (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536):
+            with self.subTest(page_size=size):
+                self.compare(f"""
+                    UPDATE jobs SET units=units+1 WHERE id={MIN_ID};
+                    INSERT INTO jobs VALUES (1,42,127,'{"x" * (size // 4)}');
+                    UPDATE jobs SET lane={MIN_ID}, note='O''Brien 🍵' WHERE id=1;
+                    BEGIN;
+                    DELETE FROM jobs WHERE id=0;
+                    UPDATE jobs SET lane={MAX_ID}, note='final' WHERE id={MAX_ID};
+                    COMMIT;
+                    INSERT INTO jobs VALUES (0,-3,42000,'replaced');
+                """, 5, page_size=size)
+
+    def test_savepoint_then_late_failure_keeps_previous_commits(self):
+        self.compare("""
+            BEGIN;
+            UPDATE jobs SET note='durable' WHERE id=-2;
+            SAVEPOINT s;
+            DELETE FROM jobs WHERE id=-2;
+            UPDATE jobs SET lane=4 WHERE id=2;
+            ROLLBACK TO s;
+            RELEASE s;
+            COMMIT;
+            UPDATE jobs SET units=units+17 WHERE id=2;
+            BEGIN;
+            UPDATE jobs SET note='discard' WHERE id=-2;
+            DELETE FROM jobs WHERE id=2;
+            INSERT INTO jobs VALUES (4,2,1,'duplicate');
+            COMMIT;
+        """, 2, duplicate=True)
+
+    def test_overflow_after_a_small_commit_then_more_edits(self):
+        for flags in ((), ("--sync", "full")):
+            with self.subTest(flags=flags):
+                self.compare(f"""
+                    UPDATE jobs SET units=units+1 WHERE id=84;
+                    INSERT INTO jobs VALUES (85,4,12,'{"q" * 1024}');
+                    UPDATE jobs SET note='{"東京" * 1600}' WHERE id=86;
+                    BEGIN;
+                    DELETE FROM jobs WHERE id=88;
+                    UPDATE jobs SET units=units+3 WHERE id=84;
+                    UPDATE jobs SET units=units+5 WHERE id=85;
+                    UPDATE jobs SET lane=-1000 WHERE id=86;
+                    COMMIT;
+                """, 4, indexed=False, flags=flags)
+
+
+if __name__ == "__main__":
+    unittest.main()

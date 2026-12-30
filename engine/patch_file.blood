@@ -1,0 +1,152 @@
+namespace bloodsql
+
+priv fn patch_extent(bytes: u64, stride: u64, pages: [storage.PagePatch]) -> u64 fails { SqlError } {
+    if stride < 512 || stride > 65536 || stride & (stride - 1) != 0 || bytes == 0 ||
+        bytes > MAX_FILE_BYTES || bytes % stride != 0 {
+        fail error("invalid SQLite patch geometry")
+    }
+    let original = bytes / stride
+    let maximum = original
+    let added: u64 = 0
+    let header = false
+    let seen = Set.new<u64>()
+    for page in pages {
+        let id = page.number
+        if id == 0 || id > MAX_FILE_BYTES / stride || page.bytes.len() != stride || !seen.insert(id) {
+            fail error("invalid SQLite page patch")
+        }
+        if !page.dirty { continue }
+        if id == 1 { header = true }
+        if id > original {
+            added += 1
+            maximum = std.num.max(maximum, id)
+        }
+    }
+    if !header || maximum != original + added { fail error("incomplete SQLite page patch") }
+    maximum * stride
+}
+
+priv fn patch_name(path: std.path.OsPath) -> str fails { std.sys.IoError } {
+    path.to_str() catch {
+        std.Malformed { .. } => fail std.sys.IoError { kind: .Invalid, path: path.display_safe() },
+    }
+}
+
+// AtomicFile chooses an exclusive sibling, owns its descriptor and cleans it
+// up on failure. Use the checked source descriptor to create that sibling.
+priv layer CloneStage(target: str, expected: std.sys.Stat): std.sys.Fs needs { std.sys.Fs, std.os.Libc } {
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        let name = patch_name(path)?
+        if how != .CreateNew { fail std.sys.IoError { kind: .Invalid, path: name } }
+        let source = std.sys.Fs.open(target, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move source)
+        if std.sys.Fs.stat_fd(source)? != expected { fail std.sys.io_of(std.os.EIO, target) }
+        let native = std.sys.Fs.native_fd(source).is_some()
+        if native {
+            // A clone inherits its mode before the temporary descriptor can be opened.
+            if !(std.os.target() is .MacOs) || expected.mode & 0o7000 != 0 || expected.mode & 0o200 == 0 {
+                fail std.sys.io_of(std.os.ENOTSUP, name)
+            }
+            let cloned = std.os.clone_file_fd_to_path(source, name) catch {
+                std.os.Errno { code } => fail std.sys.io_of(code, name),
+            }
+            if !cloned { fail std.sys.io_of(std.os.ENOTSUP, name) }
+        } else {
+            let _ = std.sys.Fs.copy_file_with(target, name, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        }
+        errdefer { let _ = try std.sys.Fs.remove_os(path) }
+        let staged = std.sys.Fs.lstat(name)?
+        if staged.kind != .File || staged.nlink != 1 || staged.len != expected.len ||
+            staged.file_id().is_none() || staged.file_id() == expected.file_id() {
+            fail std.sys.IoError { kind: .Invalid, path: name }
+        }
+        let fd = std.sys.Fs.open(name, .WriteOnlyNoFollow)?
+        errdefer { std.sys.Fs.close_quiet(move fd) }
+        if std.sys.Fs.stat_fd(fd)? != staged || std.sys.Fs.stat_fd(source)? != expected ||
+            std.sys.Fs.native_fd(fd).is_some() != native {
+            fail std.sys.IoError { kind: .Invalid, path: name }
+        }
+        if native && staged.mode.to_u32() & 0o777 != mode {
+            std.os.fchmod(fd.borrow().raw_fd(), mode) catch {
+                std.os.Errno { code } => fail std.sys.io_of(code, name),
+            }
+        }
+        move fd
+    }
+    ..
+}
+
+// AtomicFile exposes its staging descriptor to the provider of write_all.
+priv layer PageOffset(start: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        let pos: u64 = 0
+        while pos < bytes.len() {
+            let wrote = std.sys.Fs.write_at(fd, start + pos, bytes[pos..])?
+            if wrote == 0 || wrote > bytes.len() - pos { fail std.sys.io_of(std.os.EIO, "") }
+            pos += wrote
+        }
+    }
+    ..
+}
+
+priv layer PatchCommit(target: str, expected: std.sys.Stat, staged: std.sys.Stat, extent: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        let now = std.sys.Fs.stat_fd(fd)?
+        if now != staged || now.nlink != 1 || now.len != extent {
+            fail std.sys.io_of(std.os.EIO, target)
+        }
+        std.sys.Fs.sync(fd, how)?
+    }
+
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        let now = std.sys.Fs.lstat(patch_name(from)?)?
+        let current = inspect_file(target) catch {
+            SqlError { .. } => fail std.sys.io_of(std.os.EIO, target),
+            _ => ?,
+        }
+        if current != .Some(expected) || now.kind != .File || now.nlink != 1 ||
+            now.file_id() != staged.file_id() || now.len != extent || now.modified != staged.modified ||
+            now.mode & 0o777 != expected.mode & 0o777 {
+            fail std.sys.io_of(std.os.EIO, target)
+        }
+        std.sys.Fs.rename_os(from, to)?
+    }
+    ..
+}
+
+priv fn patch_staged(file: std.sys.AtomicFile, stride: u64, pages: [storage.PagePatch]) -> std.sys.Stat
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    for page in pages {
+        if page.dirty {
+            provide { PageOffset((page.number - 1) * stride) } { file.write_all(page.bytes.view_of())? }
+        }
+    }
+    std.sys.Fs.lstat(patch_name(file.temp_path())?)?
+}
+
+priv fn publish_pages(path: str, expected: std.sys.Stat, stride: u64, pages: [storage.PagePatch]) -> bool
+    needs { std.sys.Fs, std.os.Libc } fails { SqlError, std.sys.IoError } {
+    provide { PosixFlush(expected.mode.to_u32()) } {
+        publish_staged_pages(path, expected, stride, pages)?
+    }
+}
+
+priv fn publish_staged_pages(path: str, expected: std.sys.Stat, stride: u64, pages: [storage.PagePatch]) -> bool
+    needs { std.sys.Fs, std.os.Libc } fails { SqlError, std.sys.IoError } {
+    let extent = patch_extent(expected.len, stride, pages)?
+    if inspect_file(path)? != .Some(expected) { fail error("database changed before patch") }
+    let file = provide { CloneStage(path, expected) } {
+        std.sys.AtomicFile.create(path, 0o600) catch {
+            std.sys.IoError { kind: .Other { code }, .. } if code == std.os.ENOTSUP => return false,
+            _ => ?,
+        }
+    }
+    let staged = patch_staged(file, stride, pages) catch {
+        e => {
+            file.abort()
+            fail move e
+        },
+    }
+    provide { PatchCommit(path, expected, staged, extent) } { file.commit_durable(.Stable)? }
+    true
+}
