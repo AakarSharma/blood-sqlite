@@ -10,7 +10,7 @@ Build `build/blood-sqlite` and make `sqlite3` available on `PATH`. The runner us
 python3 bench/run.py --json benchmark.json > benchmark.md
 ```
 
-The default run records six measured pairs after two warm-up pairs per case. Use `--quick` for 128 and 1,024 events with four measured pairs and one warm-up pair. `--rows`, `--runs`, `--warmups` and `--timeout` override their respective defaults. Use `--candidate` or `--reference` to select another executable. Use `--cli-only` to skip the C adapter or `--sqlite-timer` to supply an adapter built against a specific SQLite library.
+The default run records six measured pairs after two warm-up pairs per case. Use `--quick` for 128 and 1,024 events with four measured pairs and one warm-up pair. `--rows`, `--runs`, `--warmups` and `--timeout` override their respective defaults. Use `--candidate` or `--reference` to select another executable. Use `--cli-only` to skip the C adapter or `--sqlite-timer` to supply an adapter built against a specific SQLite library. Pass `--blood-compiler` with the compiler that built the candidate to record its version and build revision.
 
 The Markdown table goes to stdout and progress goes to stderr. `--json` writes the raw data to a new file after all checks and measured runs pass. The runner generates temporary databases and fixtures locally and removes them on exit.
 
@@ -29,7 +29,9 @@ The Markdown table goes to stdout and progress goes to stderr. `--json` writes t
 | File bulk create | Create a database file with the same tables, rows and index in one transaction. | CLI |
 | Bulk append | Add 256 rows to an existing indexed table in one transaction. | Both |
 | Small commits | Run four transactions with one update, delete and insert in each. | Both |
-| Update and delete rollback | Update and delete disjoint ranges, read summary totals, roll back and read the totals again. | Both |
+| Indexed update commit | Change the secondary index key for up to 256 rows in the middle of the primary key range and commit once. | Both |
+| Range delete commit | Delete up to 256 rows from the same primary key range and commit once. | Both |
+| Update and delete rollback | Update and delete disjoint ranges, check the affected rows, roll back and check them again. | Both |
 | Key hits and misses | Run 200 primary key hits interleaved with 200 misses. | Both |
 | Secondary index | Run 32 equality lookups against a secondary index and return values from the table. | Both |
 | Primary key ranges | Run 24 ordered ranges of up to 128 rows each. | Both |
@@ -45,11 +47,22 @@ The workload data uses deterministic integer and text values with 32 teams and 1
 
 ## Correctness and reporting
 
-SQLite runs each case before timing to establish the expected stdout bytes. The steady-state reference adapter also checks its result against the ordinary SQLite CLI. The runner compares each candidate preflight, warm-up and measured result using the same expected output. File writes are reopened by both engines during candidate validation, with full ordered table state and SQLite `PRAGMA integrity_check` checked outside the clock. The runner hashes read fixtures after execution to detect changes. In-memory write preflights verify full ordered state. Measured in-memory writes include summary queries for a lightweight state check.
+SQLite runs each case before timing to establish the expected stdout bytes. The steady-state reference adapter also checks its result against the ordinary SQLite CLI. The runner compares each candidate preflight, warm-up and measured result using the same expected output. File writes are reopened by both engines during candidate validation, with full ordered table state and SQLite `PRAGMA integrity_check` checked outside the clock. The runner hashes read fixtures after execution to detect changes. In-memory write preflights verify full ordered state. Measured steady-state writes use small indexed probes against the changed rows. The separate memory bulk-load case includes a summary query over the newly loaded table.
 
 The runner alternates engine order within each case and flips the starting engine across adjacent cases. The table shows the median elapsed milliseconds and median absolute deviation, with warm-up samples excluded. The ratio divides the SQLite median by the Blood median, so values above 1 favor Blood. Compare timings within the same scope. A ratio close to 1 and a large spread warrant reading the raw samples before drawing a conclusion.
 
-Use the raw JSON with the Markdown table when reporting results. JSON records all pairs in order, both engines' elapsed nanoseconds, medians, deviations, minima and maxima, executable hashes, SQLite build information, fixture settings, and digests for the SQL and checked output. It records system and architecture details without machine names, executable paths or usernames. The fixture's journal mode and synchronous settings describe the SQLite file baseline. Blood uses a whole-file write and rename on commit, so report persistence performance alongside the commit semantics for each engine.
+Use the raw JSON with the Markdown table when reporting results. JSON records all pairs in order, both engines' elapsed nanoseconds, medians, deviations, minima and maxima, executable hashes, SQLite build information, fixture settings, and digests for the SQL and checked output. It records the Git revision, worktree status and available compiler information without machine names, executable paths or usernames. The fixture's journal mode and synchronous settings describe the SQLite file baseline. Blood uses a whole-file write and rename on commit, so report persistence performance alongside the commit semantics for each engine.
+
+## Verify a report
+
+```sh
+python3 bench/verify.py benchmark.json
+python3 bench/verify.py benchmark.json --live
+```
+
+The verifier checks format v2 reports against the workload generator in this checkout. It checks the payload checksum, workload SQL digests, case and operation counts, pair order, duration samples, timing summaries and median ratios. `--live` recreates the databases and replays the SQL with native SQLite to verify recorded stdout and ordered database state. Live verification can use `--reference` to select a SQLite executable. Add `--exact-fixtures` to check fixture bytes and file settings with the original SQLite build. The verifier takes no new benchmark timings.
+
+Pass `--sha256` with the full file digest from a trusted copy to check the report byte for byte. The embedded checksum catches changes to the payload and the live replay checks recorded SQLite results. Historical elapsed times come from the report's raw samples.
 
 ## Validate the harness
 

@@ -28,6 +28,7 @@ class Case:
     script: bytes
     actions: Dict[str, int]
     writes: bool = False
+    steady_probe: bytes = b""
 
 
 def sql(statements: Iterable[str]) -> bytes:
@@ -236,6 +237,9 @@ def fixture_write_cases(rows: int) -> Iterator[Case]:
         sql(["BEGIN;", *insert_events(rows + 1, rows + appended_rows), "COMMIT;"]),
         {"events_inserted": appended_rows, "commits": 1},
         writes=True,
+        steady_probe=sql(
+            [f"SELECT COUNT(*), SUM(score) FROM events WHERE id > {rows};"]
+        ),
     )
 
     commits = 4
@@ -262,9 +266,52 @@ def fixture_write_cases(rows: int) -> Iterator[Case]:
             "commits": commits,
         },
         writes=True,
+        steady_probe=sql(
+            [
+                f"SELECT id, score FROM events WHERE id <= {commits} ORDER BY id;",
+                f"SELECT id, score FROM events WHERE id >= {rows - commits + 1} ORDER BY id;",
+            ]
+        ),
+    )
+
+    affected_rows = min(256, rows // 8)
+    first_id = (rows - affected_rows) // 2 + 1
+    last_id = first_id + affected_rows - 1
+    row_range = f"id >= {first_id} AND id <= {last_id}"
+    yield Case(
+        "Indexed update commit",
+        rows,
+        "fixture",
+        sql(
+            [
+                "BEGIN;",
+                f"UPDATE events SET bucket = {BUCKET_COUNT} WHERE {row_range};",
+                "COMMIT;",
+            ]
+        ),
+        {"events_updated": affected_rows, "commits": 1},
+        writes=True,
+        steady_probe=sql(
+            [f"SELECT COUNT(*) FROM events WHERE bucket = {BUCKET_COUNT};"]
+        ),
+    )
+    yield Case(
+        "Range delete commit",
+        rows,
+        "fixture",
+        sql(["BEGIN;", f"DELETE FROM events WHERE {row_range};", "COMMIT;"]),
+        {"events_deleted": affected_rows, "commits": 1},
+        writes=True,
+        steady_probe=sql([f"SELECT COUNT(*) FROM events WHERE {row_range};"]),
     )
 
     rollback_rows = min(32, rows // 8)
+    updated_probe = (
+        f"SELECT COUNT(*), SUM(score) FROM events WHERE id <= {rollback_rows};"
+    )
+    deleted_probe = (
+        f"SELECT COUNT(*) FROM events WHERE id >= {rows - rollback_rows + 1};"
+    )
     yield Case(
         "Update and delete rollback",
         rows,
@@ -274,9 +321,11 @@ def fixture_write_cases(rows: int) -> Iterator[Case]:
                 "BEGIN;",
                 f"UPDATE events SET score = 20_011 WHERE id <= {rollback_rows};",
                 f"DELETE FROM events WHERE id >= {rows - rollback_rows + 1};",
-                SUMMARY_SQL,
+                updated_probe,
+                deleted_probe,
                 "ROLLBACK;",
-                SUMMARY_SQL,
+                updated_probe,
+                deleted_probe,
             ]
         ),
         {
@@ -313,5 +362,5 @@ def make_steady_cases(fixtures: Dict[int, bytes]) -> Iterator[Case]:
             yield replace(case, database="preloaded")
         for case in fixture_write_cases(rows):
             yield replace(
-                case, database="preloaded", script=case.script + sql([SUMMARY_SQL])
+                case, database="preloaded", script=case.script + case.steady_probe
             )

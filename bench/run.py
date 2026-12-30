@@ -32,7 +32,10 @@ from workloads import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TIMER_SOURCE = Path(__file__).resolve().with_name("sqlite_timer.c")
-SQLITE_ID_SQL = b"SELECT sqlite_version(), sqlite_source_id();\n"
+REPORT_VERSION = 2
+SQLITE_ID_SQL = (
+    b"SELECT sqlite_version(), sqlite_source_id();\nPRAGMA compile_options;\n"
+)
 INTEGRITY_OK = b"ok\n"
 INTEGRITY_SQL = b"PRAGMA integrity_check;\n"
 MEMORY_AUDIT_MARKER = b"benchmark-state-begin\n"
@@ -64,6 +67,7 @@ class Fixture:
     path: Path
     sha256: str
     pragmas: dict
+    state: dict
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,83 @@ def file_hash(path: Path) -> str:
 
 def describe_bytes(data: bytes) -> dict:
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def describe_output(data: bytes) -> dict:
+    return {**describe_bytes(data), "lines": data.count(b"\n")}
+
+
+def describe_sql(data: bytes) -> dict:
+    return {**describe_bytes(data), "statements": data.count(b"\n")}
+
+
+def payload_sha256(report: dict) -> str:
+    payload = {
+        name: value for name, value in report.items() if name != "payload_sha256"
+    }
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def command_output(command, timeout: float) -> bytes:
+    try:
+        result = subprocess.run(
+            command, capture_output=True, timeout=timeout, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return b""
+    return result.stdout if result.returncode == 0 else b""
+
+
+def source_identity(timeout: float) -> dict:
+    git = shutil.which("git")
+    revision = None
+    dirty = None
+    if git is not None:
+        base = [git, "-C", str(REPO_ROOT)]
+        head = command_output([*base, "rev-parse", "HEAD"], timeout).strip()
+        if re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", head):
+            revision = head.decode("ascii")
+            status = command_output(
+                [*base, "status", "--porcelain=v1", "--untracked-files=normal"], timeout
+            )
+            dirty = bool(status)
+    return {"git_revision": revision, "working_tree_dirty": dirty}
+
+
+def blood_toolchain(compiler: str, timeout: float) -> dict:
+    output = command_output([str(executable(compiler)), "--version"], timeout)
+    match = re.match(
+        rb"blood ([0-9]+(?:\.[0-9]+)+)(?: \(#([0-9a-f]+), store vintage #([0-9a-f]+)\))?",
+        output,
+    )
+    if match is None:
+        raise BenchmarkError(
+            "Could not identify the compiler supplied with --blood-compiler"
+        )
+    version, revision, store = match.groups()
+    return {
+        "version": version.decode("ascii"),
+        "revision": revision.decode("ascii") if revision else None,
+        "store_revision": store.decode("ascii") if store else None,
+    }
+
+
+def c_toolchain(compiler: str, timeout: float) -> dict:
+    output = command_output([compiler, "--version"], timeout)
+    match = re.match(rb"(Apple clang|clang) version ([0-9]+(?:\.[0-9]+)+)", output)
+    if match is not None:
+        name, version = match.groups()
+        return {"name": name.decode("ascii"), "version": version.decode("ascii")}
+    version = command_output([compiler, "-dumpversion"], timeout).strip()
+    return {
+        "name": "cc",
+        "version": version.decode("ascii")
+        if re.fullmatch(rb"[0-9]+(?:\.[0-9]+)*", version)
+        else None,
+    }
 
 
 def invoke(
@@ -207,7 +288,7 @@ def prepare_fixtures(
             timeout,
             f"SQLite fixture creation ({rows} rows)",
         )
-        sqlite_state(
+        state = sqlite_state(
             reference, database, timeout, f"SQLite fixture validation ({rows} rows)"
         )
         pragma_output = invoke(
@@ -232,6 +313,7 @@ def prepare_fixtures(
                 "synchronous": int(synchronous),
                 "page_size": int(page_size),
             },
+            describe_output(state),
         )
     return fixtures
 
@@ -377,15 +459,14 @@ def time_case(case, expected, engines, inputs, options, case_index) -> dict:
         )
         for engine in engines
     }
-    stdout = {**describe_bytes(expected.stdout), "lines": expected.stdout.count(b"\n")}
     return {
         "name": case.name,
         "rows": case.rows,
         "database": case.database,
         "actions": case.actions,
-        "sql": describe_bytes(case.script),
-        "expected_stdout": stdout,
-        "expected_write_state": describe_bytes(expected.state)
+        "sql": describe_sql(case.script),
+        "expected_stdout": describe_output(expected.stdout),
+        "expected_write_state": describe_output(expected.state)
         if expected.state is not None
         else None,
         "pairs": pairs,
@@ -417,24 +498,32 @@ def engine_identity(
             f"{engine.label} build information",
             setup=setup,
         ).stdout
+        first_line, _, compile_options = output.partition(b"\n")
         fields = re.fullmatch(
-            rb"([0-9]+(?:\.[0-9]+){1,3})\|(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [0-9a-z]{20,})\n",
-            output,
+            rb"([0-9]+(?:\.[0-9]+){1,3})\|(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [0-9a-z]{20,})",
+            first_line,
         )
         if fields is None:
             raise BenchmarkError(
                 f"Unexpected SQLite build information from {engine.label}"
             )
         version, source_id = fields.groups()
+        compiler = re.search(rb"^COMPILER=([a-zA-Z0-9_.+-]+)$", compile_options, re.M)
         identity.update(
-            version=version.decode("ascii"), source_id=source_id.decode("ascii")
+            version=version.decode("ascii"),
+            source_id=source_id.decode("ascii"),
+            sqlite_compiler=compiler.group(1).decode("ascii") if compiler else None,
         )
     return identity
 
 
-def sqlite_timer(options, root: Path) -> Path:
+def sqlite_timer(options, root: Path):
     if options.sqlite_timer is not None:
-        return executable(options.sqlite_timer)
+        return executable(options.sqlite_timer), {
+            "built_by_runner": False,
+            "compiler": None,
+            "source_sha256": None,
+        }
 
     compiler = shutil.which("cc")
     if compiler is None:
@@ -464,11 +553,15 @@ def sqlite_timer(options, root: Path) -> Path:
         raise BenchmarkError(
             f"Could not build the SQLite timer. Use --sqlite-timer or --cli-only if development headers are unavailable.\n{detail}"
         )
-    return output
+    return output, {
+        "built_by_runner": True,
+        "compiler": c_toolchain(compiler, options.timeout),
+        "source_sha256": file_hash(TIMER_SOURCE),
+    }
 
 
 def steady_section(options, candidate, root, scripts) -> Section:
-    timer = sqlite_timer(options, root)
+    timer, timer_build = sqlite_timer(options, root)
     reference_engine = Engine("sqlite-timer-reference", timer)
     candidate_engine = Engine(
         "sqlite-timer-control" if options.self_test else candidate.label,
@@ -492,6 +585,7 @@ def steady_section(options, candidate, root, scripts) -> Section:
             setup=empty_setup,
         ),
     ]
+    identities[0]["adapter_build"] = timer_build
     return Section(
         "steady-state",
         (reference_engine, candidate_engine),
@@ -503,6 +597,12 @@ def steady_section(options, candidate, root, scripts) -> Section:
 def run_suite(options, engines) -> dict:
     reference, candidate = engines
     timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    source = source_identity(options.timeout)
+    toolchain = (
+        blood_toolchain(options.blood_compiler, options.timeout)
+        if options.blood_compiler
+        else None
+    )
     scripts = {rows: create_database(rows) for rows in options.rows}
     with TemporaryDirectory(prefix="blood-sqlite-bench-") as directory:
         root = Path(directory)
@@ -587,17 +687,20 @@ def run_suite(options, engines) -> dict:
                 "bytes": fixture.path.stat().st_size,
                 "sha256": fixture.sha256,
                 "settings": fixture.pragmas,
-                "creation_sql": describe_bytes(scripts[rows]),
+                "creation_sql": describe_sql(scripts[rows]),
+                "state": fixture.state,
             }
             for rows, fixture in fixtures.items()
         ]
     kernel_release = re.match(r"\d+(?:\.\d+)*", platform.release())
-    return {
-        "format_version": 1,
+    report = {
+        "format_version": REPORT_VERSION,
         "kind": "sqlite-harness-self-test"
         if options.self_test
         else "blood-sqlite-vs-sqlite",
         "started_at_utc": timestamp,
+        "source": source,
+        "blood_compiler": toolchain,
         "environment": {
             "os": platform.system(),
             "kernel_release": kernel_release.group() if kernel_release else None,
@@ -610,16 +713,21 @@ def run_suite(options, engines) -> dict:
             "warmup_pairs": options.warmups,
             "measurement_pairs": options.runs,
             "process_timeout_seconds": options.timeout,
+            "scopes": [section.scope for section in sections],
         },
         "fixtures": fixture_metadata,
         "sections": reports,
     }
+    report["payload_sha256"] = payload_sha256(report)
+    return report
 
 
 def markdown(report: dict) -> str:
     config = report["config"]
     self_test = report["kind"] == "sqlite-harness-self-test"
-    title = "SQLite harness self-test" if self_test else "Blood SQLite vs SQLite CLI"
+    title = (
+        "SQLite harness self-test" if self_test else "Blood SQLite vs SQLite benchmarks"
+    )
     reference_column = "SQLite reference" if self_test else "SQLite"
     candidate_column = "SQLite control" if self_test else "Blood SQLite"
     environment = report["environment"]
@@ -632,6 +740,16 @@ def markdown(report: dict) -> str:
         "",
         "The ratio divides the reference median by the candidate median. A ratio above 1 favors the candidate.",
     ]
+    source = report["source"]
+    if source["git_revision"]:
+        status = (
+            "modified working tree"
+            if source["working_tree_dirty"]
+            else "clean working tree"
+        )
+        lines.extend(
+            ["", f"Git revision `{source['git_revision'][:12]}` with a {status}."]
+        )
     for section in report["sections"]:
         reference, candidate = section["engines"]
         cli_scope = section["scope"] == "cli"
@@ -690,6 +808,10 @@ def options_from(argv=None):
     parser.add_argument(
         "--sqlite-timer",
         help="prebuilt SQLite C timing adapter (default: compile the bundled adapter using cc)",
+    )
+    parser.add_argument(
+        "--blood-compiler",
+        help="record the version of the Blood compiler used to build the candidate",
     )
     parser.add_argument(
         "--quick",

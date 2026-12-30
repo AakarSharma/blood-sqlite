@@ -22,6 +22,7 @@ from run import (
     summarize,
     validate,
 )
+from verify import verify_live, verify_report
 from workloads import (
     TEAM_COUNT,
     create_database,
@@ -86,12 +87,12 @@ class SQLiteFixtureTests(unittest.TestCase):
             self.engine, self.fixtures[self.rows].path, 10, "test fixture"
         )
         self.assertEqual(result.state, original)
-        before_rollback, after_rollback = result.stdout.splitlines()
-        self.assertEqual(
-            int(before_rollback.split(b"|")[0]),
-            self.rows - case.actions["events_deleted"],
-        )
-        self.assertEqual(int(after_rollback.split(b"|")[0]), self.rows)
+        updated, deleted, restored_update, restored_delete = result.stdout.splitlines()
+        changed = case.actions["events_updated"]
+        self.assertEqual(updated, f"{changed}|{changed * 20_011}".encode("ascii"))
+        self.assertNotEqual(updated, restored_update)
+        self.assertEqual(deleted, b"0")
+        self.assertEqual(int(restored_delete), case.actions["events_deleted"])
 
     def test_read_only_case_catches_fixture_mutation(self):
         case = replace(
@@ -116,8 +117,8 @@ class SQLiteFixtureTests(unittest.TestCase):
             ["cli", "steady-state"],
         )
         cli, steady = report["sections"]
-        self.assertEqual(len(cli["cases"]), 16)
-        self.assertEqual(len(steady["cases"]), 12)
+        self.assertEqual(len(cli["cases"]), 18)
+        self.assertEqual(len(steady["cases"]), 14)
         for section in (cli, steady):
             for case in section["cases"]:
                 first, second, third = case["pairs"]
@@ -135,6 +136,11 @@ class SQLiteFixtureTests(unittest.TestCase):
                     )
         self.assertNotIn(str(self.engine.executable), json.dumps(report))
         self.assertIn("## Steady-state SQL time", markdown(report))
+        self.assertEqual(
+            verify_report(report),
+            {"cases": 32, "warmup_pairs": 32, "measured_pairs": 64},
+        )
+        verify_live(report, self.engine.executable, exact_fixtures=True)
 
 
 if __name__ == "__main__":
