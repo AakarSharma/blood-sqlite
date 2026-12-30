@@ -1,14 +1,20 @@
-"""The full-flush experiment changes only the SQLite connection setting."""
+"""Each comparison changes one engine's flush request."""
 
 from pathlib import Path
 import unittest
 
-from fullsync import FullSyncSQLite, file_cases
+from fullsync import FsyncBlood, FullSyncSQLite, file_cases
 from run import BenchmarkError, Engine
 from workloads import create_database
 
 
 class FullSyncTests(unittest.TestCase):
+    def test_fsync_mode_preserves_blood_input_and_rejects_steady_state(self):
+        sync = FsyncBlood("candidate", Path("blood-sqlite"))
+        self.assertEqual(sync.command("fixture", None), ["blood-sqlite", "--sync", "fsync", "fixture"])
+        with self.assertRaises(BenchmarkError):
+            sync.command("fixture", Path("setup.sql"))
+
     def test_connection_option_preserves_the_cli_flags(self):
         sqlite = Engine("reference", Path("sqlite3"), True)
         sync = FullSyncSQLite("reference", sqlite.executable, True)

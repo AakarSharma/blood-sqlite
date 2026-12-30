@@ -1,4 +1,4 @@
-"""Repeat the file-write workloads with SQLite's macOS fullfsync pragma enabled."""
+"""Repeat file writes on macOS with full flushes or ordinary fsync requested."""
 
 import argparse
 from datetime import datetime, timezone
@@ -20,6 +20,14 @@ class FullSyncSQLite(run.Engine):
         return [*command[:-1], "-cmd", "PRAGMA fullfsync=ON;", database]
 
 
+class FsyncBlood(run.Engine):
+    def command(self, database, setup):
+        if setup is not None:
+            raise run.BenchmarkError("File sync comparison only supports CLI invocations")
+        command = super().command(database, setup)
+        return [*command[:-1], "--sync", "fsync", database]
+
+
 def file_cases(scripts):
     return [
         case for case in make_cases(scripts)
@@ -29,17 +37,23 @@ def file_cases(scripts):
 
 def measure(options):
     if platform.system() != "Darwin":
-        raise run.BenchmarkError("This experiment measures macOS fullfsync")
+        raise run.BenchmarkError("This experiment compares macOS flush policies")
     ordinary = run.Engine("sqlite3", run.executable(options.reference), True)
-    reference = FullSyncSQLite("sqlite3-fullfsync", ordinary.executable, True)
-    candidate = run.Engine("blood-sqlite", run.executable(options.candidate))
+    full = FullSyncSQLite("sqlite3-fullfsync", ordinary.executable, True)
+    binary = run.executable(options.candidate)
+    if options.mode == "fullfsync":
+        reference = full
+        candidate = run.Engine("blood-sqlite", binary)
+    else:
+        reference = ordinary
+        candidate = FsyncBlood("blood-sqlite-fsync", binary)
     engines = (reference, candidate)
     if run.file_hash(candidate.executable) == run.file_hash(reference.executable):
         raise run.BenchmarkError("Expected separate Blood and SQLite binaries")
     scripts = {n: create_database(n) for n in options.rows}
     cases = file_cases(scripts)
     report = {
-        "kind": "macos-fullfsync-file-writes",
+        "kind": f"macos-{options.mode}-file-writes",
         "started_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "source": run.source_identity(options.timeout),
         "architecture": platform.machine(),
@@ -51,11 +65,12 @@ def measure(options):
             "workload_version": WORKLOAD_VERSION,
             "clock": "perf_counter_ns",
             "reference_arguments": reference.command("data.sqlite", None)[1:],
+            "candidate_arguments": candidate.command("data.sqlite", None)[1:],
         },
     }
     with TemporaryDirectory(prefix="blood-sqlite-sync-") as tmp:
         root = Path(tmp)
-        for engine, expected in [(ordinary, b"0\n"), (reference, b"1\n")]:
+        for engine, expected in [(ordinary, b"0\n"), (full, b"1\n")]:
             result = run.invoke(
                 engine, ":memory:", b"PRAGMA fullfsync;\n", root,
                 options.timeout, "verify SQLite fullfsync",
@@ -85,15 +100,33 @@ def measure(options):
 
 def markdown(report):
     config = report["config"]
+    if report["kind"] == "macos-fullfsync-file-writes":
+        title = "full flushes"
+        reference, candidate = "SQLite fullfsync", "Blood"
+        policy = (
+            "Each SQLite connection runs "
+            "[`PRAGMA fullfsync=ON`](https://sqlite.org/pragma.html#pragma_fullfsync) "
+            "via `-cmd`, including that startup cost in the measurement. "
+            "Blood keeps its default synced replacement."
+        )
+    elif report["kind"] == "macos-fsync-file-writes":
+        title = "ordinary fsync"
+        reference, candidate = "SQLite", "Blood fsync"
+        policy = (
+            "SQLite keeps its default `fullfsync=OFF`. Blood runs with "
+            "[`--sync fsync`](../../../docs/file-format.md#flush-policy), requesting "
+            "ordinary fsync on both the staged file and its parent directory. "
+            "This mode gives up the extra drive-cache flush request of Blood's macOS default."
+        )
+    else:
+        raise run.BenchmarkError("Unknown file sync comparison")
     lines = [
-        "# File writes with full flushes requested on macOS",
+        f"# File writes with {title} requested on macOS",
         "",
         "This separate experiment uses the same SQL, fixtures, alternating engine "
         "order, result checks and file integrity checks as the [default comparison]"
-        "(upstream-m4-pro.md). It changes one SQLite CLI option. "
-        "Each connection runs [`PRAGMA fullfsync=ON`](https://sqlite.org/pragma.html#pragma_fullfsync) "
-        "via `-cmd`, including that startup cost in the measurement. "
-        "Blood keeps its default synced replacement. The two engines still use "
+        "(../upstream-m4-pro.md). "
+        f"{policy} The two engines still use "
         "different commit protocols. These timings do not establish equal crash safety.",
         "",
         f"SQLite {report['engines'][0]['version']} and Blood on {report['os']} "
@@ -102,7 +135,7 @@ def markdown(report):
         f"{config['warmup_pairs']} warm-ups. Ratios above 1 favor Blood. "
         "Rollback is included as a control without a commit.",
         "",
-        "| File workload | Rows | SQLite fullfsync | Blood | SQLite / Blood |",
+        f"| File workload | Rows | {reference} | {candidate} | SQLite / Blood |",
         "| --- | ---: | ---: | ---: | ---: |",
     ]
     for case in report["cases"]:
@@ -119,6 +152,7 @@ def markdown(report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("fullfsync", "fsync"), default="fullfsync")
     parser.add_argument("--reference", default="build/sqlite-3.55.0/sqlite3")
     parser.add_argument("--candidate", default="build/blood-sqlite")
     parser.add_argument("--json", type=Path, required=True)
