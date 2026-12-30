@@ -6,6 +6,7 @@ priv fn varint_size(n: u64) -> u64 {
     (70 - n.leading_zeros()) / 7
 }
 
+@inline(always)
 priv fn push_varint(mut out: std.bytes.Bytes, n: u64) {
     if n < 128 {
         out.push_byte(n.to_u8())
@@ -83,6 +84,7 @@ priv struct RecordLayout {
     priv packed_types: u64,
 }
 
+@inline(always)
 priv fn measure(values: [bloodsql.Value], alias: u64 = std.u64.MAX) -> RecordLayout fails { bloodsql.SqlError } {
     if values.is_empty() { fail bloodsql.error("SQLite record needs at least one column") }
     if alias != std.u64.MAX && alias >= values.len() { fail bloodsql.error("Missing SQLite rowid alias") }
@@ -103,6 +105,7 @@ priv fn measure(values: [bloodsql.Value], alias: u64 = std.u64.MAX) -> RecordLay
     RecordLayout { header, payload: header + body, packed_types }
 }
 
+@inline(always)
 priv fn push_number(mut out: std.bytes.Bytes, n: i64, tag: u64) {
     match tag {
         1 => out.push_byte(n.to_u8()),

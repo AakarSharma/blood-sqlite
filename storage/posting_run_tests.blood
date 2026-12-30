@@ -49,3 +49,16 @@ test "bad rowids after a page split reject the index without retaining partial p
     }
     assert writer.finish(0, 0)? == Writer.new(format)?.finish(0, 0)?
 }
+
+test "short integer cell runs and wide fallbacks match ordinary signed records" {
+    let starts: Vec<i64> = [
+        std.i64.MIN, -140737488355328, -2147483648, -8388608, -32768, -128,
+        2, 128, 32768, 8388608, 2147483648, 140737488355328, std.i64.MAX - 23,
+    ]
+    let ids: Vec<i64> = []
+    for start in starts {
+        for i in 0..24 { ids.push(start + i.to_i64()) }
+    }
+    for value in starts { check_posting_encoding(value, [ids.clone()])? }
+    check_posting_encoding(0, [ids.clone(), ids.clone()])?
+}

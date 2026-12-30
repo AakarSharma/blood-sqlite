@@ -326,6 +326,40 @@ priv fn append_integer_key(mut file: Pages, mut page: Page, key: Key, value: i64
     put_number(mut file.bytes, at + 4 + field_size(tag), rowid, key.size.packed_types >> 8)
 }
 
+priv fn append_integer_run(mut file: Pages, mut page: Page, key: Key, value: i64, ids: [i64]) {
+    let width = key.size.payload + 1
+    if width > 8 {
+        for rowid in ids { append_integer_key(mut file, mut page, key, value, rowid) }
+        return
+    }
+    // A short leaf cell fits in one word. Only the low rowid bytes vary.
+    let tag = key.size.packed_types & 255
+    let rowid_type = key.size.packed_types >> 8
+    let key_bits = field_size(tag) * 8
+    let id_bits = field_size(rowid_type) * 8
+    let header = (key.size.payload << 24) | (3 << 16) | (tag << 8) | rowid_type
+    let prefix = ((header << key_bits) | (value.to_u64() & ((1 << key_bits) - 1))) << id_bits
+    let mask = (1u64 << id_bits) - 1
+    let pointer = page.pointers + 2 * page.count
+    let tail = page.tail
+    for rowid in ids {
+        tail -= width
+        file.bytes.put_u16_be(pointer, tail.to_u16())
+        pointer += 2
+        let at = page.base + tail
+        let bits = prefix | (rowid.to_u64() & mask)
+        if width == 8 {
+            file.bytes.put_u64_be(at, bits)
+        } else {
+            // The overlapping bytes are the same header bytes in both stores.
+            file.bytes.put_u32_be(at, header.to_u32())
+            file.bytes.put_u32_be(at + width - 4, bits.to_u32())
+        }
+    }
+    page.tail = tail
+    page.count += ids.len()
+}
+
 // Consecutive rowids in a posting list often share the same serial type.
 // Reuse the first leaf cell's layout while it fits and the type stays fixed.
 priv fn append_postings(
@@ -344,9 +378,9 @@ priv fn append_postings(
     while pos < end {
         let rowid = checked_rowid(ids, pos)?
         if rowid > upper && integer_type(rowid) != rowid_type { break }
-        append_integer_key(mut file, mut page, key, value, rowid)
         pos += 1
     }
+    append_integer_run(mut file, mut page, key, value, ids[start..pos])
     pos - start
 }
 
