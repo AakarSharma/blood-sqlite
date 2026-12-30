@@ -68,3 +68,19 @@ test "malformed literal rows use the same errors and offsets as the public SQL p
         assert a == b && public_error.message == prepared_error.message
     }
 }
+
+test "literal INSERT scans quote boundaries without consuming following values" {
+    for n in [0u64, 1, 14, 15, 16, 31, 32, 63, 64, 65, 255, 4096] {
+        let prefix = std.text.repeat("x", n)
+        let sql = "INSERT INTO t VALUES('$prefix', '$prefix''雪', '''$prefix''', 7 /* comma */, - /* sign */ 42),
+            ('', '🙂', '''',+999999999999999999,-999999999999999999); SELECT 3"
+        let offset: u64 = 0
+        let .Some(stmt) = parse_prepared(sql, mut offset)? else { fail error("missing literal INSERT") }
+        let .Insert(insert) = stmt.kind else { fail error("expected INSERT") }
+        assert insert.literals == [
+            [.Text(prefix.clone()), .Text("$prefix'雪"), .Text("'$prefix'"), .Int(7), .Int(-42)],
+            [.Text(""), .Text("🙂"), .Text("'"), .Int(999999999999999999), .Int(-999999999999999999)],
+        ]
+        assert sql[offset..sql.len()] == " SELECT 3"
+    }
+}

@@ -1,32 +1,46 @@
 namespace bloodsql
 
-priv fn insert_literal(sql: str, mut pos: u64) -> Option<Value> fails { SqlError } {
+@inline(always)
+priv fn insert_literal(sql: str, mut pos: u64, mut row: Vec<Value>) -> bool fails { SqlError } {
     let c = sql_byte(sql, pos)
     if c == '\'' {
         let start = pos
-        pos = quoted_end(sql, pos)?
-        return .Some(.Text(unquote(sql[start..pos])))
+        let end = std.bytes.find_byte2(sql, start + 1, sql.len(), '\'', 0)
+        if sql_byte(sql, end) == '\'' && sql_byte(sql, end + 1) != '\'' {
+            row.push(.Text(sql[start + 1..end].clone()))
+            pos = end + 1
+        } else {
+            pos = quoted_end(sql, pos)?
+            row.push(.Text(unquote(sql[start..pos])))
+        }
+        return true
     }
-    if c == '-' || c == '+' || std.text.is_ascii_digit(c) {
-        if c == '-' || c == '+' { pos = skip_trivia(sql, pos + 1) }
+    let signed = c == '-' || c == '+'
+    if std.text.is_ascii_digit(c) || signed {
+        if signed {
+            pos = skip_trivia(sql, pos + 1)
+            if !std.text.is_ascii_digit(sql_byte(sql, pos)) { return false }
+        }
         let start = pos
-        let n: i64 = 0
+        let n = (sql.byte(pos) - '0').to_i64()
+        pos += 1
         while pos < sql.len() && std.text.is_ascii_digit(sql.byte(pos)) {
             // Leave boundary cases and non-decimal tokens to the expression parser.
-            if pos - start == 18 { return .None }
+            if pos - start == 18 { return false }
             n = n * 10 + (sql.byte(pos) - '0').to_i64()
             pos += 1
         }
-        if pos == start { return .None }
-        return .Some(.Int(if c == '-' { -n } else { n }))
+        row.push(.Int(if c == '-' { -n } else { n }))
+        return true
     }
     let start = pos
     while pos < sql.len() && name_byte(sql.byte(pos)) { pos += 1 }
     let word: view str = sql[start..pos]
-    if std.text.eq_ignore_ascii_case(word, "null") { return .Some(.Null) }
-    if std.text.eq_ignore_ascii_case(word, "true") { return .Some(.Int(1)) }
-    if std.text.eq_ignore_ascii_case(word, "false") { return .Some(.Int(0)) }
-    .None
+    if std.text.eq_ignore_ascii_case(word, "null") { row.push(.Null) }
+    else if std.text.eq_ignore_ascii_case(word, "true") { row.push(.Int(1)) }
+    else if std.text.eq_ignore_ascii_case(word, "false") { row.push(.Int(0)) }
+    else { return false }
+    true
 }
 
 // Commit the cursor only after the entire VALUES list is known to be literal.
@@ -39,8 +53,8 @@ priv fn literal_rows(mut p: Parser) -> Option<Vec<Vec<Value>>> fails { SqlError 
         let row: Vec<Value> = Vec.with_capacity(width)
         loop {
             pos = skip_trivia(p.sql, pos + 1)
-            let .Some(value) = insert_literal(p.sql, mut pos)? else { return .None }
-            row.push(move value)
+            if !insert_literal(p.sql, mut pos, mut row)? { return .None }
+            if sql_byte(p.sql, pos) == ',' { continue }
             pos = skip_trivia(p.sql, pos)
             if sql_byte(p.sql, pos) != ',' { break }
         }
