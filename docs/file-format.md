@@ -37,7 +37,7 @@ A batch of eligible SELECT statements can use the [range reader](../engine/seek.
 - For [secondary indexes](../storage/index_seek.blood), the reader compares the first key field against the requested intervals. It collects matching keys from leaves and interior pages, fetches the referenced table rows in rowid order and checks that each index entry agrees with its row.
 - For joins with bounds on the first source, it loads later sources completely. Queries requiring different access paths on the same table can also load that table completely.
 
-The reduced catalog is private to the read-only batch. The ordinary evaluator applies all remaining predicates, projections, grouping and ordering. Unbounded queries, unsupported predicates, compound statements, subqueries, writes and explicit integrity checks use a full load. A selective read skips the freelist and can succeed even if an unrelated page is damaged.
+The reduced catalog is private to the read-only batch. The ordinary evaluator applies all remaining predicates, projections, grouping and ordering. A query with no usable bound or an unsupported query shape causes a full load. Compound statements, subqueries, writes and explicit integrity checks also use a full load. A selective read skips the freelist and can succeed even if an unrelated page is damaged.
 
 ## How saving works
 
@@ -54,8 +54,8 @@ Saving repacks the entire file and removes free pages. Physical page numbers, sc
 After building the CLI, run the following from the repository root.
 
 ```sh
-blood test storage
-blood test engine/image_tests.blood engine/seek_tests.blood
+.local/toolchain/blood --frozen test storage
+.local/toolchain/blood --frozen test engine/image_tests.blood engine/seek_tests.blood
 python3 tests/storage_interop.py
 ```
 

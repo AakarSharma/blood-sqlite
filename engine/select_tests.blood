@@ -1,5 +1,13 @@
 namespace bloodsql
 
+test "pattern matching stops at an embedded NUL in either operand" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(s TEXT); INSERT INTO t VALUES('a'||char(0)||'b')")?
+    assert batch(mut db, "SELECT count(*) FROM t WHERE s LIKE 'a' AND s GLOB 'a'")?.data == [[.Int(1)]]
+    let projected = batch(mut db, "SELECT 'a' LIKE s, s LIKE 'a_', s GLOB 'a*', glob(s,'a'), length(s),octet_length(s) FROM t")?
+    assert projected.data == [[.Int(1),.Int(0),.Int(1),.Int(1),.Int(1),.Int(3)]]
+}
+
 priv fn demo_table() -> Relation fails { SqlError } {
     let t = Relation {
         name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY, tag TEXT, score INT)",

@@ -116,8 +116,10 @@ priv fn glob_class(p: str, at: u64, c: u32) -> (u64, bool) {
     (p.len(), false)
 }
 
-priv fn matches_pattern(pattern: str, s: str, glob: bool) -> bool fails { SqlError } {
-    if pattern.len() > 50000 { fail error("LIKE or GLOB pattern too complex") }
+priv fn matches_pattern(raw: str, text: str, glob: bool) -> bool fails { SqlError } {
+    if raw.len() > 50000 { fail error("LIKE or GLOB pattern too complex") }
+    let pattern = raw[0..(raw.find("\0") ?? raw.len())]
+    let s = text[0..(text.find("\0") ?? text.len())]
     let star: u8 = if glob { '*' } else { '%' }
     let single: u8 = if glob { '?' } else { '_' }
     let p: u64 = 0
