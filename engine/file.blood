@@ -28,7 +28,7 @@ pub fn Database.from_image(bytes: [u8]) -> Database fails { SqlError } {
 
 pub fn Database.to_image(db: Database) -> Vec<u8> fails { SqlError } {
     if !db.savepoints.is_empty() { fail error("commit or roll back before exporting the database") }
-    export_catalog(db.catalog)?
+    export_catalog(db.catalog, [], .Some(db.bulk))?
 }
 
 priv fn read_batch(sql: str) -> Vec<Prepared> fails { SqlError } {
@@ -125,7 +125,7 @@ priv fn run_file(path: str, sql: str, flags: Options, mut output: Vec<u8>)
     db.readonly = flags.readonly
     let offset: u64 = 0
     while prepare_next(sql, mut offset)? is .Some(prepared) {
-        let rows = execute_once(mut db, move prepared)?
+        let rows = execute_bulk(mut db, sql, move prepared)?
         persist_changes(mut db, path, mut previous)?
         append_rows(mut output, rows, flags)
     }

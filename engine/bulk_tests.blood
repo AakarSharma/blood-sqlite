@@ -1,0 +1,96 @@
+namespace bloodsql
+
+priv const BULK_TABLE: str = "CREATE TABLE t(n INTEGER NOT NULL DEFAULT 7, id INTEGER PRIMARY KEY, v TEXT DEFAULT 'new');"
+
+priv fn bulk_values(first: i64, rows: u64, suffix: str = "") -> str {
+    let sql = "INSERT INTO t VALUES"
+    for i in 0..rows {
+        if i != 0 { sql.push(",") }
+        let key = first + i.to_i64() * 2
+        sql.push("(${key % 5},$key,'x''雪)${i}$suffix')")
+    }
+    sql.push(";")
+    sql
+}
+
+priv fn import_script(mut db: Database, sql: str, reuse: bool = false) -> str fails { SqlError } {
+    let out: Vec<u8> = []
+    execute_memory(mut db, sql, Options {}, mut out, reuse)?
+    Vec.into_str_lossy(move out)
+}
+
+test "ordered bulk insert builds the ordinary image and exposes counters without expanding rows" {
+    let db = Database.new()
+    let full = Database.new()
+    let text = std.text.repeat(")", 700)
+    let sql = "$BULK_TABLE BEGIN;${bulk_values(-61, 64, text)}${bulk_values(67, 16)}
+        CREATE INDEX bucket ON t(n); CREATE INDEX IF NOT EXISTS bucket ON t(n); COMMIT;"
+    let _ = import_script(mut db, sql)?
+    let _ = batch(mut full, sql)?
+    assert db.bulk.data.len() == 80 && db.catalog.tables[0].rows.is_empty()
+    assert compact(db.catalog.tables[0].indexes[0])
+    assert import_script(mut db, "SELECT count(*),changes(),total_changes(),last_insert_rowid() FROM t")? == "80|16|80|97\n"
+    assert db.bulk.data.len() == 80 && db.bulk.estimated
+    let image = db.to_image()?
+    assert image == full.to_image()?
+    let restored = Database.from_image(image)?
+    let query = "SELECT * FROM t WHERE n=-2 ORDER BY id"
+    assert batch(mut db, query)?.data == batch(mut restored, query)?.data
+    assert db.bulk.at == NONE && db.catalog.tables[0].rows.len() == 80
+}
+
+test "bulk savepoints preserve rollback before and after index creation" {
+    let db = Database.new()
+    let rows = bulk_values(0, 64)
+    let _ = import_script(mut db, "$BULK_TABLE SAVEPOINT a; $rows CREATE INDEX bucket ON t(n);")?
+    assert db.bulk.at == 0 && (try db.to_image()).is_err()
+    assert import_script(mut db, "ROLLBACK TO a; SELECT count(*) FROM t;")? == "0\n"
+    assert db.catalog.tables[0].indexes.is_empty()
+    let _ = import_script(mut db, "$rows SAVEPOINT b; INSERT INTO t VALUES(2,130,'next');")?
+    assert import_script(mut db, "ROLLBACK TO b; SELECT count(*) FROM t; RELEASE a;")? == "64\n"
+    let original = db.to_image()?
+    let _ = import_script(mut db, "BEGIN; DELETE FROM t; $rows ROLLBACK")?
+    assert db.to_image()? == original
+}
+
+test "bulk import expands safely on conflicts, connection metadata and later autocommits" {
+    let rows = bulk_values(-63, 64)
+    let sql = "$BULK_TABLE BEGIN; $rows COMMIT;"
+    for statement in [
+        "INSERT INTO t VALUES(1,77,'a'),(2,1,'duplicate')",
+        "INSERT INTO t VALUES(NULL,77,'b')", "CREATE UNIQUE INDEX dupe ON t(n)",
+        "EXPLAIN CREATE INDEX invalid ON t(n)", "EXPLAIN INSERT INTO t DEFAULT VALUES",
+    ] {
+        let db = Database.new()
+        let _ = import_script(mut db, sql)?
+        let original = db.to_image()?
+        assert (try import_script(mut db, statement)).is_err()
+        assert db.to_image()? == original
+    }
+    let db = Database.new()
+    let output = import_script(mut db, "$sql INSERT INTO t DEFAULT VALUES;
+        SELECT * FROM t WHERE id=64; PRAGMA integrity_check;")?
+    assert output == "7|64|new\nok\n"
+    let reused = Database.new()
+    let _ = import_script(mut reused, sql, true)?
+    assert reused.bulk.at == NONE && reused.catalog.tables[0].rows.len() == 64
+}
+
+test "bulk loader falls back before an incompatible tuple or schema" {
+    let rows = bulk_values(-63, 64)
+    for schema in [
+        "PRAGMA foreign_keys=ON; $BULK_TABLE",
+        "CREATE TABLE t(n INTEGER, id INTEGER PRIMARY KEY, v TEXT) STRICT;",
+        "CREATE TABLE t(n INTEGER, id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT);",
+        "CREATE TABLE t(n INTEGER, id INTEGER PRIMARY KEY, v TEXT, CHECK(id < 100));",
+        "$BULK_TABLE CREATE INDEX ix ON t(v);",
+    ] {
+        let db = Database.new()
+        let _ = import_script(mut db, "$schema BEGIN; $rows COMMIT;")?
+        assert db.bulk.at == NONE && db.catalog.tables[0].rows.len() == 64
+    }
+    let db = Database.new()
+    let _ = import_script(mut db, "$BULK_TABLE BEGIN; $rows INSERT INTO t VALUES ('str',70,NULL); COMMIT;")?
+    assert db.bulk.at == NONE
+    assert import_script(mut db, "SELECT typeof(n),typeof(v) FROM t WHERE id=70")? == "text|null\n"
+}

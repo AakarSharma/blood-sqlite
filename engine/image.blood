@@ -265,14 +265,15 @@ priv fn sequence_rows(catalog: Catalog) -> Vec<storage.Row> {
     rows
 }
 
-priv fn export_catalog(catalog: Catalog, base: [storage.Backing] = []) -> Vec<u8> fails { SqlError } {
+priv fn export_catalog(catalog: Catalog, base: [storage.Backing] = [], bulk: Option<view BulkTable> = .None) -> Vec<u8> fails { SqlError } {
     let writer = storage.Writer.new(catalog.format)?
     for i in 0..catalog.tables.len() {
         let t = catalog.tables[i]
         let source: Option<view storage.Backing> = if base.is_empty() { .None } else { .Some(base[i]) }
+        let data: Option<view storage.Columns> = if bulk is .Some(batch) && batch.at == i { .Some(batch.data) } else { .None }
         writer.table(storage.TableView {
             name: t.name, sql: t.sql.clone(), rows: t.rows, alias: t.rowid_column,
-        }, source)?
+        }, source, data)?
         for idx in t.indexes {
             if source is .Some(b) && !b.postings.lists.is_empty() {
                 let merged = Access {

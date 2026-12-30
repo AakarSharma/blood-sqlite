@@ -226,8 +226,14 @@ priv fn write_table(
         append_cell(mut file, mut page, encoded)
         previous = key
     }
+    finish_table(mut file, page, move children, previous, !schema || root_leaf, schema)?
+}
+
+priv fn finish_table(
+    mut file: Pages, page: Page, move children: Vec<Child>, previous: i64, inline_root: bool, schema: bool,
+) -> u64 fails { bloodsql.SqlError } {
     finish_page(mut file, page, 0)
-    if children.is_empty() && (!schema || root_leaf) { return first }
+    if children.is_empty() && inline_root { return page.number }
     children.push(Child { page: page.number, maximum: previous })
     loop {
         children = table_level(mut file, children, schema)?
@@ -411,11 +417,54 @@ pub fn Writer.new(format: Format = Format {}) -> Writer fails { bloodsql.SqlErro
     Writer { file, format }
 }
 
-pub fn Writer.table(mut w: Writer, move table: TableView, base: Option<view Backing> = .None) fails { bloodsql.SqlError } {
+priv fn write_columns(mut file: Pages, data: Columns, alias: u64) -> u64 fails { bloodsql.SqlError } {
+    let width = data.integers.len()
+    let n = data.len()
+    if data.texts.len() != width || n == 0 || alias >= width || data.alias != alias {
+        fail bloodsql.error("Invalid bulk table")
+    }
+    for col in 0..width {
+        if col == alias { continue }
+        let integers = data.integers[col].len()
+        let texts = data.texts[col].len()
+        if !(integers == n && texts == 0) && !(integers == 0 && texts == n) {
+            fail bloodsql.error("Missing bulk column")
+        }
+    }
+    let first = allocate(mut file)?
+    let page = begin_page(mut file, first, TABLE_LEAF)
+    let cell = std.bytes.Bytes.new()
+    let children: Vec<Child> = []
+    let values = Vec.with_capacity<bloodsql.Value>(width)
+    let previous: i64 = 0
+    for pos in 0..n {
+        let key = data.rowid(pos)
+        if pos != 0 && key <= previous { fail bloodsql.error("SQLite rowids must be strictly increasing") }
+        values.clear()
+        for col in 0..width {
+            if col == alias { values.push(.Null) }
+            else if data.integers[col].is_empty() {
+                values.push(.Text(data.texts[col][pos].clone()))
+            } else { values.push(.Int(data.integers[col][pos])) }
+        }
+        pack_cell(mut cell, mut file, values, measure(values, alias)?, .Some(key), 0, alias)?
+        if cell.len() + 2 > available(page) { next_leaf(mut file, mut page, mut children, previous)? }
+        append_cell(mut file, mut page, cell.view_of())
+        previous = key
+    }
+    finish_table(mut file, page, move children, previous, true, false)?
+}
+
+pub fn Writer.table(
+    mut w: Writer, move table: TableView, base: Option<view Backing> = .None, data: Option<view Columns> = .None,
+) fails { bloodsql.SqlError } {
     if table.sql.is_empty() { fail bloodsql.error("Missing SQLite table definition") }
     let start = w.file.bytes.len()
     errdefer { w.file.bytes.truncate(start) }
-    let root = if base is .Some(b) {
+    let root = if data is .Some(columns) {
+        if !table.rows.is_empty() || base.is_some() { fail bloodsql.error("Conflicting table sources") }
+        write_columns(mut w.file, columns, table.alias)?
+    } else if base is .Some(b) {
         if b.usable != w.file.usable { fail bloodsql.error("Saved SQLite cells require the original page geometry") }
         write_table(mut w.file, table.rows, false, table.alias, b.cells, b.source)?
     } else { write_table(mut w.file, table.rows, false, table.alias)? }

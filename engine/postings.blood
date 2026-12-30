@@ -6,26 +6,37 @@ priv fn compact(idx: Access) -> bool {
     !idx.postings.lists.is_empty()
 }
 
-priv fn build_postings(mut idx: Access, rows: [storage.Row]) -> bool {
-    if idx.unique || idx.columns.len() != 1 || rows.len() < 64 { return false }
-    let col = idx.columns[0]
+priv fn integer_postings(
+    count: u64, key: |u64| -> Option<i64>, rowid: |u64| -> i64,
+) -> Option<storage.Postings> {
+    if count < 64 { return .None }
     let first = std.i64.MAX
     let last = std.i64.MIN
-    for row in rows {
-        let .Int(k) = row.values[col] else { return false }
+    for i in 0..count {
+        let .Some(k) = key(i) else { return .None }
         first = std.num.min(first, k)
         last = std.num.max(last, k)
-        if last.to_u64().wrapping_sub(first.to_u64()) >= storage.POSTING_LIMIT { return false }
+        if last.to_u64().wrapping_sub(first.to_u64()) >= storage.POSTING_LIMIT { return .None }
     }
     let width = (last - first).to_u64() + 1
-    if width > rows.len() { return false }
-    let lists: Vec<Vec<i64>> = Vec.with_capacity(width)
-    for _ in 0..width { lists.push(Vec.with_capacity(rows.len() / width + 1)) }
-    for row in rows {
-        let .Int(k) = row.values[col] else { return false }
-        lists[(k - first).to_u64()].push(row.rowid)
+    if width > count { return .None }
+    let lists = Vec.with_capacity<Vec<i64>>(width)
+    for _ in 0..width { lists.push(Vec.with_capacity(count / width + 1)) }
+    for i in 0..count {
+        let .Some(k) = key(i) else { return .None }
+        lists[(k - first).to_u64()].push(rowid(i))
     }
-    idx.postings = storage.Postings { first, lists: move lists }
+    .Some(storage.Postings { first, lists: move lists })
+}
+
+priv fn build_postings(mut idx: Access, rows: [storage.Row]) -> bool {
+    if idx.unique || idx.columns.len() != 1 { return false }
+    let col = idx.columns[0]
+    let .Some(postings) = integer_postings(rows.len(),
+        { i => if rows[i].values[col] is .Int(k) { .Some(k) } else { .None } },
+        { i => rows[i].rowid },
+    ) else { return false }
+    idx.postings = move postings
     idx.entries.clear()
     true
 }

@@ -1,0 +1,134 @@
+namespace bloodsql
+
+// A one-shot SQL batch can keep a newly populated table in homogeneous columns
+// until the first statement that requires ordinary rows.
+priv struct BulkTable {
+    priv at: u64 = NONE,
+    priv estimated: bool = false,
+    priv data: storage.Columns = storage.Columns {},
+}
+
+priv fn expand_bulk(mut db: Database) {
+    if db.bulk.at == NONE { return }
+    let rows = Vec.with_capacity<storage.Row>(db.bulk.data.len())
+    for pos in 0..db.bulk.data.len() {
+        let values = Vec.with_capacity<Value>(db.bulk.data.integers.len())
+        for col in 0..db.bulk.data.integers.len() {
+            if col == db.bulk.data.alias { values.push(.Int(db.bulk.data.rowid(pos))) }
+            else if db.bulk.data.integers[col].is_empty() {
+                values.push(.Text(std.mem.take(mut db.bulk.data.texts[col][pos])))
+            } else {
+                values.push(.Int(db.bulk.data.integers[col][pos]))
+            }
+        }
+        rows.push(storage.Row { rowid: db.bulk.data.rowid(pos), values: move values })
+    }
+    db.catalog.tables[db.bulk.at].rows = move rows
+    db.bulk = BulkTable { estimated: true }
+}
+
+priv fn reserve_bulk(mut batch: BulkTable, t: Relation, sql: str) {
+    if batch.estimated || sql.len() < 32768 { return }
+    // Count closing delimiters once as a hint. Quotes and comments can inflate
+    // it, so limit requested column storage to twice the script length.
+    batch.estimated = true
+    let width: u64 = 0
+    for field in t.fields { width += if field.affinity == .Integer { 8 } else { 24 } }
+    let count = std.num.min(std.text.count(sql, ")"), sql.len() / width * 2)
+    for i in 0..t.fields.len() {
+        if i == t.rowid_column { continue }
+        if t.fields[i].affinity == .Integer { batch.data.integers[i].reserve(count) }
+        else { batch.data.texts[i].reserve(count) }
+    }
+}
+
+priv fn append_bulk(mut db: Database, insert: Insert, sql: str) -> bool fails { SqlError } {
+    let rows = insert.literals
+    if rows.is_empty() || db.readonly || db.foreign_keys || db.savepoints.is_empty() ||
+        !insert.columns.is_empty() || !insert.upserts.is_empty() || !insert.returning.items.is_empty() ||
+        insert.conflict != "abort" || (db.bulk.at == NONE && rows.len() < 64) { return false }
+    let at = table_number(db.catalog.tables, insert.table)?
+    if db.bulk.at != NONE && db.bulk.at != at { return false }
+    let t = db.catalog.tables[at]
+    let width = t.fields.len()
+    if !t.rows.is_empty() || !t.indexes.is_empty() || t.auto || t.strict || !t.checks.is_empty() ||
+        !t.foreign_keys.is_empty() || t.rowid_column == NONE { return false }
+    if db.bulk.at == NONE {
+        storage.check_writable(db.catalog.format)?
+        for field in t.fields {
+            if field.affinity != .Integer && field.affinity != .Text { return false }
+        }
+    }
+    let n = db.bulk.data.len()
+    let last = if n == 0 { std.i64.MIN } else { db.bulk.data.rowid(n - 1) }
+    for row in rows {
+        if row.len() != width { return false }
+        let .Int(id) = row[t.rowid_column] else { return false }
+        if id <= last { return false }
+        last = id
+        for col in 0..width {
+            match row[col] {
+                .Int(_) if t.fields[col].affinity == .Integer => {},
+                .Text(_) if t.fields[col].affinity == .Text => {},
+                _ => return false,
+            }
+        }
+    }
+    if n == 0 {
+        db.bulk.at = at
+        db.bulk.data.alias = t.rowid_column
+        db.bulk.data.integers = Vec.filled(width, [])
+        db.bulk.data.texts = Vec.filled(width, [])
+        reserve_bulk(mut db.bulk, t, sql)
+        db.journal.push(.Appended(at, 0))
+    }
+    for row in rows {
+        for col in 0..width {
+            match row[col] {
+                .Int(id) => {
+                    if col == t.rowid_column { db.bulk.data.push_rowid(id) }
+                    else { db.bulk.data.integers[col].push(id) }
+                },
+                .Text(text) => db.bulk.data.texts[col].push(text.clone()),
+                _ => assert false,
+            }
+        }
+    }
+    db.dirty = true
+    db.counters.last_rowid = last
+    db.counters.changed = rows.len().to_i64()
+    db.counters.total += db.counters.changed
+    true
+}
+
+priv fn bulk_postings(t: Relation, data: storage.Columns, index: IndexDef) -> Option<storage.Postings> {
+    if index.unique || index.columns.len() != 1 || !same_name(t.name, index.table) { return .None }
+    let col = field_number(t, index.columns[0])
+    if col == NONE || data.integers[col].is_empty() { return .None }
+    integer_postings(data.len(), { i => .Some(data.integers[col][i]) }, { i => data.rowid(i) })
+}
+
+priv fn execute_bulk(mut db: Database, sql: str, move prepared: Prepared) -> Rows fails { SqlError } {
+    let stmt = prepared.statement
+    if !stmt.explain && stmt.kind is .Insert(insert) && append_bulk(mut db, insert, sql)? { return Rows {} }
+    if db.bulk.at != NONE {
+        let at = db.bulk.at
+        if stmt.kind is .Transaction("commit", _) { return execute_once(mut db, move prepared)? }
+        if stmt.kind is .CreateIndex(def) && bulk_postings(db.catalog.tables[at], db.bulk.data, def) is .Some(postings) {
+            let n = db.catalog.tables[at].indexes.len()
+            let out = execute_once(mut db, move prepared)?
+            if db.catalog.tables[at].indexes.len() > n { db.catalog.tables[at].indexes[n].postings = move postings }
+            return out
+        }
+        let params: Vec<Value> = []
+        if stmt.kind is .Select(_) && (vector_query(db.catalog.tables, stmt, params, db.counters) ?? .None) is .Some(query) &&
+            query.program.sources[0] == at {
+            let BoundSelect { program: p, plan, select, ranked } = move query
+            p.vectors = .Some(db.bulk.data)
+            return run_vectors(p, select, move plan, move ranked)?
+        }
+        expand_bulk(mut db)
+        if !stmt.explain && stmt.kind is .Insert(insert) && append_bulk(mut db, insert, sql)? { return Rows {} }
+    }
+    execute_once(mut db, move prepared)?
+}

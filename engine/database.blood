@@ -9,6 +9,7 @@ priv struct Savepoint {
 
 pub struct Database {
     priv catalog: Catalog = Catalog {},
+    priv bulk: BulkTable = BulkTable {},
     priv counters: Counters = Counters {},
     priv savepoints: Vec<Savepoint> = [],
     priv journal: Vec<Revision> = [],
@@ -117,6 +118,7 @@ priv fn foreign_baseline(db: Database, stmt: Statement) -> Option<ForeignBaselin
 }
 
 pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -> Rows fails { SqlError } {
+    expand_bulk(mut db)
     run_statement(mut db, prepared.statement, params, [])?
 }
 
