@@ -75,6 +75,8 @@ class CommandLine(unittest.TestCase):
     def test_invalid_inputs_fail_without_a_trap(self):
         for args, script in [
             (["--separator"], b""),
+            (["--sync"], b""),
+            (["--sync", "off"], b""),
             (["--unknown"], b""),
             ([], b"SELECT \xff;"),
             ([], b"SELECT unknown;"),
@@ -86,6 +88,45 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(b"Error:", result.stderr)
                 self.assertFalse(result.stdout)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission checks")
+    def test_sync_modes_preserve_permissions_and_statement_boundaries(self):
+        for mode in ("full", "fsync"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "café events.db"
+                created = run_cli("--sync", mode, path, "CREATE TABLE t(id INTEGER PRIMARY KEY);")
+                self.assertEqual(created.returncode, 0, created.stderr)
+                self.assertEqual(path.stat().st_mode & 0o077, 0)
+                path.chmod(0o640)
+                edited = run_cli(
+                    "--sync", mode, path,
+                    "INSERT INTO t VALUES (1); BEGIN; INSERT INTO t VALUES (2); ROLLBACK;"
+                    "INSERT INTO t VALUES (3); INSERT INTO t VALUES (3);",
+                )
+                self.assertEqual(edited.returncode, 1)
+                self.assertNotIn(b"blood trap", edited.stderr)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+                self.assertFalse(list(path.parent.glob("*.blood-tmp-*")))
+                checked = subprocess.run(
+                    ["sqlite3", "-batch", "-bail", "-init", os.devnull, path,
+                     "PRAGMA integrity_check; SELECT id FROM t ORDER BY id;"],
+                    capture_output=True, timeout=15, check=True,
+                )
+                self.assertEqual(checked.stdout, b"ok\n1\n3\n")
+
+    def test_fsync_mode_respects_sidecar_and_readonly_refusals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "guard.db"
+            created = run_cli("--sync", "fsync", path, "CREATE TABLE t(id);")
+            self.assertEqual(created.returncode, 0, created.stderr)
+            before = path.read_bytes()
+            attempt = run_cli("--sync", "fsync", "--readonly", path, "INSERT INTO t VALUES(1)")
+            self.assertEqual(attempt.returncode, 1)
+            path.with_suffix(".db-journal").touch()
+            attempt = run_cli("--sync", "fsync", path, "INSERT INTO t VALUES(2)")
+            self.assertEqual(attempt.returncode, 1)
+            self.assertIn(b"sidecar", attempt.stderr)
+            self.assertEqual(path.read_bytes(), before)
 
     def test_earlier_results_survive_later_error(self):
         result = run_cli(script=b"SELECT 'ok;'; SELECT * FROM missing;")

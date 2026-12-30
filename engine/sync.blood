@@ -1,0 +1,59 @@
+namespace bloodsql
+
+priv fn posix_flush(fd: std.os.Fd, path: str) needs { std.os.Libc } fails { std.sys.IoError } {
+    loop {
+        let _ = std.os.Libc.fsync(fd.borrow().raw_fd()) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                fail std.sys.io_of(code, path)
+            },
+        }
+        return
+    }
+}
+
+// AtomicFile still owns staging, close, rename and cleanup. Only the two flush
+// requests change from the macOS default, which asks for F_FULLFSYNC.
+priv layer PosixFlush(mode: u32): std.sys.Fs needs { std.sys.Fs, std.os.Libc } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        if std.sys.Fs.native_fd(fd).is_none() { return std.sys.Fs.sync(fd, how)? }
+        if mode != 0 {
+            std.os.fchmod(fd.borrow().raw_fd(), mode & 0o777) catch {
+                std.os.Errno { code } => fail std.sys.io_of(code, ""),
+            }
+        }
+        posix_flush(fd, "")?
+    }
+
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        let at = if dir.view_of().len() == 0 { std.path.OsPath.from_str(".") } else { dir.clone() }
+        let fd = std.sys.Fs.open_os(at, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        if std.sys.Fs.native_fd(fd).is_none() { return std.sys.Fs.sync_dir_os(dir)? }
+        if std.sys.Fs.stat_fd(fd)?.kind != .Dir {
+            fail std.sys.IoError { kind: .NotDir, path: at.display_safe() }
+        }
+        posix_flush(fd, at.display_safe())?
+    }
+    ..
+}
+
+priv layer FsyncWrites: std.sys.Fs needs { std.sys.Fs, std.os.Libc } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        let mode = if file_stat(path)? is .Some(s) {
+            if s.kind != .File || s.nlink != 1 {
+                fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+            }
+            s.mode.to_u32()
+        } else { 0 }
+        let file = std.sys.AtomicFile.create(path, 0o600)?
+        file.write_all(bytes) catch {
+            e => {
+                file.abort()
+                fail move e
+            },
+        }
+        provide { PosixFlush(mode) } { file.commit_durable(.Stable)? }
+    }
+    ..
+}

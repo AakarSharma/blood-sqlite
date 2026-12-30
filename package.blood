@@ -1,4 +1,5 @@
 Package {
+    ffi: Ffi {}
     name: "bloodsql"
     version: "0.3.0"
     entry: "bloodsql.main"
