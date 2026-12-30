@@ -15,8 +15,11 @@ priv fn posix_flush(fd: std.os.Fd, path: str) needs { std.os.Libc } fails { std.
 // AtomicFile still owns staging, close, rename and cleanup. Only the two flush
 // requests change from the macOS default, which asks for F_FULLFSYNC.
 priv layer PosixFlush(mode: u32): std.sys.Fs needs { std.sys.Fs, std.os.Libc } {
+    let native_file: std.sync.Atomic<u32> = std.sync.Atomic.new(0u32)
+
     fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
         if std.sys.Fs.native_fd(fd).is_none() { return std.sys.Fs.sync(fd, how)? }
+        native_file.store(1u32, .Relaxed)
         if mode != 0 {
             std.os.fchmod(fd.borrow().raw_fd(), mode & 0o777) catch {
                 std.os.Errno { code } => fail std.sys.io_of(code, ""),
@@ -26,6 +29,7 @@ priv layer PosixFlush(mode: u32): std.sys.Fs needs { std.sys.Fs, std.os.Libc } {
     }
 
     fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        if native_file.load(.Relaxed) == 0 { return std.sys.Fs.sync_dir_os(dir)? }
         let at = if dir.view_of().len() == 0 { std.path.OsPath.from_str(".") } else { dir.clone() }
         let fd = std.sys.Fs.open_os(at, .ReadNonBlock)?
         defer std.sys.Fs.close_quiet(move fd)

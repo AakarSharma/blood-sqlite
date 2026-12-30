@@ -19,7 +19,20 @@ test "positioned reads validate leaf runs, projected fields and index keys" {
         let .Some(columns) = file.decode_columns_from([plan.clone()])? else { fail bloodsql.error("missing columns") }
         let .Some(full) = expected else { fail bloodsql.error("missing in-memory columns") }
         assert columns[0].len() == full[0].len()
-        assert columns[0].integers == full[0].integers && columns[0].texts == full[0].texts
+        assert columns[0].integers.len() == full[0].integers.len()
+        assert columns[0].texts.len() == full[0].texts.len()
+        for field in 0..full[0].integers.len() {
+            assert columns[0].integers[field].len() == full[0].integers[field].len()
+            for i in 0..full[0].integers[field].len() {
+                assert columns[0].integers[field].at(i) == full[0].integers[field].at(i)
+            }
+        }
+        for field in 0..full[0].texts.len() {
+            assert columns[0].texts[field].len() == full[0].texts[field].len()
+            for i in 0..full[0].texts[field].len() {
+                assert columns[0].texts[field].at(i) == full[0].texts[field].at(i)
+            }
+        }
         for i in 0..columns[0].len() { assert columns[0].rowid(i) == full[0].rowid(i) }
     }
     provide { ColumnPages(bytes, true) } {
@@ -39,7 +52,7 @@ test "positioned reads account for freelist trunks and page reserves" {
     let file = Snapshot.open_header(bytes[..100], bytes.len())?
     provide { ColumnPages(bytes, false) } {
         let .Some(data) = file.decode_columns_from([plan.clone()])? else { fail bloodsql.error("missing data") }
-        assert data[0].integers[0] == [17]
+        assert data[0].integers[0].len() == 1 && data[0].integers[0].at(0) == 17
     }
     let invalid = bytes.clone()
     invalid.put_u32_be(2056, 2)
