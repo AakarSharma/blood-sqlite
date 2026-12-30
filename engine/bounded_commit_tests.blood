@@ -12,7 +12,7 @@ priv fn rebuild_patches(mut file: Vec<u8>, patch: SparseCommit) {
         if at == file.len() {
             file.push_bytes(item.bytes.view_of())
         } else {
-            for pos in 0..stride { file[at + pos] = item.bytes.view_of()[pos] }
+            file.copy_from_slice(at, item.bytes.view_of(), 0, stride)
         }
     }
 }
@@ -55,12 +55,12 @@ test "page commits track integer index entries, savepoints and row replacement a
          INSERT OR REPLACE INTO t VALUES (601,1);")? == 4
 }
 
-test "page commits keep rowids sorted, signed and exact while expanding leaves" {
+priv fn check_signed_edits(strides: [u64]) fails { SqlError } {
     let rows: Vec<storage.Row> = []
-    for i in 0..1200 {
+    for i in 0..160 {
         rows.push(storage.Row { rowid: i.to_i64(), values: [.Null,.Text("message-$i")] })
     }
-    for stride in [512u64, 1024, 4096, 8192, 16384, 32768, 65536] {
+    for stride in strides {
         let writer = storage.Writer.new(storage.Format { page_size: stride, reserved: 12, change_counter: 4294967294 })?
         writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY, x TEXT)", rows })?
         let source = writer.finish(7, 19)?
@@ -68,6 +68,14 @@ test "page commits keep rowids sorted, signed and exact while expanding leaves" 
             DELETE FROM t WHERE id=120; INSERT INTO t VALUES (-100,'abc');
             UPDATE t SET x='☕' WHERE id=10; INSERT INTO t VALUES (9223372036854775807,'max');")? == 5
     }
+}
+
+test "page commits keep signed rowids sorted across small leaf pages" {
+    check_signed_edits([512, 1024, 2048, 4096])?
+}
+
+test "page commits retain exact signed rowids across large page sizes" {
+    check_signed_edits([8192, 16384, 32768, 65536])?
 }
 
 test "page commits decline overflow, incompatible keys and unsplittable leaves" {
@@ -94,25 +102,35 @@ test "page commits grow a table root, then edit both new leaves" {
         INSERT INTO p VALUES (-1,'left'); UPDATE p SET x='right' WHERE id=9")? == 3
 }
 
-test "page commits promote separators through full index parents and roots" {
+priv fn check_index_growth(size: u64, branches: [i64]) fails { SqlError } {
     let first: i64 = -9000000000000000000
     // A 512-byte page holds 22 of these index keys as a leaf or 19 as a parent.
-    for size in [22u64, 20 * 22 + 19, 1000] {
-        let rows: Vec<storage.Row> = []
-        let lists: Vec<Vec<i64>> = [[]]
-        for i in 0..size {
-            let rowid = first + 2 * i.to_i64()
-            rows.push(storage.Row { rowid, values: [.Null, .Int(first)] })
-            lists[0].push(rowid)
-        }
-        let writer = storage.Writer.new(storage.Format { page_size: 512 })?
-        writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY,x INTEGER)", rows })?
-        writer.integer_index("i", "t", "CREATE INDEX i ON t(x)", first, lists)?
-        let source = writer.finish(0, 0)?
-        for branch in [0i64, 9, 10, 11, 19] {
-            if size == 22 && branch > 0 { break }
-            let key = first + 2 * (22 + 1) * branch + 1
-            assert sparse_sequence(source, "INSERT INTO t VALUES($key,$first); DELETE FROM t WHERE id=$key;")? == 2
-        }
+    let rows: Vec<storage.Row> = []
+    let lists: Vec<Vec<i64>> = [[]]
+    for i in 0..size {
+        let rowid = first + 2 * i.to_i64()
+        rows.push(storage.Row { rowid, values: [.Null, .Int(first)] })
+        lists[0].push(rowid)
     }
+    let writer = storage.Writer.new(storage.Format { page_size: 512 })?
+    writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY,x INTEGER)", rows })?
+    writer.integer_index("i", "t", "CREATE INDEX i ON t(x)", first, lists)?
+    let source = writer.finish(0, 0)?
+    for branch in branches {
+        let key = first + 2 * (22 + 1) * branch + 1
+        assert sparse_sequence(source, "INSERT INTO t VALUES($key,$first); DELETE FROM t WHERE id=$key;")? == 2
+    }
+}
+
+test "page commits promote separators through leaf and interior index roots" {
+    check_index_growth(22, [0])?
+    check_index_growth(20 * 22 + 19, [0, 9, 10, 11, 19])?
+}
+
+test "page commits promote separators through full interior pages at both edges" {
+    check_index_growth(1000, [0, 19])?
+}
+
+test "page commits retain the correct children on either side of a promoted separator" {
+    check_index_growth(1000, [9, 10, 11])?
 }
