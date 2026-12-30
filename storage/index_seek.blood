@@ -1,0 +1,86 @@
+namespace bloodsql.storage
+
+priv struct IndexPage {
+    priv bytes: [u8],
+    priv node: Node,
+    priv records: Vec<Vec<bloodsql.Value>>,
+}
+
+priv fn fill_record(file: Snapshot, mut page: IndexPage, pos: u64, mut seen: std.BitSet) fails { bloodsql.SqlError } {
+    if !page.records[pos].is_empty() { return }
+    let cell = cell_reader(page.bytes, page.node, pos)?
+    if !page.node.leaf { let _ = cell.skip(4) }
+    let size = varint(mut cell)?
+    let record = read_payload(file, mut seen, mut cell, size, true)?
+    check_key(record)?
+    page.records[pos] = move record
+}
+
+priv fn lower_index_cell(
+    file: Snapshot, mut page: IndexPage, start: u64, range: u64, mut seen: std.BitSet,
+    compare: (bloodsql.Value, u64) -> Ordering,
+) -> u64 fails { bloodsql.SqlError } {
+    let lo = start
+    let hi = page.node.count
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        fill_record(file, mut page, mid, mut seen)?
+        if compare(page.records[mid][0], range) == .Less { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv struct IndexSelection {
+    priv seen: std.BitSet,
+    priv records: Vec<Vec<bloodsql.Value>> = [],
+    priv leaf_depth: u64 = 0,
+}
+
+priv fn seek_index(
+    file: Snapshot, root: u64, first: u64, end: u64, depth: u64, mut result: IndexSelection,
+    compare: (bloodsql.Value, u64) -> Ordering,
+) fails { bloodsql.SqlError } {
+    if depth > 32 { fail bloodsql.error("SQLite tree exceeds depth limit") }
+    let bytes = claim(file, mut result.seen, root)?
+    let node = read_node(bytes, root, true)?
+    if depth > 1 && node.count == 0 { fail bloodsql.error("Empty SQLite child page") }
+    if node.leaf {
+        if result.leaf_depth == 0 { result.leaf_depth = depth }
+        if result.leaf_depth != depth { fail bloodsql.error("Unbalanced SQLite tree") }
+    }
+    let page = IndexPage { bytes, node, records: Vec.filled(node.count, []) }
+    let start = first
+    let pos: u64 = 0
+    let advance = false
+    while start < end {
+        if !advance { pos = lower_index_cell(file, mut page, pos, start, mut result.seen, compare)? }
+        if pos == node.count {
+            if !node.leaf { seek_index(file, node.right, start, end, depth + 1, mut result, compare)? }
+            return
+        }
+        fill_record(file, mut page, pos, mut result.seen)?
+        let stop = start
+        while stop < end && compare(page.records[pos][0], stop) != .Less { stop += 1 }
+        if stop == start { fail bloodsql.error("Out-of-order SQLite index key") }
+        if !node.leaf {
+            let cell = cell_reader(bytes, node, pos)?
+            let .Some(left) = cell.u32_be() else { fail bloodsql.error("Missing SQLite index child") }
+            seek_index(file, left.to_u64(), start, stop, depth + 1, mut result, compare)?
+        }
+        // An interior record belongs to the result and its prefix may repeat in either child.
+        advance = compare(page.records[pos][0], stop - 1) == .Equal
+        if advance { result.records.push(std.mem.take(mut page.records[pos])) }
+        start = if advance { stop - 1 } else { stop }
+        pos += 1
+    }
+}
+
+/// The comparator classifies the leading value against each sorted, disjoint interval.
+pub fn Snapshot.read_index(
+    file: Snapshot, root: u64, count: u64, compare: (bloodsql.Value, u64) -> Ordering,
+) -> Vec<Vec<bloodsql.Value>> fails { bloodsql.SqlError } {
+    if count == 0 { return [] }
+    let result = IndexSelection { seen: std.BitSet.new() }
+    seek_index(file, root, 0, count, 1, mut result, compare)?
+    result.records
+}

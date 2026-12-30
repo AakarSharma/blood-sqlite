@@ -1,0 +1,91 @@
+namespace bloodsql
+
+priv fn probe_batch(sql: str) -> Vec<Prepared> fails { SqlError } {
+    let batch: Vec<Prepared> = []
+    let offset: u64 = 0
+    while prepare_next(sql, mut offset)? is .Some(stmt) { batch.push(move stmt) }
+    batch
+}
+
+priv fn indexed_image() -> Vec<u8> fails { SqlError } {
+    let db = Database.new()
+    let sql = "CREATE TABLE t(id INTEGER PRIMARY KEY,x TEXT UNIQUE);
+        INSERT INTO t VALUES(-5,'a'),(1,'b'),(2,'c'),(3,'d'),(4,'e'),(5,'f'),(6,'g');
+        CREATE TABLE other(n);
+        INSERT INTO other VALUES(7),(8),(9);"
+    for stmt in probe_batch(sql)? { let _ = db.execute(stmt, [])? }
+    export_catalog(db.catalog)?
+}
+
+test "primary seek merges repeated, adjacent and overlapping predicates with SQL semantics" {
+    let query = "SELECT x FROM t WHERE id = -5;
+        SELECT x FROM t WHERE rowid = -5;
+        SELECT count(*) FROM t WHERE 2 <= id AND id < 4;
+        SELECT sum(id) FROM t WHERE id BETWEEN 3 AND 4 AND x != 'c';
+        SELECT x FROM t WHERE id = '99';
+        SELECT n FROM other WHERE _rowid_ = 2;"
+    let batch = probe_batch(query)?
+    let bytes = indexed_image()?
+    let catalog = load_for_read(bytes, batch)?
+    assert catalog.tables[0].rows.len() == 4
+    assert catalog.tables[1].rows.len() == 1
+    let selected = Database { catalog: move catalog, readonly: true }
+    let full = Database { catalog: load_catalog(bytes)?, readonly: true }
+    for stmt in batch {
+        assert selected.execute(stmt, [])?.data == full.execute(stmt, [])?.data
+    }
+}
+
+test "primary seek uses full images for mixed writes and unsupported query shapes" {
+    let bytes = indexed_image()?
+    let scripts: Vec<str> = [
+        "SELECT id FROM t WHERE id=2; DELETE FROM t WHERE id=1;",
+        "SELECT * FROM t WHERE id=3; SELECT * FROM t;",
+        "SELECT id FROM t WHERE id=1 OR id=2;",
+        "SELECT id FROM t WHERE id=1.5;",
+        "SELECT id FROM t WHERE id=2; SELECT missing FROM t WHERE id=2;",
+    ]
+    for sql in scripts {
+        let catalog = load_for_read(bytes, probe_batch(sql)?)?
+        assert catalog.tables[0].rows.len() == 7
+        assert catalog.tables[0].indexes[0].entries.len() == 7
+    }
+}
+
+test "strict bounds on signed rowid extrema can produce an empty selection" {
+    let batch = probe_batch("SELECT * FROM t WHERE id > 9223372036854775807;
+        SELECT * FROM t WHERE id < -9223372036854775808;
+        SELECT * FROM t WHERE id > 5 AND id < 3;")?
+    let catalog = load_for_read(indexed_image()?, batch)?
+    assert catalog.tables[0].rows.is_empty()
+}
+
+test "secondary seeks merge ranges and validate selected index records" {
+    let batch = probe_batch("SELECT id FROM t WHERE x='a';
+        SELECT x FROM t WHERE x BETWEEN 'c' AND 'd';
+        SELECT count(*) FROM t WHERE x > 'c' AND x < 'f';
+        SELECT id FROM t WHERE x='a';")?
+    let bytes = indexed_image()?
+    let catalog = load_for_read(bytes, batch)?
+    assert catalog.tables[0].rows.len() == 4
+    assert catalog.tables[0].indexes[0].entries.len() == 4
+    let selected = Database { catalog: move catalog, readonly: true }
+    let full = Database { catalog: load_catalog(bytes)?, readonly: true }
+    for stmt in batch { assert selected.execute(stmt, [])?.data == full.execute(stmt, [])?.data }
+
+    let bad = indexed_fixture([[.Text("b"), .Int(4)], [.Text("z"), .Int(1)]])?
+    let query = probe_batch("SELECT * FROM t WHERE s='b'")?
+    assert (try load_for_read(bad, query)).is_err()
+}
+
+test "joins narrow the first source but retain every row of a later source" {
+    let batch = probe_batch("SELECT id,n FROM t LEFT JOIN other ON id=n WHERE id=1;
+        SELECT id,n FROM t JOIN other ON id+6=n WHERE id=2;")?
+    let bytes = indexed_image()?
+    let catalog = load_for_read(bytes, batch)?
+    assert catalog.tables[0].rows.len() == 2
+    assert catalog.tables[1].rows.len() == 3
+    let selected = Database { catalog: move catalog, readonly: true }
+    let full = Database { catalog: load_catalog(bytes)?, readonly: true }
+    for stmt in batch { assert selected.execute(stmt, [])?.data == full.execute(stmt, [])?.data }
+}

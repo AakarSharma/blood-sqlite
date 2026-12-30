@@ -35,6 +35,18 @@ pub fn Snapshot.open(data: [u8]) -> Snapshot fails { bloodsql.SqlError } {
     Snapshot { data, page_size: size, usable, pages }
 }
 
+pub fn Snapshot.has_reserved_data(file: Snapshot) -> bool {
+    if file.page_size == file.usable { return false }
+    let pos = file.usable
+    while pos < file.data.len() {
+        for byte in file.data[pos..pos + file.page_size - file.usable] {
+            if byte != 0 { return true }
+        }
+        pos += file.page_size
+    }
+    false
+}
+
 priv fn claim(file: Snapshot, mut seen: std.BitSet, number: u64) -> [u8] from { file } fails { bloodsql.SqlError } {
     if number == 0 || number > file.pages || number == 1073741824 / file.page_size + 1 ||
         seen.get(number) || !seen.set(number) {
@@ -170,11 +182,8 @@ priv fn walk(
     let areas = Vec.with_capacity<Extent>(node.count)
     let occupied: u64 = 0
     for i in 0..node.count {
-        let at = std.bytes.load_u16_be(page, node.pointers + i * 2).to_u64()
-        if at < node.tail || at + 4 > page.len() {
-            fail bloodsql.error("Invalid SQLite cell pointer on page $number")
-        }
-        let cell = std.bytes.Reader.new(page[at..])
+        let cell = cell_reader(page, node, i)?
+        let at = page.len() - cell.remaining()
         if !node.leaf {
             let .Some(left) = cell.u32_be() else { fail bloodsql.error("Missing SQLite child pointer") }
             walk(file, mut seen, left.to_u64(), depth + 1, mut tree)?

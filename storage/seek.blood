@@ -1,0 +1,99 @@
+namespace bloodsql.storage
+
+@derive(Copy)
+pub struct RowRange {
+    pub first: i64 = std.i64.MIN,
+    pub last: i64 = std.i64.MAX,
+}
+
+priv fn cell_reader(page: [u8], node: Node, i: u64) -> std.bytes.Reader fails { bloodsql.SqlError } {
+    let at = std.bytes.load_u16_be(page, node.pointers + i * 2).to_u64()
+    if at < node.tail || at + 4 > page.len() { fail bloodsql.error("Invalid SQLite cell pointer") }
+    std.bytes.Reader.new(page[at..])
+}
+
+priv fn lower_cell(page: [u8], node: Node, start: u64, key: i64) -> u64 fails { bloodsql.SqlError } {
+    let lo = start
+    let hi = node.count
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let cell = cell_reader(page, node, mid)?
+        if node.leaf { let _ = varint(mut cell)? } else { let _ = cell.skip(4) }
+        if varint(mut cell)?.to_i64() < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv struct Selection {
+    priv seen: std.BitSet,
+    priv rows: Vec<Row> = [],
+    priv leaf_depth: u64 = 0,
+}
+
+priv fn select_rows(
+    file: Snapshot, page: [u8], node: Node, ranges: [RowRange], mut result: Selection,
+) fails { bloodsql.SqlError } {
+    let pos: u64 = 0
+    for interval in ranges {
+        pos = lower_cell(page, node, pos, interval.first)?
+        while pos < node.count {
+            let cell = cell_reader(page, node, pos)?
+            let size = varint(mut cell)?
+            let rowid = varint(mut cell)?.to_i64()
+            if rowid > interval.last { break }
+            if rowid < interval.first ||
+                (!result.rows.is_empty() && result.rows[result.rows.len() - 1].rowid >= rowid) {
+                fail bloodsql.error("Out-of-order SQLite rowid")
+            }
+            let values = read_payload(file, mut result.seen, mut cell, size, false)?
+            result.rows.push(Row { rowid, values })
+            pos += 1
+        }
+    }
+}
+
+priv fn seek_rows(
+    file: Snapshot, root: u64, ranges: [RowRange], depth: u64, mut result: Selection,
+) fails { bloodsql.SqlError } {
+    if depth > 32 { fail bloodsql.error("SQLite tree exceeds depth limit") }
+    let page = claim(file, mut result.seen, root)?
+    let node = read_node(page, root, false)?
+    if depth > 1 && node.count == 0 { fail bloodsql.error("Empty SQLite child page") }
+    if node.leaf {
+        if result.leaf_depth == 0 { result.leaf_depth = depth }
+        if result.leaf_depth != depth { fail bloodsql.error("Unbalanced SQLite tree") }
+        return select_rows(file, page, node, ranges, mut result)?
+    }
+
+    let start: u64 = 0
+    let pos: u64 = 0
+    while start < ranges.len() {
+        pos = lower_cell(page, node, pos, ranges[start].first)?
+        if pos == node.count {
+            return seek_rows(file, node.right, ranges[start..], depth + 1, mut result)?
+        }
+        let cell = cell_reader(page, node, pos)?
+        let .Some(child) = cell.u32_be() else { fail bloodsql.error("Missing SQLite child pointer") }
+        let upper = varint(mut cell)?.to_i64()
+        if upper < ranges[start].first { fail bloodsql.error("Invalid SQLite table separator") }
+        let stop = start + 1
+        while stop < ranges.len() && ranges[stop].first <= upper { stop += 1 }
+        seek_rows(file, child.to_u64(), ranges[start..stop], depth + 1, mut result)?
+        // Only the final interval can continue into the following child.
+        start = if ranges[stop - 1].last > upper { stop - 1 } else { stop }
+        pos += 1
+    }
+}
+
+/// Visit sorted disjoint inclusive ranges, reading payloads only for matching keys.
+pub fn Snapshot.read_rows(file: Snapshot, root: u64, ranges: [RowRange]) -> Vec<Row> fails { bloodsql.SqlError } {
+    if ranges.is_empty() { return [] }
+    for i in 0..ranges.len() {
+        if ranges[i].first > ranges[i].last || (i > 0 && ranges[i - 1].last >= ranges[i].first) {
+            fail bloodsql.error("Expected sorted disjoint SQLite rowid ranges")
+        }
+    }
+    let result = Selection { seen: std.BitSet.new() }
+    seek_rows(file, root, ranges, 1, mut result)?
+    result.rows
+}

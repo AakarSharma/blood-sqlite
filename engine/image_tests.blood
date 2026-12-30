@@ -80,6 +80,9 @@ test "empty and ordinary images are writable, extension reserves are protected" 
     check_writable_image([])?
     let bytes = export_catalog(Catalog {})?
     check_writable_image(bytes)?
-    bytes[20] = 16
+    bytes[20] = 12
+    bytes.put_u16_be(105, 4084)
+    check_writable_image(bytes)?
+    bytes[4095] = 1
     assert (try check_writable_image(bytes)).is_err()
 }

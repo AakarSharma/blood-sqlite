@@ -1,0 +1,136 @@
+namespace bloodsql
+
+priv fn simple_read(stmt: Statement) -> bool {
+    let .Select(q) = stmt.kind else { return false }
+    !stmt.explain && stmt.params == 0 && !q.sources.is_empty() && q.filter != NONE &&
+        q.ctes.is_empty() && q.derived.is_empty() && q.compounds.is_empty() && q.subqueries.is_empty()
+}
+
+priv fn restrict_range(mut range: storage.RowRange, kind: BoundKind, key: i64) {
+    match kind {
+        .Equal => {
+            range.first = std.num.max(range.first, key)
+            range.last = std.num.min(range.last, key)
+        },
+        .Lower(inclusive) => {
+            if !inclusive && key == std.i64.MAX {
+                range = storage.RowRange { first: 1, last: 0 }
+                return
+            }
+            range.first = std.num.max(range.first, if inclusive { key } else { key + 1 })
+        },
+        .Upper(inclusive) => {
+            if !inclusive && key == std.i64.MIN {
+                range = storage.RowRange { first: 1, last: 0 }
+                return
+            }
+            range.last = std.num.min(range.last, if inclusive { key } else { key - 1 })
+        },
+    }
+}
+
+priv struct Request {
+    priv full: bool = false,
+    priv index: Option<u64> = .None,
+    priv rows: Vec<storage.RowRange> = [],
+    priv keys: Vec<KeyRange> = [],
+}
+
+priv fn request_range(tables: [Relation], stmt: Statement, mut requests: Vec<Request>) -> bool fails { SqlError } {
+    let .Select(q) = stmt.kind else { return false }
+    let p = bind_program(tables, stmt.exprs, [], Counters {}, q.sources, q.items, true)?
+    let scan = plan_scan(p, 0, q.filter, q.sources[0].on, q.sources[0].left)
+    if scan.bounds.is_empty() { return false }
+    let id = p.sources[0]
+    for i in 1..p.sources.len() { requests[p.sources[i]].full = true }
+    if requests[id].index is .Some(index) && index != scan.index { requests[id].full = true }
+    if requests[id].full { return true }
+
+    requests[id].index = .Some(scan.index)
+    let rows = storage.RowRange {}
+    let keys = KeyRange {}
+    for bound in scan.bounds {
+        let key = scan_key(p, Frame { positions: [], totals: [] }, tables[id], bound)?
+        if scan.index == NONE {
+            let .Int(n) = key else { return false }
+            restrict_range(mut rows, bound.kind, n)
+        } else {
+            constrain_key(mut keys, bound.kind, move key)
+        }
+    }
+    if scan.index != NONE {
+        requests[id].keys.push(move keys)
+    } else if rows.first <= rows.last {
+        requests[id].rows.push(rows)
+    }
+    true
+}
+
+priv fn coalesce_ranges(mut ranges: Vec<storage.RowRange>) {
+    if ranges.len() < 2 { return }
+    ranges.sort_unstable_by { a, b => a.first.cmp(b.first) }
+    let last: u64 = 0
+    for i in 1..ranges.len() {
+        if ranges[i].first <= ranges[last].last.saturating_add(1) {
+            ranges[last].last = std.num.max(ranges[last].last, ranges[i].last)
+        } else {
+            last += 1
+            ranges[last] = ranges[i]
+        }
+    }
+    ranges.truncate(last + 1)
+}
+
+priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request: Request) fails { SqlError } {
+    if request.full {
+        restore_rows(mut t, snapshot.read_rows(t.rootpage, [storage.RowRange {}])?)?
+        for idx in mut t.indexes {
+            idx.entries = snapshot.read_index(idx.rootpage, 1, { _, _ => .Equal })?
+            validate_entries(idx, t.rows)?
+        }
+        return
+    }
+    let .Some(index) = request.index else { return }
+    if index == NONE {
+        coalesce_ranges(mut request.rows)
+        t.indexes.clear()
+        restore_rows(mut t, snapshot.read_rows(t.rootpage, request.rows)?)?
+        return
+    }
+
+    let idx = t.indexes.remove(index) catch { NotFound => fail error("missing planned index") }
+    t.indexes.clear()
+    let ranges = union_keys(move request.keys)
+    idx.entries = snapshot.read_index(idx.rootpage, ranges.len(), { key, i => key_position(key, ranges[i]) })?
+    let ids = Vec.with_capacity<storage.RowRange>(idx.entries.len())
+    for entry in idx.entries {
+        let key = record_rowid(entry)
+        ids.push(storage.RowRange { first: key, last: key })
+    }
+    coalesce_ranges(mut ids)
+    restore_rows(mut t, snapshot.read_rows(t.rootpage, ids)?)?
+    validate_entries(idx, t.rows)?
+    t.indexes.push(move idx)
+}
+
+/// The returned catalog belongs only to this immutable batch. Never persist it or reuse it for other SQL.
+priv fn load_for_read(bytes: [u8], statements: [Prepared]) -> Catalog fails { SqlError } {
+    if bytes.is_empty() || statements.is_empty() { return load_catalog(bytes)? }
+    for prepared in statements {
+        if !simple_read(prepared.statement) { return load_catalog(bytes)? }
+    }
+    let snapshot = storage.Snapshot.open(bytes)?
+    let catalog = restore_catalog(snapshot.schema()?)?
+    let requests = Vec.filled<Request>(catalog.tables.len(), Request {})
+    for prepared in statements {
+        // Let execution report a binding or evaluation failure at its original statement boundary.
+        let eligible = request_range(catalog.tables, prepared.statement, mut requests) ?? false
+        if !eligible { return load_catalog(bytes)? }
+    }
+    let i: u64 = 0
+    for request in move requests {
+        read_relation(snapshot, mut catalog.tables[i], move request)?
+        i += 1
+    }
+    catalog
+}

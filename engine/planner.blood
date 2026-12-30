@@ -127,19 +127,24 @@ priv fn seek(t: Relation, index: u64, key: Value, after: bool) -> u64 {
     index_bound(t.indexes[index].entries, [key.clone()], after)
 }
 
+priv fn scan_key(p: Program, frame: Frame, t: Relation, bound: Bound) -> Value fails { SqlError } {
+    let a = if bound.column == NONE { Affinity.Integer } else { t.fields[bound.column].affinity }
+    let ba = p.slots[bound.rhs].affinity
+    let k = evaluate(p, frame, bound.rhs)?
+    if numeric_affinity(a) && !numeric_affinity(ba) && k is .Text(_) {
+        k = apply_affinity(move k, .Numeric)
+    } else if a == .Text && ba == .None {
+        k = apply_affinity(move k, .Text)
+    }
+    k
+}
+
 priv fn scan_span(p: Program, frame: Frame, scan: Scan) -> Span fails { SqlError } {
     let t = p.tables[p.sources[scan.source]]
     let lo: u64 = 0
     let hi = t.rows.len()
     for bound in scan.bounds {
-        let a = if bound.column == NONE { Affinity.Integer } else { t.fields[bound.column].affinity }
-        let ba = p.slots[bound.rhs].affinity
-        let k = evaluate(p, frame, bound.rhs)?
-        if numeric_affinity(a) && !numeric_affinity(ba) && k is .Text(_) {
-            k = apply_affinity(move k, .Numeric)
-        } else if a == .Text && ba == .None {
-            k = apply_affinity(move k, .Text)
-        }
+        let k = scan_key(p, frame, t, bound)?
         match bound.kind {
             .Equal => {
                 lo = std.num.max(lo, seek(t, scan.index, k, false))

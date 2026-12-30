@@ -208,11 +208,10 @@ priv fn export_catalog(catalog: Catalog) -> Vec<u8> fails { SqlError } {
 }
 
 priv fn check_writable_image(data: [u8]) fails { SqlError } {
-    if data.len() > 20 && data[20] != 0 {
+    if !data.is_empty() && storage.Snapshot.open(data)?.has_reserved_data() {
         fail error("refusing to overwrite a database with reserved extension bytes")
     }
 }
-
 
 priv fn restore_roots(mut catalog: Catalog, data: [u8]) fails { SqlError } {
     let snapshot = storage.Snapshot.open(data)?

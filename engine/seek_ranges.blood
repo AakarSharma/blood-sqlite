@@ -1,0 +1,82 @@
+namespace bloodsql
+
+// Half-open intervals can start or end immediately before or after an equal key.
+priv struct Endpoint {
+    priv key: Value,
+    priv after: bool,
+}
+
+priv struct KeyRange {
+    priv lower: Option<Endpoint> = .None,
+    priv upper: Option<Endpoint> = .None,
+}
+
+priv fn compare_endpoint(a: Endpoint, b: Endpoint) -> Ordering {
+    let cmp = compare(a.key, b.key)
+    if cmp != .Equal { return cmp }
+    a.after.cmp(b.after)
+}
+
+priv fn compare_lower(a: KeyRange, b: KeyRange) -> Ordering {
+    let .Some(left) = a.lower else { return if b.lower.is_none() { .Equal } else { .Less } }
+    let .Some(right) = b.lower else { return .Greater }
+    compare_endpoint(left, right)
+}
+
+priv fn tighten_lower(mut range: KeyRange, move endpoint: Endpoint) {
+    if range.lower is .Some(prev) && compare_endpoint(prev, endpoint) != .Less { return }
+    range.lower = .Some(move endpoint)
+}
+
+priv fn tighten_upper(mut range: KeyRange, move endpoint: Endpoint) {
+    if range.upper is .Some(prev) && compare_endpoint(prev, endpoint) != .Greater { return }
+    range.upper = .Some(move endpoint)
+}
+
+priv fn constrain_key(mut range: KeyRange, kind: BoundKind, move key: Value) {
+    match kind {
+        .Equal => {
+            tighten_lower(mut range, Endpoint { key: key.clone(), after: false })
+            tighten_upper(mut range, Endpoint { key: move key, after: true })
+        },
+        .Lower(inclusive) => tighten_lower(mut range, Endpoint { key: move key, after: !inclusive }),
+        .Upper(inclusive) => tighten_upper(mut range, Endpoint { key: move key, after: inclusive }),
+    }
+}
+
+priv fn overlaps(left: KeyRange, right: KeyRange) -> bool {
+    let .Some(upper) = left.upper else { return true }
+    let .Some(lower) = right.lower else { return true }
+    compare_endpoint(lower, upper) != .Greater
+}
+
+priv fn union_keys(move ranges: Vec<KeyRange>) -> Vec<KeyRange> {
+    ranges.sort_unstable_by { a, b => compare_lower(a, b) }
+    let result: Vec<KeyRange> = []
+    for range in move ranges {
+        if range.lower is .Some(lo) && range.upper is .Some(hi) && compare_endpoint(lo, hi) != .Less {
+            continue
+        }
+        if result.is_empty() || !overlaps(result[result.len() - 1], range) {
+            result.push(move range)
+            continue
+        }
+        let last = result.len() - 1
+        if result[last].upper is .Some(prev) {
+            if range.upper is .Some(next) && compare_endpoint(prev, next) != .Less { continue }
+            result[last].upper = move range.upper
+        }
+    }
+    result
+}
+
+priv fn before_endpoint(value: Value, endpoint: Endpoint) -> bool {
+    let cmp = compare(value, endpoint.key)
+    cmp == .Less || (cmp == .Equal && endpoint.after)
+}
+
+priv fn key_position(value: Value, range: KeyRange) -> Ordering {
+    if range.lower is .Some(lo) && before_endpoint(value, lo) { return .Less }
+    if range.upper is .Some(hi) && !before_endpoint(value, hi) { return .Greater }
+    .Equal
+}
