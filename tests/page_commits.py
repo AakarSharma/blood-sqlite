@@ -79,6 +79,66 @@ class PageCommits(unittest.TestCase):
                 for expected, actual in zip_longest(ref.execute(rows), got.execute(rows)):
                     self.assertEqual(actual, expected)
 
+    def test_integer_index_order_and_table_bounds_across_leaf_groups(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "partitions.db"
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    PRAGMA page_size=4096;
+                    PRAGMA auto_vacuum=NONE;
+                    CREATE TABLE jobs(id INTEGER PRIMARY KEY, lane INTEGER, note TEXT);
+                """)
+                db.executemany("INSERT INTO jobs VALUES(?,7,?)", ((i, "x" * 52) for i in range(65536, 119536)))
+                db.execute("CREATE INDEX by_lane ON jobs(lane)")
+                db.commit()
+                root = db.execute("SELECT rootpage FROM sqlite_schema WHERE name='jobs'").fetchone()[0]
+            image = path.read_bytes()
+            self.assertGreater(len(image), 3 * 1024**2)
+            counts, separators = [], []
+
+            def number(at, size):
+                return int.from_bytes(image[at:at + size], "big")
+
+            def visit(page):
+                at = (page - 1) * 4096
+                count = number(at + 3, 2)
+                if image[at] == 13:
+                    counts.append(count)
+                    return
+                self.assertEqual(image[at], 5)
+                for i in range(count):
+                    cell = at + number(at + 12 + 2 * i, 2)
+                    visit(number(cell, 4))
+                    separators.append(cell + 4)
+                visit(number(at + 8, 4))
+
+            visit(root)
+            split = (len(counts) + 3) // 4
+            right = 65536 + sum(counts[:split])
+            command = [CLI, "--sync", "full", str(path)]
+            # A one-byte integer key and three-byte rowid give fixed-width index records.
+            prefix = bytes.fromhex("07 03 01 03 07")
+            left_key, right_key = (prefix + k.to_bytes(3, "big") for k in (right - 1, right))
+            a, b = (image.index(key) + len(prefix) for key in (left_key, right_key))
+            unordered = bytearray(image)
+            unordered[a:a + 3], unordered[b:b + 3] = unordered[b:b + 3], unordered[a:a + 3]
+            misplaced = bytearray(image)
+            misplaced[separators[split - 1] + 2] ^= 1
+            for case, damaged in (("inverted index rowids", unordered), ("misplaced separator", misplaced)):
+                with self.subTest(case=case):
+                    path.write_bytes(damaged)
+                    result = subprocess.run([*command, "DELETE FROM jobs WHERE id=65536"], capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(path.read_bytes(), damaged)
+                    self.assertFalse(Path(f"{path}-journal").exists())
+            path.write_bytes(image)
+            sql = f"UPDATE jobs SET lane=8 WHERE id BETWEEN {right - 1} AND {right};"
+            subprocess.run([*command, sql], check=True, capture_output=True, timeout=10)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                self.assertEqual(db.execute("SELECT id FROM jobs WHERE lane=8 ORDER BY id").fetchall(),
+                                 [(right - 1,), (right,)])
+
     def test_chained_edits_across_page_sizes(self):
         for size in (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536):
             with self.subTest(page_size=size):
