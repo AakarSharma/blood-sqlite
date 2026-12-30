@@ -1,0 +1,78 @@
+namespace bloodsql
+
+test "scalar string functions count text scalars and blob bytes" {
+    assert scalar("length", [.Text("A🐳é")])? == .Int(3)
+    assert scalar("octet_length", [.Text("A🐳é")])? == .Int(7)
+    assert scalar("length", [.Text("abc\0xyz")])? == .Int(3)
+    assert scalar("octet_length", [.Text("abc\0xyz")])? == .Int(7)
+    assert scalar("length", [.Blob([0, 255])])? == .Int(2)
+    assert scalar("instr", [.Text("あβc"), .Text("c")])? == .Int(3)
+    assert scalar("instr", [.Blob([0, 255, 1, 0]), .Blob([1, 0])])? == .Int(3)
+    assert scalar("instr", [.Text("abc"), .Text("d")])? == .Int(0)
+    assert scalar("unicode", [.Text("")])? == .Null
+    assert scalar("unicode", [.Text("🐳!")])? == .Int(128051)
+    assert scalar("char", [.Int(128051), .Int(65), .Int(-1)])? == .Text("🐳A�")
+    assert scalar("char", [])? == .Text("")
+}
+
+test "scalar substring uses one-based inclusive starts and signed lengths" {
+    assert scalar("substr", [.Text("é🐳abc"), .Int(2), .Int(3)])? == .Text("🐳ab")
+    assert scalar("substr", [.Text("abc"), .Int(0), .Int(2)])? == .Text("a")
+    assert scalar("substr", [.Text("abc"), .Int(-4), .Int(2)])? == .Text("a")
+    assert scalar("substr", [.Text("abc"), .Int(5), .Int(-2)])? == .Text("c")
+    assert scalar("substring", [.Text("abc"), .Int(-1)])? == .Text("c")
+    assert scalar("substr", [.Int(123), .Int(-2)])? == .Text("23")
+    assert scalar("substr", [.Blob([0, 1, 255]), .Int(2)])? == .Blob([1, 255])
+    assert scalar("substr", [.Text("abc"), .Int(std.i64.MAX), .Int(100)])? == .Text("")
+}
+
+test "scalar trimming, replacement, case and joining" {
+    assert scalar("trim", [.Text("  abc\t ")])? == .Text("abc\t")
+    assert scalar("ltrim", [.Text("あβabcあ"), .Text("βあ")])? == .Text("abcあ")
+    assert scalar("rtrim", [.Text("あabcβあ"), .Text("βあ")])? == .Text("あabc")
+    assert scalar("replace", [.Text("aaa"), .Text("aa"), .Text("b")])? == .Text("ba")
+    assert scalar("upper", [.Text("čAb")])? == .Text("čAB")
+    assert scalar("lower", [.Text("ÉAb")])? == .Text("Éab")
+    assert scalar("concat", [.Null, .Text("A"), .Int(3)])? == .Text("A3")
+    assert scalar("concat_ws", [.Text("-"), .Null, .Text(""), .Text("B"), .Int(2)])? == .Text("-B-2")
+    assert scalar("concat_ws", [.Null, .Text("A")])? == .Null
+    assert scalar("like", [.Text("A_%"), .Text("abc")])? == .Int(1)
+    assert scalar("glob", [.Text("A*"), .Text("abc")])? == .Int(0)
+}
+
+test "scalar numeric conversion, rounding and comparisons" {
+    assert scalar("abs", [.Text("-5")])? == .Real(5.0)
+    assert scalar("abs", [.Int(-5)])? == .Int(5)
+    assert (try scalar("abs", [.Int(std.i64.MIN)])).is_err()
+    assert scalar("sign", [.Text("-1e2")])? == .Int(-1)
+    assert scalar("sign", [.Text("invalid")])? == .Null
+    assert scalar("round", [.Real(-2.5)])? == .Real(-3.0)
+    assert scalar("round", [.Real(12.345), .Int(2)])? == .Real(12.35)
+    assert scalar("round", [.Real(1.005), .Int(2)])? == .Real(1.0)
+    assert scalar("nullif", [.Int(1), .Real(1.0)])? == .Null
+    assert scalar("nullif", [.Int(1), .Null])? == .Int(1)
+    assert scalar("min", [.Int(1), .Real(1.0)])? == .Real(1.0)
+    assert scalar("max", [.Int(1), .Real(1.0)])? == .Int(1)
+    assert scalar("min", [.Text("one"), .Int(3), .Null])? == .Null
+    assert scalar("max", [.Int(99), .Text("3")])? == .Text("3")
+}
+
+test "scalar quote, hex and null handling" {
+    assert scalar("typeof", [.Null])? == .Text("null")
+    assert scalar("quote", [.Text("Bob's bag\0truncated")])? == .Text("'Bob''s bag'")
+    assert scalar("quote", [.Blob([0, 255])])? == .Text("X'00FF'")
+    assert scalar("quote", [.Null])? == .Text("NULL")
+    assert scalar("quote", [.Real(1.5)])? == .Text("1.5")
+    assert scalar("quote", [.Real(1234567890123456.0)])? == .Text("1.234567890123456e+15")
+    assert scalar("unhex", [.Text("31\0FF")])? == .Blob([49])
+    assert scalar("hex", [.Text("é")])? == .Text("C3A9")
+    assert scalar("hex", [.Null])? == .Text("")
+    assert scalar("unhex", [.Text("FF-aa-00"), .Text("-")])? == .Blob([255, 170, 0])
+    assert scalar("unhex", [.Text("F-F"), .Text("-")])? == .Null
+    assert scalar("zeroblob", [.Int(3)])? == .Blob([0, 0, 0])
+    assert scalar("zeroblob", [.Null])? == .Blob([])
+    assert (try scalar("zeroblob", [.Int(std.i64.MAX)])).is_err()
+    assert scalar("length", [.Null])? == .Null
+    assert (try validate_scalar("length", 0)).is_err()
+    assert (try validate_scalar("no_such_function", 1)).is_err()
+}

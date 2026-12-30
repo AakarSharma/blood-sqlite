@@ -1,0 +1,255 @@
+namespace bloodsql
+
+priv const MAX_DEPTH: u8 = 96
+
+priv fn tallest(heights: Vec<u8>, ids: Vec<u64>) -> u8 {
+    let height: u8 = 0
+    for id in ids { height = std.num.max(height, heights[id]) }
+    height
+}
+
+// Flat operator chains build tall trees without recursing through the parser.
+priv fn add_expr(mut p: Parser, move expr: Expr) -> u64 fails { SqlError } {
+    let child: u8 = match expr {
+        .Literal(_) | .Column(_, _) | .Param(_) | .Star(_) => 0,
+        .Unary(_, a) | .Cast(a, _) => p.heights[a],
+        .Binary(_, a, b) => std.num.max(p.heights[a], p.heights[b]),
+        .Call(_, args, _) => tallest(p.heights, args),
+        .In(a, args) => std.num.max(p.heights[a], tallest(p.heights, args)),
+        .Between(a, b, c) => std.num.max(p.heights[a], std.num.max(p.heights[b], p.heights[c])),
+        .Case(a, pairs, b) => {
+            let high = tallest(p.heights, pairs)
+            if a != NONE { high = std.num.max(high, p.heights[a]) }
+            if b != NONE { high = std.num.max(high, p.heights[b]) }
+            high
+        },
+    }
+    if child >= MAX_DEPTH { fail error("expression tree is too deep") }
+    let id = p.exprs.len()
+    p.heights.push(child + 1)
+    p.exprs.push(move expr)
+    id
+}
+
+priv fn parse_numeric_literal(raw: str) -> Value fails { SqlError } {
+    if raw.starts_with("0x") || raw.starts_with("0X") {
+        let n = std.num.parse_u64_radix(raw[2..raw.len()], 16) catch {
+            std.Malformed { .. } | std.Overflow { .. } => fail error("invalid hex integer '$raw'"),
+        }
+        return .Int(n.to_i64())
+    }
+    let integer: Option<i64> = try std.num.parse_i64(raw)
+    if integer is .Some(i) { return .Int(i) }
+    let real = std.num.parse_f64(raw) catch {
+        std.Malformed { .. } => fail error("invalid numeric literal '$raw'"),
+    }
+    .Real(real)
+}
+
+priv fn parse_parameter(mut p: Parser) -> u64 fails { SqlError } {
+    let raw: view str = p.sql[p.token.start..p.token.end]
+    let id = p.params
+    if raw.byte(0) != '?' {
+        if p.named.get_cloned_str(raw) is .Some(existing) {
+            id = existing
+        } else {
+            p.named.insert(raw.to_owned(), id)
+        }
+    } else if raw.len() > 1 {
+        let n = std.num.parse_u64(raw[1..raw.len()]) catch {
+            std.Malformed { .. } | std.Overflow { .. } => fail error("invalid parameter index"),
+        }
+        if n == 0 { fail error("parameter indices start at 1") }
+        id = n - 1
+    }
+    if id >= 32766 { fail error("too many SQL parameters") }
+    p.params = std.num.max(p.params, id + 1)
+    advance(mut p)?
+    add_expr(mut p, .Param(id))?
+}
+
+priv fn expr_list(mut p: Parser) -> Vec<u64> fails { SqlError } {
+    let args: Vec<u64> = []
+    loop {
+        args.push(parse_expr(mut p, 1)?)
+        if !eat(mut p, ",")? { break }
+    }
+    args
+}
+
+priv fn parse_case(mut p: Parser) -> u64 fails { SqlError } {
+    let base = if p.token.key == "when" { NONE } else { parse_expr(mut p, 1)? }
+    let pairs: Vec<u64> = []
+    while eat(mut p, "when")? {
+        pairs.push(parse_expr(mut p, 1)?)
+        expect(mut p, "then")?
+        pairs.push(parse_expr(mut p, 1)?)
+    }
+    if pairs.is_empty() { fail unexpected(p, "WHEN") }
+    let fallback = if eat(mut p, "else")? { parse_expr(mut p, 1)? } else { NONE }
+    expect(mut p, "end")?
+    add_expr(mut p, .Case(base, pairs, fallback))?
+}
+
+priv fn parse_call(mut p: Parser, name: str) -> u64 fails { SqlError } {
+    let key = std.text.ascii_lower_str(name)
+    let args: Vec<u64> = []
+    let distinct = false
+    if !eat(mut p, ")")? {
+        if eat(mut p, "*")? {
+            if key != "count" { fail error("only count(*) accepts a wildcard argument") }
+            args.push(add_expr(mut p, .Star(""))?)
+        } else {
+            distinct = eat(mut p, "distinct")?
+            if !distinct && p.token.key == "all" { advance(mut p)? }
+            args = expr_list(mut p)?
+            if distinct && args.len() != 1 { fail error("DISTINCT requires exactly one argument") }
+        }
+        expect(mut p, ")")?
+    }
+    add_expr(mut p, .Call(key, args, distinct))?
+}
+
+priv fn parse_atom(mut p: Parser) -> u64 fails { SqlError } {
+    let raw: view str = p.sql[p.token.start..p.token.end]
+    if p.token.kind == .Number {
+        let value = if raw.contains("_") { parse_numeric_literal(raw.to_owned().replace("_", ""))? } else { parse_numeric_literal(raw)? }
+        advance(mut p)?
+        return add_expr(mut p, .Literal(value))?
+    }
+    if p.token.kind == .String {
+        let value = unquote(raw)
+        advance(mut p)?
+        return add_expr(mut p, .Literal(.Text(value)))?
+    }
+    if p.token.kind == .Blob {
+        let data = std.enc.hex_decode_vec(raw[2..raw.len() - 1]) catch {
+            std.Malformed { .. } => fail error("invalid blob literal '$raw'"),
+        }
+        advance(mut p)?
+        return add_expr(mut p, .Literal(.Blob(data)))?
+    }
+    if p.token.kind == .Param { return parse_parameter(mut p)? }
+    if eat(mut p, "(")? {
+        let id = parse_expr(mut p, 1)?
+        expect(mut p, ")")?
+        return id
+    }
+    if eat(mut p, "null")? { return add_expr(mut p, .Literal(.Null))? }
+    if p.token.key == "true" || p.token.key == "false" {
+        let literal = boolean(p.token.key == "true")
+        advance(mut p)?
+        p.last_boolean = add_expr(mut p, .Literal(literal))?
+        return p.last_boolean
+    }
+    if eat(mut p, "case")? { return parse_case(mut p)? }
+    if eat(mut p, "cast")? {
+        expect(mut p, "(")?
+        let target = parse_expr(mut p, 1)?
+        expect(mut p, "as")?
+        let declared = declared_type(mut p)?
+        if declared.is_empty() { fail unexpected(p, "a type") }
+        expect(mut p, ")")?
+        return add_expr(mut p, .Cast(target, declared))?
+    }
+    match p.token.key {
+        "+" | "-" | "~" | "not" => {
+            let op = p.token.key.clone()
+            advance(mut p)?
+            if op == "-" && p.token.kind == .Number && p.sql[p.token.start..p.token.end] == "9223372036854775808" {
+                advance(mut p)?
+                return add_expr(mut p, .Literal(.Int(std.i64.MIN)))?
+            }
+            let rhs = parse_expr(mut p, if op == "not" { 3 } else { 10 })?
+            return add_expr(mut p, .Unary(op, rhs))?
+        },
+        "and" | "or" | "as" | "is" | "in" | "between" | "when" | "then" | "else"
+        | "select" | "from" | "where" | "group" | "having" | "order" | "limit" | "join"
+        | "on" | "distinct" | "values" | "union" => fail unexpected(p, "an expression"),
+        _ => {},
+    }
+    let name = identifier(mut p)?
+    if eat(mut p, "(")? { return parse_call(mut p, name)? }
+    if eat(mut p, ".")? {
+        if eat(mut p, "*")? { return add_expr(mut p, .Star(name))? }
+        let column = identifier(mut p)?
+        return add_expr(mut p, .Column(name, column))?
+    }
+    add_expr(mut p, .Column("", name))?
+}
+
+priv fn precedence(op: str) -> u8 {
+    match op {
+        "or" => 1,
+        "and" => 2,
+        "=" | "==" | "!=" | "<>" | "is" | "isnull" | "notnull" | "in"
+        | "between" | "like" | "glob" | "not" => 4,
+        "<" | ">" | "<=" | ">=" => 5,
+        "&" | "|" | "<<" | ">>" => 6,
+        "+" | "-" => 7,
+        "*" | "/" | "%" => 8,
+        "||" => 9,
+        _ => 0,
+    }
+}
+
+priv fn parse_infix(mut p: Parser, lhs: u64, power: u8) -> u64 fails { SqlError } {
+    let op = p.token.key.clone()
+    advance(mut p)?
+    if op == "in" {
+        expect(mut p, "(")?
+        let items: Vec<u64> = if p.token.key == ")" { [] } else { expr_list(mut p)? }
+        expect(mut p, ")")?
+        return add_expr(mut p, .In(lhs, items))?
+    }
+    if op == "between" {
+        let low = parse_expr(mut p, 3)?
+        expect(mut p, "and")?
+        let high = parse_expr(mut p, power + 1)?
+        return add_expr(mut p, .Between(lhs, low, high))?
+    }
+    if op == "isnull" || op == "notnull" || op == "null" {
+        let rhs = add_expr(mut p, .Literal(.Null))?
+        let key = if op == "notnull" { "is not" } else { "is" }
+        return add_expr(mut p, .Binary(key, lhs, rhs))?
+    }
+    if op == "is" {
+        let negated = eat(mut p, "not")?
+        if eat(mut p, "distinct")? {
+            expect(mut p, "from")?
+            negated = !negated
+        }
+        if negated { op = "is not" }
+    }
+    if op == "==" { op = "=" }
+    if op == "<>" { op = "!=" }
+    let rhs = parse_expr(mut p, power + 1)?
+    // IS TRUE tests truthiness while IS 1 compares values. Parentheses preserve the literal id.
+    if (op == "is" || op == "is not") && rhs == p.last_boolean {
+        let inverse = add_expr(mut p, .Unary("not", lhs))?
+        let truth_value = add_expr(mut p, .Unary("not", inverse))?
+        return add_expr(mut p, .Binary(op, truth_value, rhs))?
+    }
+    add_expr(mut p, .Binary(op, lhs, rhs))?
+}
+
+priv fn parse_expr(mut p: Parser, minimum: u8) -> u64 fails { SqlError } {
+    if p.depth >= MAX_DEPTH.to_u64() { fail error("expression nesting is too deep") }
+    p.depth += 1
+    let lhs = parse_atom(mut p)?
+    loop {
+        let power = precedence(p.token.key)
+        if power < minimum { break }
+        let negated = eat(mut p, "not")?
+        if negated {
+            match p.token.key {
+                "in" | "between" | "like" | "glob" | "null" => {},
+                _ => fail unexpected(p, "IN, BETWEEN, LIKE, GLOB or NULL"),
+            }
+        }
+        lhs = parse_infix(mut p, lhs, power)?
+        if negated { lhs = add_expr(mut p, .Unary("not", lhs))? }
+    }
+    p.depth -= 1
+    lhs
+}

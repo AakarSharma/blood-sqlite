@@ -1,0 +1,284 @@
+namespace bloodsql
+
+priv enum Undo {
+    Inserted(i64),
+    Removed(storage.Row),
+}
+
+priv fn insert_ordered<T>(mut rows: Vec<T>, at: u64, move value: T) {
+    if at == rows.len() {
+        rows.push(move value)
+    } else {
+        rows.insert(at, move value) catch { NotFound => assert false }
+    }
+}
+
+priv fn store_row(mut t: Relation, move row: storage.Row) {
+    for idx in mut t.indexes {
+        let entry = index_record(idx.columns, row)
+        let at = index_bound(idx.entries, entry, false)
+        insert_ordered(mut idx.entries, at, move entry)
+    }
+    let pos = locate(t.rows, row.rowid)
+    insert_ordered(mut t.rows, pos, move row)
+}
+
+priv fn take_row(mut t: Relation, key: i64) -> storage.Row {
+    let pos = locate(t.rows, key)
+    assert pos < t.rows.len() && t.rows[pos].rowid == key
+    let row = t.rows.remove(pos) catch { NotFound => {
+        assert false
+        storage.Row { rowid: 0, values: [] }
+    } }
+    for i in 0..t.indexes.len() {
+        let entry = index_record(t.indexes[i].columns, row)
+        let at = index_bound(t.indexes[i].entries, entry, false)
+        let removed = t.indexes[i].entries.try_remove(at)
+        assert removed is .Some(_)
+    }
+    row
+}
+
+priv fn reverse_edits(mut t: Relation, mut undo: Vec<Undo>) {
+    while undo.try_pop() is .Some(change) {
+        match move change {
+            .Inserted(key) => { let _ = take_row(mut t, key) },
+            .Removed(row) => store_row(mut t, move row),
+        }
+    }
+}
+
+priv fn collisions(t: Relation, row: storage.Row) -> Vec<i64> {
+    let keys: Vec<i64> = []
+    let at = locate(t.rows, row.rowid)
+    if at < t.rows.len() && t.rows[at].rowid == row.rowid { keys.push(row.rowid) }
+    for idx in t.indexes {
+        if !idx.unique { continue }
+        let entry = index_record(idx.columns, row)
+        let pos = index_bound(idx.entries, entry.view_of()[0..idx.columns.len()], false)
+        if pos < idx.entries.len() && conflicts(entry, idx.entries[pos], idx.columns.len()) {
+            let key = record_rowid(idx.entries[pos])
+            if !keys.contains(key) { keys.push(key) }
+        }
+    }
+    keys
+}
+
+priv fn write_row(mut t: Relation, move row: storage.Row, policy: str, mut undo: Vec<Undo>) -> bool fails { SqlError } {
+    let conflicts_with = collisions(t, row)
+    if !conflicts_with.is_empty() {
+        if policy == "ignore" { return false }
+        if policy != "replace" { fail error("UNIQUE constraint failed on ${t.name}") }
+        for old in conflicts_with { undo.push(.Removed(take_row(mut t, old))) }
+    }
+    undo.push(.Inserted(row.rowid))
+    store_row(mut t, move row)
+    true
+}
+
+priv fn checked_key(value: Value) -> i64 fails { SqlError } {
+    let .Int(key) = apply_affinity(value.clone(), .Integer) else { fail error("datatype mismatch for rowid") }
+    key
+}
+
+priv fn fresh_key(t: Relation, sequence: i64) -> i64 fails { SqlError } {
+    let n: i64 = if t.rows.is_empty() { 0 } else { t.rows[t.rows.len() - 1].rowid }
+    if t.auto { n = std.num.max(n, sequence) }
+    if n == std.i64.MAX { fail error("rowid exhausted") }
+    n + 1
+}
+
+priv fn check_row(t: Relation, mut row: storage.Row, policy: str) -> bool fails { SqlError } {
+    for i in 0..t.fields.len() {
+        let field = t.fields[i]
+        if i == t.rowid_column {
+            row.values[i] = .Int(row.rowid)
+            continue
+        }
+        if field.not_null && row.values[i] is .Null {
+            if policy == "ignore" { return false }
+            if policy == "replace" && !(field.default_value is .Null) {
+                row.values[i] = field.default_value.clone()
+            } else {
+                fail error("NOT NULL constraint failed: ${t.name}.${field.name}")
+            }
+        }
+        let original = std.mem.replace(mut row.values[i], Value.Null)
+        row.values[i] = apply_affinity(move original, field.affinity)
+    }
+    true
+}
+
+priv fn insert_record(t: Relation, columns: [u64], move values: Vec<Value>, sequence: i64) -> storage.Row fails { SqlError } {
+    let key = Value.Null
+    let data: Vec<Value> = []
+    if columns.len() == 0 && !values.is_empty() {
+        if values.len() != t.fields.len() { fail error("wrong number of values for table ${t.name}") }
+        data = move values
+        if t.rowid_column != NONE { key = data[t.rowid_column].clone() }
+    } else {
+        if columns.len() != values.len() { fail error("column and value counts do not match") }
+        data = t.fields.map { f => f.default_value.clone() }
+        let i: u64 = 0
+        for v in move values {
+            let col = columns[i]
+            if col == NONE || col == t.rowid_column { key = move v } else { data[col] = move v }
+            i += 1
+        }
+    }
+    let rowid = if key is .Null { fresh_key(t, sequence)? } else { checked_key(key)? }
+    storage.Row { rowid, values: move data }
+}
+
+priv fn insert_batch(mut t: Relation, columns: [u64], move data: Vec<Vec<Value>>, policy: str,
+                     sequence_id: i64, mut stats: Counters) fails { SqlError } {
+    let undo: Vec<Undo> = []
+    errdefer { reverse_edits(mut t, mut undo) }
+    let changes: i64 = 0
+    let last = stats.last_rowid
+    let sequence = t.sequence
+    for values in move data {
+        let row = insert_record(t, columns, move values, sequence)?
+        let key = row.rowid
+        if t.auto { sequence = std.num.max(sequence, key) }
+        if !check_row(t, mut row, policy)? { continue }
+        if write_row(mut t, move row, policy, mut undo)? {
+            changes += 1
+            last = key
+        }
+    }
+    if t.auto {
+        t.sequence = sequence
+        t.sequence_rowid = sequence_id
+    }
+    stats.changed = changes
+    stats.total += changes
+    stats.last_rowid = last
+}
+
+priv fn insert_values(exprs: [Expr], params: [Value], stats: Counters, insert: Insert) -> Vec<Vec<Value>> fails { SqlError } {
+    let p = bind_program([], exprs, params, stats, [], [], false)?
+    let data: Vec<Vec<Value>> = Vec.with_capacity(insert.rows.len())
+    for tuple in insert.rows {
+        let row: Vec<Value> = Vec.with_capacity(tuple.len())
+        for id in tuple { row.push(constant(p, id)?) }
+        data.push(move row)
+    }
+    data
+}
+
+priv fn perform_insert(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters, insert: Insert) fails { SqlError } {
+    let at = table_number(catalog.tables, insert.table)?
+    let columns = column_numbers(catalog.tables[at], insert.columns, true)?
+    let sequence_id = catalog.tables[at].sequence_rowid
+    if catalog.tables[at].auto && sequence_id == 0 { sequence_id = next_sequence_rowid(catalog.tables)? }
+    let data: Vec<Vec<Value>> = []
+    if insert.query is .Some(q) {
+        let rows = run_select(catalog.tables, exprs, params, stats, q, false)?
+        let width = if columns.is_empty() { catalog.tables[at].fields.len() } else { columns.len() }
+        if rows.columns.len() != width { fail error("wrong number of columns for INSERT SELECT") }
+        data = move rows.data
+    } else {
+        data = insert_values(exprs, params, stats, insert)?
+    }
+    insert_batch(mut catalog.tables[at], columns, move data, insert.conflict, sequence_id, mut stats)?
+}
+
+priv struct Patch {
+    priv position: u64,
+    priv next: storage.Row,
+}
+
+priv fn write_program(tables: [Relation], exprs: [Expr], params: [Value], stats: Counters, name: str) -> Program fails { SqlError } {
+    let source = Source { table: name.clone(), alias: "", left: false, on: NONE }
+    bind_program(tables, exprs, params, stats, [move source], [], false)?
+}
+
+priv fn matching(p: Program, filter: u64) -> Vec<u64> fails { SqlError } {
+    let t = p.tables[p.sources[0]]
+    let scan = plan_scan(p, 0, filter, NONE, false)
+    let span = scan_span(p, Frame { positions: [], totals: [] }, scan)?
+    let selected: Vec<u64> = []
+    for i in span.start..span.end {
+        let at = scan_position(t, scan.index, i)?
+        if passes(p, Frame { positions: [at], totals: [] }, filter)? { selected.push(at) }
+    }
+    if scan.index != NONE { selected.sort_u64() }
+    selected
+}
+
+priv fn patches(p: Program, update: Update, columns: [u64]) -> Vec<Patch> fails { SqlError } {
+    let t = p.tables[p.sources[0]]
+    let selected = matching(p, update.filter)?
+    let changes: Vec<Patch> = Vec.with_capacity(selected.len())
+    for pos in selected {
+        let row = t.rows[pos].clone()
+        for i in 0..columns.len() {
+            let v = evaluate(p, Frame { positions: [pos], totals: [] }, update.values[i])?
+            if columns[i] == t.rowid_column {
+                row.rowid = checked_key(v)?
+            } else {
+                row.values[columns[i]] = move v
+            }
+        }
+        let _ = check_row(t, mut row, "abort")?
+        changes.push(Patch { position: pos, next: move row })
+    }
+    changes
+}
+
+priv fn modify_keys(mut t: Relation, move changes: Vec<Patch>) fails { SqlError } {
+    let keys: Vec<i64> = changes.map { c => t.rows[c.position].rowid }
+    let undo: Vec<Undo> = []
+    errdefer { reverse_edits(mut t, mut undo) }
+    let i: u64 = 0
+    for patch in move changes {
+        undo.push(.Removed(take_row(mut t, keys[i])))
+        let _ = write_row(mut t, move patch.next, "abort", mut undo)?
+        i += 1
+    }
+}
+
+priv fn perform_update(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters, update: Update) fails { SqlError } {
+    let p = write_program(catalog.tables, exprs, params, stats, update.table)?
+    let at = p.sources[0]
+    let t = catalog.tables[at]
+    let columns = column_numbers(t, update.columns, true)?
+    let changes = patches(p, update, columns)?
+    let n = changes.len().to_i64()
+    let indexed = columns.contains(t.rowid_column)
+    for idx in t.indexes {
+        for col in idx.columns {
+            if columns.contains(col) { indexed = true }
+        }
+    }
+    if indexed {
+        modify_keys(mut catalog.tables[at], move changes)?
+    } else {
+        for patch in move changes { catalog.tables[at].rows[patch.position] = move patch.next }
+    }
+    stats.changed = n
+    stats.total += n
+}
+
+priv fn perform_delete(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters, delete: Delete) fails { SqlError } {
+    let p = write_program(catalog.tables, exprs, params, stats, delete.table)?
+    let at = p.sources[0]
+    let keys = Set.new<i64>()
+    if delete.filter != NONE {
+        let selected = matching(p, delete.filter)?
+        for pos in selected { let _ = keys.insert(catalog.tables[at].rows[pos].rowid) }
+    }
+    let n = if delete.filter == NONE { catalog.tables[at].rows.len() } else { keys.len() }
+    if n == catalog.tables[at].rows.len() {
+        catalog.tables[at].rows.clear()
+        for idx in mut catalog.tables[at].indexes { idx.entries.clear() }
+    } else if n > 0 {
+        catalog.tables[at].rows.retain { row => !keys.contains(row.rowid) }
+        for idx in mut catalog.tables[at].indexes {
+            idx.entries.retain { entry => !keys.contains(record_rowid(entry)) }
+        }
+    }
+    stats.changed = n.to_i64()
+    stats.total += stats.changed
+}

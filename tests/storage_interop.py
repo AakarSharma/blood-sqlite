@@ -1,0 +1,167 @@
+"""Exercise the Blood CLI against files created and checked by Python's SQLite."""
+
+import os
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = os.environ.get("BLOOD_SQLITE", str(ROOT / "build" / "blood-sqlite"))
+
+
+class StorageInterop(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "case.db"
+
+    def blood(self, sql, *flags, success=True):
+        run = subprocess.run(
+            [CLI, *flags, str(self.path)], input=sql, text=True,
+            capture_output=True, timeout=30, check=False,
+        )
+        if success:
+            self.assertEqual(run.returncode, 0, run.stderr)
+        else:
+            self.assertGreater(run.returncode, 0, run.stderr)
+            self.assertNotIn("blood trap", run.stderr)
+        return run.stdout
+
+    def test_sqlite_pages_and_indexed_overflow_records(self):
+        ids = [-(2**63), *range(-160, 161), 2**63 - 1]
+        rows = [
+            (n, f"{n}🧭" + "a" * (900 + i % 7 * 251), n / 8, bytes(range(256)) * (513 if i == 7 else 1))
+            for i, n in enumerate(ids)
+        ]
+        for size in (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536):
+            with self.subTest(page_size=size):
+                self.path = self.path.with_name(f"page-{size}.db")
+                with closing(sqlite3.connect(self.path)) as db:
+                    db.executescript(f"""
+                        PRAGMA page_size={size};
+                        PRAGMA user_version=-7;
+                        PRAGMA application_id=921;
+                        CREATE TABLE items(id INTEGER PRIMARY KEY, tag TEXT UNIQUE, score REAL, raw BLOB);
+                        CREATE INDEX by_score ON items(score, tag);
+                        CREATE TABLE empty(x);
+                    """)
+                    db.executemany("INSERT INTO items VALUES (?,?,?,?)", reversed(rows))
+                    db.commit()
+                    self.assertEqual(db.execute("PRAGMA page_size").fetchone(), (size,))
+
+                self.assertEqual(self.blood("SELECT count(*) FROM items;"), f"{len(rows)}\n")
+                self.blood("INSERT INTO items VALUES (777, 'new', -1.5, X'ff00');")
+                with closing(sqlite3.connect(self.path)) as db:
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                    self.assertEqual(db.execute("PRAGMA page_size").fetchone(), (4096,))
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (-7,))
+                    self.assertEqual(db.execute("PRAGMA application_id").fetchone(), (921,))
+                    self.assertEqual(db.execute("SELECT count(*) FROM empty").fetchone(), (0,))
+                    actual = db.execute("SELECT * FROM items ORDER BY id").fetchall()
+                    self.assertEqual(actual, sorted(rows + [(777, "new", -1.5, b"\xff\x00")]))
+
+    def test_blood_schema_and_sequence_survive_native_sqlite_writes(self):
+        self.blood("""
+            CREATE TABLE IF NOT EXISTS main."event log"(id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT);
+            CREATE UNIQUE INDEX IF NOT EXISTS main.[event key] ON "event log"(k);
+            INSERT INTO "event log" VALUES (100,'a'), (-1,'b');
+            DELETE FROM "event log" WHERE id=100;
+        """)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            row = db.execute('INSERT INTO "event log"(k) VALUES (?)', ("c",))
+            self.assertEqual(row.lastrowid, 101)
+            db.commit()
+        before = self.path.read_bytes()
+        sql = 'SELECT id FROM "event log" WHERE k=\'c\';'
+        self.assertEqual(self.blood(sql, "--readonly"), "101\n")
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_savepoint_and_rollback_survive_reopen(self):
+        self.blood("""
+            CREATE TABLE t(n INTEGER PRIMARY KEY);
+            BEGIN;
+            INSERT INTO t VALUES (1);
+            SAVEPOINT nested;
+            INSERT INTO t VALUES (2);
+            ROLLBACK TO nested;
+            RELEASE nested;
+            COMMIT;
+            BEGIN;
+            DELETE FROM t;
+            ROLLBACK;
+        """)
+        self.blood("BEGIN; INSERT INTO t VALUES (3); INSERT INTO t VALUES (1);", success=False)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT n FROM t").fetchall(), [(1,)])
+
+    def test_only_committed_statements_survive_later_errors_and_eof(self):
+        self.blood("""
+            CREATE TABLE t(n INTEGER PRIMARY KEY);
+            INSERT INTO t VALUES (1);
+            BEGIN;
+            INSERT INTO t VALUES (2);
+            COMMIT;
+            INSERT INTO t VALUES (1);
+        """, success=False)
+        self.blood("BEGIN; INSERT INTO t VALUES (3);")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT n FROM t ORDER BY n").fetchall(), [(1,), (2,)])
+
+    def test_no_write_when_readonly_or_sidecars_present(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TABLE t(n)")
+        original = self.path.read_bytes()
+        write = "INSERT INTO t VALUES (1);"
+        self.blood(write, "--readonly", success=False)
+        self.assertEqual(self.path.read_bytes(), original)
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(suffix=suffix):
+                sidecar = Path(str(self.path) + suffix)
+                sidecar.write_bytes(b"preserve")
+                self.blood(write, success=False)
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertEqual(sidecar.read_bytes(), b"preserve")
+                sidecar.unlink()
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX links and flock")
+    def test_refuses_aliased_and_locked_files(self):
+        import fcntl
+
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TABLE t(n)")
+        original = self.path.read_bytes()
+        write = "INSERT INTO t VALUES (1);"
+        database = self.path
+        self.path = database.with_name("alias.db")
+        self.path.symlink_to(database)
+        self.blood(write, success=False)
+        self.path.unlink()
+        os.link(database, self.path)
+        self.blood(write, success=False)
+        self.path.unlink()
+        self.path = database
+        with database.with_name(f".{database.name}.lock").open("a+b") as sentinel:
+            fcntl.flock(sentinel, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.blood(write, success=False)
+        self.assertEqual(database.read_bytes(), original)
+
+    def test_rejects_corrupt_files_and_unsupported_schema_without_replacing_them(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TABLE t(a)")
+            original = self.path.read_bytes()
+            db.execute("CREATE VIEW v AS SELECT * FROM t")
+        unsupported = self.path.read_bytes()
+        wal = original[:18] + b"\x02\x02" + original[20:]
+        for image in (unsupported, original[:-1], wal, b"broken"):
+            self.path.write_bytes(image)
+            self.blood("CREATE TABLE u(x);", success=False)
+            self.assertEqual(self.path.read_bytes(), image)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,255 @@
+namespace bloodsql
+
+@derive(Copy) priv struct Projection {
+    priv expr: u64 = NONE,
+    priv source: u64 = NONE,
+    priv column: u64 = NONE,
+}
+
+@derive(Copy) priv struct SortTerm {
+    priv output: u64 = NONE,
+    priv expr: u64,
+    priv desc: bool,
+}
+
+priv struct Plan {
+    priv columns: Vec<str> = [],
+    priv projections: Vec<Projection> = [],
+    priv orders: Vec<SortTerm> = [],
+    priv groups: Vec<u64> = [],
+    priv scans: Vec<Scan> = [],
+    priv grouped: bool = false,
+    priv reverse: bool = false,
+    priv offset: u64 = 0,
+    priv stop: u64 = NONE,
+}
+
+priv struct ResultRow {
+    priv data: Vec<Value>,
+    priv keys: Vec<Value> = [],
+}
+
+priv struct Pipeline {
+    priv rows: Vec<ResultRow> = [],
+    priv seen: Set<Vec<Value>> = Set.new(),
+    priv groups: Groups = Groups {},
+    priv skipped: u64 = 0,
+    priv done: bool = false,
+}
+
+priv fn expand_item(p: Program, q: Select, item: Item, mut plan: Plan) fails { SqlError } {
+    let id = item.expr
+    if p.exprs[id] is .Star(qualifier) {
+        let before = plan.columns.len()
+        for s in 0..q.sources.len() {
+            if !qualifier.is_empty() && !same_name(source_name(q.sources[s]), qualifier) { continue }
+            let t = p.tables[p.sources[s]]
+            for c in 0..t.fields.len() {
+                plan.projections.push(Projection { source: s, column: c })
+                plan.columns.push(t.fields[c].name.clone())
+            }
+        }
+        if before == plan.columns.len() { fail error("no table matches the wildcard") }
+        return
+    }
+    let slot = p.slots[id]
+    let label = if !item.alias.is_empty() { item.alias.clone() } else if slot.source != NONE {
+        let t = p.tables[p.sources[slot.source]]
+        if slot.column == NONE { "rowid" } else { t.fields[slot.column].name.clone() }
+    } else { item.label.clone() }
+    plan.projections.push(Projection { expr: id, source: slot.source, column: slot.column })
+    plan.columns.push(move label)
+}
+
+priv fn ordinal(expr: Expr, n: u64) -> u64 fails { SqlError } {
+    if expr is .Literal(.Int(i)) {
+        if i < 1 || i.to_u64() > n { fail error("column position $i out of range") }
+        return i.to_u64() - 1
+    }
+    NONE
+}
+
+priv fn output_term(p: Program, plan: Plan, id: u64) -> u64 fails { SqlError } {
+    if p.exprs[id] is .Column(q, name) && q.is_empty() {
+        for i in 0..plan.columns.len() {
+            if same_name(plan.columns[i], name) { return i }
+        }
+    }
+    ordinal(p.exprs[id], plan.columns.len())?
+}
+
+priv fn limit_integer(p: Program, id: u64) -> i64 fails { SqlError } {
+    let value = apply_affinity(constant(p, id)?, .Integer)
+    let .Int(i) = value else { fail error("datatype mismatch in LIMIT or OFFSET") }
+    i
+}
+
+priv fn ordered_scan(p: Program, plan: Plan) -> bool {
+    if plan.grouped || plan.scans.len() != 1 || plan.orders.len() != 1 { return false }
+    let sort = plan.orders[0]
+    let scan = plan.scans[0]
+    let t = p.tables[p.sources[0]]
+    let slot = p.slots[sort.expr]
+    let col = if sort.output == NONE {
+        if slot.source != 0 { return false }
+        slot.column
+    } else {
+        if plan.projections[sort.output].source != 0 { return false }
+        plan.projections[sort.output].column
+    }
+    if scan.index == NONE { return col == t.rowid_column }
+    let idx = t.indexes[scan.index]
+    if idx.columns[0] == col { return true }
+    idx.columns.len() == 1 && col == t.rowid_column && scan.bounds.any({ b => b.kind is .Equal })
+}
+
+priv fn make_plan(p: Program, q: Select) -> Plan fails { SqlError } {
+    let plan = Plan { grouped: !p.aggregates.is_empty() || !q.groups.is_empty() }
+    for item in q.items { expand_item(p, q, item, mut plan)? }
+    if q.filter != NONE && p.slots[q.filter].grouped { fail error("misuse of aggregate in WHERE") }
+    if q.having != NONE && !plan.grouped { fail error("HAVING requires an aggregate query") }
+    for i in 0..q.sources.len() {
+        let s = q.sources[i]
+        if s.on != NONE && (p.slots[s.on].grouped || p.slots[s.on].inputs > i + 1) {
+            fail error("invalid JOIN condition")
+        }
+        plan.scans.push(plan_scan(p, i, q.filter, s.on, s.left))
+    }
+    for id in q.groups {
+        let pos = ordinal(p.exprs[id], plan.projections.len())?
+        let expr = if pos == NONE { id } else { plan.projections[pos].expr }
+        if expr == NONE { fail error("group by an explicit column instead of a wildcard position") }
+        if p.slots[expr].grouped { fail error("aggregate is not allowed in GROUP BY") }
+        plan.groups.push(expr)
+    }
+    for term in q.orders {
+        plan.orders.push(SortTerm { output: output_term(p, plan, term.expr)?, expr: term.expr, desc: term.desc })
+    }
+    if ordered_scan(p, plan) {
+        plan.reverse = plan.orders[0].desc
+        plan.orders.clear()
+    }
+    if q.offset != NONE { plan.offset = std.num.max(0, limit_integer(p, q.offset)?).to_u64() }
+    if q.limit != NONE {
+        let limit = limit_integer(p, q.limit)?
+        if limit >= 0 { plan.stop = plan.offset + limit.to_u64() }
+    }
+    plan
+}
+
+priv fn result_order(a: ResultRow, b: ResultRow, orders: [SortTerm]) -> Ordering {
+    for i in 0..orders.len() {
+        let term = orders[i]
+        let cmp = if term.output == NONE { compare(a.keys[i], b.keys[i]) } else {
+            compare(a.data[term.output], b.data[term.output])
+        }
+        if cmp != .Equal { return if term.desc { cmp.reverse() } else { cmp } }
+    }
+    .Equal
+}
+
+priv fn emit_row(p: Program, q: Select, plan: Plan, frame: Frame, mut state: Pipeline) fails { SqlError } {
+    let data: Vec<Value> = Vec.with_capacity(plan.projections.len())
+    for col in plan.projections {
+        if col.expr == NONE {
+            data.push(read_column(p, frame, col.source, col.column))
+        } else {
+            data.push(evaluate(p, frame, col.expr)?)
+        }
+    }
+    if q.distinct && !state.seen.insert(normalized(data)) { return }
+    let row = ResultRow { data: move data }
+    if plan.orders.is_empty() {
+        if state.skipped < plan.offset { state.skipped += 1 } else { state.rows.push(move row) }
+        state.done = state.skipped + state.rows.len() >= plan.stop
+        return
+    }
+    for term in plan.orders {
+        if term.output == NONE { row.keys.push(evaluate(p, frame, term.expr)?) } else { row.keys.push(.Null) }
+    }
+    if plan.stop <= 128 {
+        state.rows.insert_top_k(move row, plan.stop) { a, b => result_order(a, b, plan.orders) == .Less }
+    } else {
+        state.rows.push(move row)
+    }
+}
+
+priv fn walk(p: Program, q: Select, plan: Plan, n: u64, mut positions: Vec<u64>, mut state: Pipeline) fails { SqlError } {
+    if n == plan.scans.len() {
+        let frame = Frame { positions, totals: [] }
+        if !passes(p, frame, q.filter)? { return }
+        if plan.grouped {
+            fold_row(p, frame, plan.groups, mut state.groups)?
+        } else {
+            emit_row(p, q, plan, frame, mut state)?
+        }
+        return
+    }
+    let scan = plan.scans[n]
+    let t = p.tables[p.sources[n]]
+    let span = scan_span(p, Frame { positions, totals: [] }, scan)?
+    let matched = false
+    for at in span.start..span.end {
+        let pos = if plan.reverse { span.end - 1 - (at - span.start) } else { at }
+        positions[n] = scan_position(t, scan.index, pos)?
+        if !passes(p, Frame { positions, totals: [] }, q.sources[n].on)? { continue }
+        matched = true
+        walk(p, q, plan, n + 1, mut positions, mut state)?
+        if state.done { return }
+    }
+    if !matched && q.sources[n].left {
+        positions[n] = NONE
+        walk(p, q, plan, n + 1, mut positions, mut state)?
+    }
+}
+
+priv fn emit_groups(p: Program, q: Select, plan: Plan, mut state: Pipeline) fails { SqlError } {
+    let groups = std.mem.replace(mut state.groups, Groups {})
+    if groups.items.is_empty() && plan.groups.is_empty() {
+        let empty = Vec.filled(p.sources.len(), NONE)
+        groups.items.push(new_group(p, [], empty))
+    }
+    groups.items.sort_by { a, b => compare_prefix(a.key, b.key) }
+    for group in groups.items {
+        let totals: Vec<Value> = Vec.with_capacity(p.aggregates.len())
+        for i in 0..p.aggregates.len() {
+            totals.push(finish_aggregate(group.values[i], p.exprs[p.aggregates[i]]))
+        }
+        let frame = Frame { positions: group.first, totals }
+        if passes(p, frame, q.having)? { emit_row(p, q, plan, frame, mut state)? }
+        if state.done { break }
+    }
+}
+
+priv fn explain_plan(p: Program, plan: Plan) -> Rows {
+    let lines: Vec<str> = []
+    if plan.scans.is_empty() { lines.push("SCAN CONSTANT ROW") }
+    for scan in plan.scans { lines.push(scan_description(p.tables[p.sources[scan.source]], scan)) }
+    if !plan.groups.is_empty() { lines.push("HASH GROUP BY") }
+    if !plan.orders.is_empty() { lines.push(if plan.stop <= 128 { "TOP K" } else { "SORT" }) }
+    let rows = Rows { columns: ["id", "parent", "notused", "detail"] }
+    for line in move lines {
+        rows.data.push([.Int(rows.data.len().to_i64() + 1), .Int(0), .Int(0), .Text(move line)])
+    }
+    rows
+}
+
+priv fn simple_select(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, explain: bool) -> Rows fails { SqlError } {
+    let p = bind_program(tables, exprs, params, counters, q.sources, q.items, true)?
+    let plan = make_plan(p, q)?
+    if explain { return explain_plan(p, plan) }
+    let state = Pipeline {}
+    if plan.stop != plan.offset {
+        let positions = Vec.filled(p.sources.len(), NONE)
+        walk(p, q, plan, 0, mut positions, mut state)?
+        if plan.grouped { emit_groups(p, q, plan, mut state)? }
+    }
+    if !plan.orders.is_empty() {
+        if plan.stop > 128 { state.rows.sort_by { a, b => result_order(a, b, plan.orders) } }
+        state.rows.truncate(std.num.min(plan.stop, state.rows.len()))
+        state.rows.drop_front(std.num.min(plan.offset, state.rows.len()))
+    }
+    let out = Rows { columns: move plan.columns, data: Vec.with_capacity(state.rows.len()) }
+    for row in move state.rows { out.data.push(move row.data) }
+    out
+}

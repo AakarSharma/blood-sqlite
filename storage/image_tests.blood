@@ -1,0 +1,112 @@
+namespace bloodsql.storage
+
+priv fn encode(image: Image) -> Vec<u8> fails { bloodsql.SqlError } {
+    let writer = Writer.new()
+    for table in image.tables {
+        writer.table(TableView { name: table.name, sql: table.sql.clone(), rows: table.rows })?
+    }
+    for index in image.indexes {
+        writer.index(IndexView {
+            name: index.name, table: index.table, sql: index.sql.clone(), records: index.records,
+        })?
+    }
+    writer.finish(image.user_version, image.application_id)?
+}
+
+test "SQLite header and empty schema page" {
+    let file = encode(Image {})?
+    assert file.len() == 4096
+    assert std.bytes.load_u32_be(file, 28) == 1
+    assert file[100] == 13
+    assert std.bytes.load_u16_be(file, 105) == 4096
+}
+
+test "SQLite table and index roots" {
+    let table = Table {
+        name: "t", sql: "CREATE TABLE t(x TEXT)",
+        rows: [Row { rowid: -1, values: [.Text("row")] }],
+    }
+    let index = Index {
+        name: "i", table: "t", sql: "CREATE INDEX i ON t(x)",
+        records: [[.Text("row"), .Int(-1)]],
+    }
+    let file = encode(Image { tables: [table], indexes: [index] })?
+    assert file.len() == 12288
+    assert std.bytes.load_u16_be(file, 103) == 2
+    assert file[4096] == 13
+    assert file[8192] == 10
+    let decoded = decode(file)?
+    assert decoded.tables[0].rows[0].rowid == -1
+    assert decoded.indexes[0].records[0][1] is .Int(-1)
+}
+
+test "SQLite requires unique rowids in ascending order" {
+    let a = Row { rowid: -1, values: [.Null] }
+    let b = Row { rowid: 9, values: [.Null] }
+    let reversed = Table { name: "t", sql: "CREATE TABLE t(x)", rows: [b, a.clone()] }
+    let duplicate = Table { name: "t", sql: "CREATE TABLE t(x)", rows: [a.clone(), a] }
+    assert (try encode(Image { tables: [reversed] })).is_err()
+    assert (try encode(Image { tables: [duplicate] })).is_err()
+}
+
+test "SQLite interior index entries occur exactly once across multiple levels" {
+    let table = Table { name: "t", sql: "CREATE TABLE t(x)", rows: [] }
+    let index = Index { name: "i", table: "t", sql: "CREATE INDEX i ON t(x)", records: [] }
+    let blob = Vec.filled<u8>(950, 65)
+    for i in 0..42 {
+        let id = i.to_i64() - 21
+        table.rows.push(Row { rowid: id, values: [.Blob(blob.clone())] })
+        index.records.push([.Blob(blob.clone()), .Int(id)])
+    }
+    let bytes = encode(Image { tables: [table], indexes: [index] })?
+    let result = decode(bytes)?
+    assert result.tables[0].rows.len() == 42
+    assert result.indexes[0].records.len() == 42
+    for i in 0..42 {
+        let .Int(id) = result.indexes[0].records[i][1] else { fail bloodsql.error("Missing id") }
+        assert id == i.to_i64() - 21
+        assert id == result.tables[0].rows[i].rowid
+    }
+}
+
+test "SQLite overflow chains round trip and reject cycles and missing links" {
+    let blob = Vec.filled<u8>(19000, 171)
+    let row = Row { rowid: std.i64.MIN, values: [.Blob(blob.clone())] }
+    let table = Table { name: "t", sql: "CREATE TABLE t(x)", rows: [row] }
+    let bytes = encode(Image { tables: [table] })?
+    let restored = decode(bytes)?
+    assert restored.tables[0].rows[0].rowid == std.i64.MIN
+    let .Blob(result) = restored.tables[0].rows[0].values[0] else { fail bloodsql.error("Missing blob") }
+    assert result == blob
+    bytes.put_u32_be(8192, 3)
+    assert (try decode(bytes)).is_err()
+    bytes.put_u32_be(8192, 0)
+    assert (try decode(bytes)).is_err()
+}
+
+test "SQLite rejects invalid header, cell and freeblock pointers" {
+    let table = Table { name: "t", sql: "CREATE TABLE t(x)", rows: [] }
+    let bytes = encode(Image { tables: [table] })?
+    let offsets: Vec<u64> = [0, 16, 18, 19, 21, 28, 44, 56, 100, 101, 103, 105, 107, 108, 4096]
+    for offset in offsets {
+        let bad = bytes.clone()
+        bad[offset] = 255
+        assert (try decode(bad)).is_err()
+    }
+    assert (try decode(bytes[0..bytes.len() - 1])).is_err()
+    bytes[18] = 2
+    bytes[19] = 2
+    assert (try decode(bytes)).is_err()
+}
+
+test "damaged cell and header bytes never trap the reader" (seed: u64, mut tape: std.Tape) {
+    let table = Table {
+        name: "t", sql: "CREATE TABLE t(x)",
+        rows: [Row { rowid: -123, values: [.Text("payload")] }],
+    }
+    let file = encode(Image { tables: [table] })?
+    let starts: Vec<u64> = [0, 96, 4000, 4096, 8096]
+    let at = starts[tape.pick(starts.len())] + tape.pick(96)
+    file[at] = tape.pick(256).to_u8()
+    let _ = try decode(file)
+}

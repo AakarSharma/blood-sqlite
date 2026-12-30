@@ -1,0 +1,192 @@
+namespace bloodsql
+
+priv fn parse_alias(mut p: Parser) -> str fails { SqlError } {
+    if eat(mut p, "as")? { return identifier(mut p)? }
+    if p.token.kind is .Ident | .String { return identifier(mut p)? }
+    if p.token.kind != .Word { return "" }
+    match p.token.key {
+        "where" | "group" | "having" | "order" | "limit" | "offset" | "from" | "join"
+        | "inner" | "left" | "right" | "outer" | "cross" | "full" | "natural" | "on" | "using"
+        | "union" | "intersect" | "except" | "window" | "over" | "filter" | "collate" | "escape"
+        | "select" | "insert" | "update" | "delete" | "indexed" | "returning" => "",
+        _ => identifier(mut p)?,
+    }
+}
+
+priv fn select_items(mut p: Parser) -> Vec<Item> fails { SqlError } {
+    let items: Vec<Item> = []
+    loop {
+        let start = p.token.start
+        let expr = if eat(mut p, "*")? { add_expr(mut p, .Star(""))? } else { parse_expr(mut p, 1)? }
+        let label = p.sql[start..p.last].clone()
+        let alias = if p.exprs[expr] is .Star(_) { "" } else { parse_alias(mut p)? }
+        items.push(Item { expr, alias, label })
+        if !eat(mut p, ",")? { break }
+    }
+    items
+}
+
+priv fn select_sources(mut p: Parser, mut derived: Vec<Derived>) -> Vec<Source> fails { SqlError } {
+    let sources: Vec<Source> = []
+    if !eat(mut p, "from")? { return sources }
+    loop {
+        let left = false
+        if !sources.is_empty() && !eat(mut p, ",")? {
+            if eat(mut p, "left")? {
+                left = true
+                if p.token.key == "outer" { advance(mut p)? }
+            } else if p.token.key == "inner" || p.token.key == "cross" {
+                advance(mut p)?
+            } else if p.token.key != "join" {
+                break
+            }
+            expect(mut p, "join")?
+        }
+        let table = ""
+        let implicit = ""
+        if eat(mut p, "(")? {
+            let source = sources.len()
+            let body = nested_query(mut p)?
+            expect(mut p, ")")?
+            derived.push(Derived { source, body })
+            table = "\0derived$source"
+        } else {
+            table = identifier(mut p)?
+            if eat(mut p, ".")? {
+                if !std.text.eq_ignore_ascii_case(table, "main") { fail error("unknown database: $table") }
+                table = identifier(mut p)?
+            } else {
+                for cte in p.cte_names {
+                    if std.text.eq_ignore_ascii_case(table, cte) {
+                        implicit = table.clone()
+                        table = cte_key(cte)
+                        break
+                    }
+                }
+            }
+        }
+        let alias = parse_alias(mut p)?
+        if alias.is_empty() { alias = move implicit }
+        let on = if !sources.is_empty() && eat(mut p, "on")? { parse_expr(mut p, 1)? } else { NONE }
+        sources.push(Source { table, alias, left, on })
+    }
+    sources
+}
+
+priv fn parse_order(mut p: Parser) -> Vec<OrderTerm> fails { SqlError } {
+    let terms: Vec<OrderTerm> = []
+    if !eat(mut p, "order")? { return terms }
+    expect(mut p, "by")?
+    loop {
+        let expr = parse_expr(mut p, 1)?
+        let desc = eat(mut p, "desc")?
+        if !desc && p.token.key == "asc" { advance(mut p)? }
+        terms.push(OrderTerm { expr, desc })
+        if !eat(mut p, ",")? { break }
+    }
+    terms
+}
+
+priv fn optional_expr(mut p: Parser, keyword: str) -> u64 fails { SqlError } {
+    if eat(mut p, keyword)? { parse_expr(mut p, 1)? } else { NONE }
+}
+
+priv fn select_core(mut p: Parser) -> Select fails { SqlError } {
+    expect(mut p, "select")?
+    let distinct = eat(mut p, "distinct")?
+    if !distinct && p.token.key == "all" { advance(mut p)? }
+    let items = select_items(mut p)?
+    let derived: Vec<Derived> = []
+    let sources = select_sources(mut p, mut derived)?
+    let filter = optional_expr(mut p, "where")?
+    let groups: Vec<u64> = []
+    if eat(mut p, "group")? {
+        expect(mut p, "by")?
+        groups = expr_list(mut p)?
+    }
+    let having = optional_expr(mut p, "having")?
+    Select {
+        distinct, items, sources, derived, filter, groups, having,
+        orders: [], limit: NONE, offset: NONE,
+    }
+}
+
+priv fn parse_query(mut p: Parser) -> Select fails { SqlError } {
+    let enclosing = p.cte_names.len()
+    let ctes = parse_ctes(mut p)?
+    let query = select_core(mut p)?
+    if compound_op(p.token.key) { query = parse_compound(mut p, move query)? }
+    query.ctes = move ctes
+    query.orders = parse_order(mut p)?
+    if !query.compounds.is_empty() {
+        for term in query.orders {
+            if !(p.exprs[term.expr] is .Column("", _) | .Literal(.Int(_))) {
+                fail error("compound ORDER BY requires an output name or column number")
+            }
+        }
+    }
+    let limit = optional_expr(mut p, "limit")?
+    let offset = NONE
+    if limit != NONE {
+        if eat(mut p, ",")? {
+            offset = limit
+            limit = parse_expr(mut p, 1)?
+        } else {
+            offset = optional_expr(mut p, "offset")?
+        }
+    }
+    query.limit = limit
+    query.offset = offset
+    p.cte_names.truncate(enclosing)
+    query
+}
+
+priv fn parse_insert(mut p: Parser, replace: bool) -> Insert fails { SqlError } {
+    let conflict = if replace { "replace" } else { "abort" }
+    if !replace && eat(mut p, "or")? {
+        match p.token.key {
+            "ignore" | "replace" | "abort" => conflict = p.token.key.clone(),
+            _ => fail unexpected(p, "IGNORE, REPLACE or ABORT"),
+        }
+        advance(mut p)?
+    }
+    expect(mut p, "into")?
+    let table = object_name(mut p)?
+    let columns: Vec<str> = if p.token.key == "(" { name_list(mut p, false)? } else { [] }
+    let rows: Vec<Vec<u64>> = []
+    let query: Option<Select> = .None
+    if p.token.key == "select" || p.token.key == "with" {
+        query = .Some(parse_query(mut p)?)
+    } else if eat(mut p, "default")? {
+        expect(mut p, "values")?
+        rows.push([])
+    } else {
+        expect(mut p, "values")?
+        loop {
+            expect(mut p, "(")?
+            let row = expr_list(mut p)?
+            expect(mut p, ")")?
+            if !rows.is_empty() && rows[0].len() != row.len() {
+                fail error("all VALUES must have the same number of terms")
+            }
+            rows.push(move row)
+            if !eat(mut p, ",")? { break }
+        }
+    }
+    Insert { table, columns, conflict, rows, query }
+}
+
+priv fn parse_update(mut p: Parser) -> Update fails { SqlError } {
+    let table = object_name(mut p)?
+    expect(mut p, "set")?
+    let columns: Vec<str> = []
+    let values: Vec<u64> = []
+    loop {
+        columns.push(identifier(mut p)?)
+        expect(mut p, "=")?
+        values.push(parse_expr(mut p, 1)?)
+        if !eat(mut p, ",")? { break }
+    }
+    let filter = optional_expr(mut p, "where")?
+    Update { table, columns, values, filter }
+}

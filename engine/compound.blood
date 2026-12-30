@@ -1,0 +1,112 @@
+namespace bloodsql
+
+priv fn ephemeral(name: str, columns: [str], move rows: Rows) -> Relation fails { SqlError } {
+    if columns.len() > 0 && columns.len() != rows.columns.len() {
+        fail error("wrong number of columns in WITH table $name")
+    }
+    let table = Relation { name: name.clone(), sql: "", rows: Vec.with_capacity(rows.data.len()) }
+    for i in 0..rows.columns.len() {
+        let label = if columns.len() == 0 { rows.columns[i].clone() } else { columns[i].clone() }
+        let field = label.clone()
+        let suffix: u64 = 0
+        while field_number(table, field) != NONE {
+            suffix += 1
+            field = "$label:$suffix"
+        }
+        table.fields.push(Field { name: move field, declared: "", affinity: .None })
+    }
+    for values in move rows.data {
+        table.rows.push(storage.Row { rowid: table.rows.len().to_i64() + 1, values: move values })
+    }
+    table
+}
+
+priv fn compound_distinct(mut data: Vec<Vec<Value>>) {
+    // Equal numeric values can have different storage classes. Keep the last representative.
+    data.reverse()
+    data.sort_by { a, b => compare_prefix(a, b) }
+    data.dedup_by { a, b => compare_prefix(a, b) == .Equal }
+}
+
+priv fn merge_rows(mut left: Rows, op: str, move right: Rows) fails { SqlError } {
+    if left.columns.len() != right.columns.len() {
+        fail error("SELECTs on either side of $op have different numbers of result columns")
+    }
+    if op == "union all" || op == "union" {
+        left.data.append_move(move right.data)
+        if op == "union" { compound_distinct(mut left.data) }
+        return
+    }
+    compound_distinct(mut left.data)
+    right.data.sort_unstable_by { a, b => compare_prefix(a, b) }
+    let common = op == "intersect"
+    left.data.retain { row =>
+        let i = index_bound(right.data, row, false)
+        let found = i < right.data.len() && compare_prefix(right.data[i], row) == .Equal
+        found == common
+    }
+}
+
+priv fn resolve_output_names(mut exprs: Vec<Expr>, orders: [OrderTerm], labels: [str]) {
+    for term in orders {
+        if exprs[term.expr] is .Column(_, name) {
+            for i in 0..labels.len() {
+                if same_name(name, labels[i]) {
+                    exprs[term.expr] = .Literal(.Int(i.to_i64() + 1))
+                    break
+                }
+            }
+        }
+    }
+}
+
+priv fn run_nested(tables: [Relation], params: [Value], counters: Counters, nested: NestedQuery) -> Rows fails { SqlError } {
+    run_select(tables, nested.exprs, params, counters, nested.query, false)?
+}
+
+priv fn run_compound(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select) -> Rows fails { SqlError } {
+    let tail = exprs.to_vec()
+    let rows = run_nested(tables, params, counters, q.compounds[0].body)?
+    resolve_output_names(mut tail, q.orders, rows.columns)
+    for i in 1..q.compounds.len() {
+        let arm = q.compounds[i]
+        let right = run_nested(tables, params, counters, arm.body)?
+        resolve_output_names(mut tail, q.orders, right.columns)
+        merge_rows(mut rows, arm.op, move right)?
+    }
+    if q.orders.is_empty() && q.limit == NONE { return rows }
+    for term in q.orders {
+        if tail[term.expr] is .Column(_, name) { fail error("no such result column: $name") }
+    }
+    let columns = rows.columns.clone()
+    let result = ephemeral(q.sources[0].table, [], move rows)?
+    let out = simple_select([result], tail, params, counters, q, false)?
+    out.columns = move columns
+    out
+}
+
+priv fn select_scoped(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select) -> Rows fails { SqlError } {
+    let scope = tables.to_vec()
+    for cte in q.ctes {
+        let key = cte_key(cte.name)
+        scope.retain { t => !same_name(t.name, key) }
+        let rows = run_nested(scope, params, counters, cte.body)?
+        scope.push(ephemeral(key, cte.columns, move rows)?)
+    }
+    let inherited = scope.len()
+    for derived in q.derived {
+        let rows = run_nested(scope.view_of()[0..inherited], params, counters, derived.body)?
+        scope.push(ephemeral(q.sources[derived.source].table, [], move rows)?)
+    }
+    if !q.compounds.is_empty() { return run_compound(scope, exprs, params, counters, q)? }
+    simple_select(scope, exprs, params, counters, q, false)?
+}
+
+priv fn run_select(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, explain: bool) -> Rows fails { SqlError } {
+    if q.ctes.is_empty() && q.derived.is_empty() && q.compounds.is_empty() {
+        return simple_select(tables, exprs, params, counters, q, explain)?
+    }
+    if explain { fail error("EXPLAIN requires a simple SELECT") }
+    if q.ctes.is_empty() && q.derived.is_empty() { return run_compound(tables, exprs, params, counters, q)? }
+    select_scoped(tables, exprs, params, counters, q)?
+}

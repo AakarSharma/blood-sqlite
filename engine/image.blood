@@ -1,0 +1,237 @@
+namespace bloodsql
+
+priv const SEQUENCE_SQL: str = "CREATE TABLE sqlite_sequence(name,seq)"
+
+priv fn stored_name(mut p: Parser) -> u64 fails { SqlError } {
+    let start = p.token.start
+    let first = identifier(mut p)?
+    if !eat(mut p, ".")? { return start }
+    if !same_name(first, "main") { fail error("unsupported schema: $first") }
+    let name = p.token.start
+    identifier(mut p)?
+    name
+}
+
+priv fn schema_sql(sql: str) -> str fails { SqlError } {
+    let p = Parser { sql, token: sql_token(sql, 0)?, last: 0 }
+    expect(mut p, "create")?
+    let unique = eat(mut p, "unique")?
+    let table = !unique && eat(mut p, "table")?
+    if !table { expect(mut p, "index")? }
+    if eat(mut p, "if")? {
+        expect(mut p, "not")?
+        expect(mut p, "exists")?
+    }
+    let object = stored_name(mut p)?
+    if table { return "CREATE TABLE ${sql[object..]}" }
+    let name = sql[object..p.last]
+    let prefix = if unique { "CREATE UNIQUE INDEX" } else { "CREATE INDEX" }
+    expect(mut p, "on")?
+    let owner = stored_name(mut p)?
+    "$prefix $name ON ${sql[owner..]}"
+}
+
+priv fn definition(sql: str) -> Statement fails { SqlError } {
+    let entries = parse(sql)?
+    if entries.len() != 1 || entries[0].explain || entries[0].params != 0 {
+        fail error("invalid SQLite schema definition")
+    }
+    entries.pop() catch { NotFound => fail error("missing SQLite schema definition") }
+}
+
+priv fn restore_table(move table: storage.Table) -> Relation fails { SqlError } {
+    let stmt = definition(table.sql)?
+    let .CreateTable(def) = stmt.kind else { fail error("expected CREATE TABLE for ${table.name}") }
+    if !same_name(def.name, table.name) { fail error("mismatched table name: ${table.name}") }
+    let relation = new_table(def, stmt.exprs, table.sql)?
+    relation.rootpage = table.rootpage
+    restore_rows(mut relation, move table.rows)?
+    relation
+}
+
+priv fn restore_rows(mut relation: Relation, move rows: Vec<storage.Row>) fails { SqlError } {
+    let alias = relation.rowid_column
+    for row in mut rows {
+        if row.values.len() > relation.fields.len() || (alias != NONE && alias >= row.values.len()) {
+            fail error("invalid record width in ${relation.name}")
+        }
+        if alias != NONE {
+            if !(row.values[alias] is .Null) { fail error("invalid rowid alias in ${relation.name}") }
+            row.values[alias] = .Int(row.rowid)
+        }
+        // ALTER TABLE ADD COLUMN may leave old records shorter than the current schema.
+        while row.values.len() < relation.fields.len() {
+            let added = relation.fields[row.values.len()]
+            row.values.push(apply_affinity(added.default_value.clone(), added.affinity))
+        }
+        for i in 0..relation.fields.len() {
+            let field = relation.fields[i]
+            if field.not_null && row.values[i] is .Null {
+                fail error("NULL in ${relation.name}.${field.name}")
+            }
+            if field.affinity == .Real && row.values[i] is .Int(n) {
+                row.values[i] = .Real(n.to_f64())
+            }
+        }
+    }
+    relation.rows = move rows
+}
+
+priv fn validate_entries(idx: Access, rows: [storage.Row]) fails { SqlError } {
+    if idx.entries.len() != rows.len() { fail error("wrong number of entries in ${idx.name}") }
+    for i in 0..idx.entries.len() {
+        let entry = idx.entries[i]
+        if entry.len() != idx.columns.len() + 1 { fail error("invalid key width in ${idx.name}") }
+        if i > 0 {
+            let previous = idx.entries[i - 1]
+            if compare_prefix(previous, entry) != .Less { fail error("unordered keys in ${idx.name}") }
+            if idx.unique && conflicts(previous, entry, idx.columns.len()) {
+                fail error("duplicate key in ${idx.name}")
+            }
+        }
+        let key = record_rowid(entry)
+        let at = if rows[i].rowid == key { i } else { locate(rows, key) }
+        if at == rows.len() || rows[at].rowid != key { fail error("missing row for ${idx.name}") }
+        for col in 0..idx.columns.len() {
+            if compare(entry[col], rows[at].values[idx.columns[col]]) != .Equal {
+                fail error("key does not match row in ${idx.name}")
+            }
+        }
+    }
+}
+
+priv fn restore_index(mut t: Relation, move index: storage.Index) fails { SqlError } {
+    if index.sql.is_empty() {
+        for idx in mut t.indexes {
+            if same_name(idx.name, index.name) && idx.sql.is_empty() {
+                idx.rootpage = index.rootpage
+                idx.entries = move index.records
+                validate_entries(idx, t.rows)?
+                return
+            }
+        }
+        fail error("unexpected automatic index: ${index.name}")
+    }
+    check_name(index.name)?
+    let stmt = definition(index.sql)?
+    let .CreateIndex(def) = stmt.kind else { fail error("expected CREATE INDEX for ${index.name}") }
+    if !same_name(def.name, index.name) || !same_name(def.table, t.name) {
+        fail error("mismatched index definition for ${index.name}")
+    }
+    let columns = column_numbers(t, def.columns, false)?
+    let idx = Access {
+        name: move index.name, sql: move index.sql, unique: def.unique, rootpage: index.rootpage,
+        columns: move columns, entries: move index.records,
+    }
+    validate_entries(idx, t.rows)?
+    t.indexes.push(move idx)
+}
+
+priv fn restore_sequence(mut catalog: Catalog, rows: [storage.Row]) fails { SqlError } {
+    for row in rows {
+        if row.rowid <= 0 || row.values.len() != 2 { fail error("invalid sqlite_sequence row") }
+        let .Text(name) = row.values[0] else { fail error("invalid sequence name") }
+        let .Int(seq) = row.values[1] else { fail error("invalid sequence value") }
+        let at = table_number(catalog.tables, name)?
+        if !catalog.tables[at].auto || catalog.tables[at].sequence_rowid != 0 {
+            fail error("unexpected sequence for $name")
+        }
+        catalog.tables[at].sequence_rowid = row.rowid
+        catalog.tables[at].sequence = seq
+    }
+}
+
+priv fn load_catalog(bytes: [u8]) -> Catalog fails { SqlError } {
+    restore_catalog(storage.decode(bytes)?)?
+}
+
+priv fn restore_catalog(move image: storage.Image) -> Catalog fails { SqlError } {
+    let catalog = Catalog { user_version: image.user_version, application_id: image.application_id }
+    let names = std.Set.new<str>()
+    let sequences: Vec<storage.Row> = []
+    for table in move image.tables {
+        if !names.insert(std.text.ascii_lower_str(table.name)) { fail error("duplicate table: ${table.name}") }
+        if table.name == "sqlite_sequence" {
+            if !same_name(table.sql, SEQUENCE_SQL) { fail error("unsupported sqlite_sequence schema") }
+            catalog.has_sequence = true
+            catalog.sequence_rootpage = table.rootpage
+            sequences = move table.rows
+        } else {
+            catalog.tables.push(restore_table(move table)?)
+        }
+    }
+    restore_sequence(mut catalog, sequences)?
+    for index in move image.indexes {
+        if !names.insert(std.text.ascii_lower_str(index.name)) { fail error("duplicate index: ${index.name}") }
+        let owner = table_number(catalog.tables, index.table)?
+        restore_index(mut catalog.tables[owner], move index)?
+    }
+    for t in catalog.tables {
+        if t.auto && !catalog.has_sequence { fail error("missing sqlite_sequence table") }
+        for idx in t.indexes {
+            if idx.sql.is_empty() && !names.contains(std.text.ascii_lower_str(idx.name)) {
+                fail error("missing automatic index: ${idx.name}")
+            }
+        }
+    }
+    catalog
+}
+
+priv fn sequence_rows(catalog: Catalog) -> Vec<storage.Row> {
+    let rows: Vec<storage.Row> = []
+    for t in catalog.tables {
+        if t.auto && t.sequence_rowid != 0 {
+            rows.push(storage.Row { rowid: t.sequence_rowid, values: [.Text(t.name.clone()), .Int(t.sequence)] })
+        }
+    }
+    rows.sort_unstable_by { a, b => a.rowid.cmp(b.rowid) }
+    rows
+}
+
+priv fn export_catalog(catalog: Catalog) -> Vec<u8> fails { SqlError } {
+    let writer = storage.Writer.new()
+    for t in catalog.tables {
+        writer.table(storage.TableView {
+            name: t.name, sql: t.sql.clone(), rows: t.rows, alias: t.rowid_column,
+        })?
+        for idx in t.indexes {
+            writer.index(storage.IndexView {
+                name: idx.name, table: t.name, sql: idx.sql.clone(), records: idx.entries,
+            })?
+        }
+    }
+    if catalog.has_sequence {
+        let rows = sequence_rows(catalog)
+        writer.table(storage.TableView { name: "sqlite_sequence", sql: SEQUENCE_SQL, rows })?
+    }
+    writer.finish(catalog.user_version, catalog.application_id)?
+}
+
+priv fn check_writable_image(data: [u8]) fails { SqlError } {
+    if data.len() > 20 && data[20] != 0 {
+        fail error("refusing to overwrite a database with reserved extension bytes")
+    }
+}
+
+
+priv fn restore_roots(mut catalog: Catalog, data: [u8]) fails { SqlError } {
+    let snapshot = storage.Snapshot.open(data)?
+    let schema = snapshot.schema()?
+    for table in schema.tables {
+        if table.name == "sqlite_sequence" {
+            catalog.sequence_rootpage = table.rootpage
+        } else {
+            let id = table_number(catalog.tables, table.name)?
+            catalog.tables[id].rootpage = table.rootpage
+        }
+    }
+    for index in schema.indexes {
+        let owner = table_number(catalog.tables, index.table)?
+        for idx in mut catalog.tables[owner].indexes {
+            if same_name(idx.name, index.name) {
+                idx.rootpage = index.rootpage
+                break
+            }
+        }
+    }
+}

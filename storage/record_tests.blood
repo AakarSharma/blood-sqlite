@@ -1,0 +1,68 @@
+namespace bloodsql.storage
+
+test "SQLite varint boundaries and full-width keys" {
+    let cases: Vec<u64> = [0, 1, 127, 128, 255, 16383, 16384, (1 << 56) - 1, 1 << 56, std.u64.MAX]
+    let out = std.bytes.Bytes.new()
+    for n in cases {
+        out.clear()
+        push_varint(mut out, n)
+        assert out.len() == varint_size(n)
+        let r = std.bytes.Reader.new(out)
+        assert varint(mut r)? == n
+        assert r.is_empty()
+    }
+    assert out.view_of() == [255, 255, 255, 255, 255, 255, 255, 255, 255]
+}
+
+test "SQLite signed integer serial types at size boundaries" {
+    let cases: Vec<i64> = [std.i64.MIN, -140737488355329, -140737488355328, -2147483649,
+        -2147483648, -8388609, -8388608, -32769, -32768, -129, -128, -1, 0, 1, 2, 127,
+        128, 32767, 32768, 8388607, 8388608, 2147483647, 2147483648, 140737488355327,
+        140737488355328, std.i64.MAX]
+    let values: Vec<bloodsql.Value> = [.Text("🍉"), .Null, .Real(-1.125), .Blob([0, 255, 1])]
+    for n in cases { values.push(.Int(n)) }
+    let out = std.bytes.Bytes.new()
+    let size = measure(values)?
+    write_record(mut out, values, size)
+    assert out.len() == size.payload
+    let decoded = read_record(out)?
+    assert decoded.len() == values.len()
+    assert decoded[0] is .Text("🍉")
+    assert decoded[1] is .Null
+    let .Real(x) = decoded[2] else { fail bloodsql.error("Missing real") }
+    assert x == -1.125
+    let .Blob(bytes) = decoded[3] else { fail bloodsql.error("Missing blob") }
+    assert bytes == [0, 255, 1]
+    for i in 0..cases.len() {
+        let .Int(n) = decoded[i + 4] else { fail bloodsql.error("Missing integer") }
+        assert n == cases[i]
+    }
+}
+
+test "SQLite record length includes multibyte header and handles wide rows" {
+    for count in 126..129 {
+        let values = Vec.filled<bloodsql.Value>(count, .Null)
+        let out = std.bytes.Bytes.new()
+        let size = measure(values)?
+        write_record(mut out, values, size)
+        assert out.len() == count + (if count == 126 { 1 } else { 2 })
+        assert read_record(out)?.len() == count
+    }
+}
+
+test "SQLite rejects truncated or malformed records" {
+    let cases: Vec<Vec<u8>> = [
+        [], [128], [0], [1], [2, 10], [2, 11], [3, 1], [2, 1], [2, 128, 0], [2, 15, 255],
+        [2, 8, 0], [10, 255, 255, 255, 255, 255, 255, 255, 255, 255],
+    ]
+    for bytes in cases { assert (try read_record(bytes)).is_err() }
+}
+
+test "SQLite varint round trips arbitrary bit patterns" (seed: u64, mut tape: std.Tape) {
+    let n = (tape.pick(4294967296) << 32) | tape.pick(4294967296)
+    let out = std.bytes.Bytes.new()
+    push_varint(mut out, n)
+    let r = std.bytes.Reader.new(out)
+    assert varint(mut r)? == n
+    assert r.is_empty()
+}

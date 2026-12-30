@@ -1,0 +1,282 @@
+namespace bloodsql
+
+priv const MAX_SCALAR_BYTES: u64 = 1000000000
+
+priv fn validate_scalar(name: str, argc: u64) fails { SqlError } {
+    let ok = match name {
+        "abs" | "sign" | "length" | "octet_length" | "upper" | "lower" | "hex" | "typeof"
+        | "quote" | "zeroblob" | "unicode" => argc == 1,
+        "round" | "ltrim" | "rtrim" | "trim" | "unhex" => argc == 1 || argc == 2,
+        "instr" | "nullif" | "like" | "glob" => argc == 2,
+        "substr" | "substring" => argc == 2 || argc == 3,
+        "replace" => argc == 3,
+        "min" | "max" | "concat_ws" => argc >= 2,
+        "concat" => argc >= 1,
+        "char" => true,
+        _ => fail error("no such function: $name"),
+    }
+    if !ok { fail error("wrong number of arguments to function $name()") }
+}
+
+priv fn sql_abs(v: Value) -> Value fails { SqlError } {
+    if v is .Int(n) {
+        if n == std.i64.MIN { fail error("integer overflow") }
+        return .Int(if n < 0 { -n } else { n })
+    }
+    real(to_real(v).abs())
+}
+
+priv fn sql_sign(v: Value) -> Value {
+    if v is .Blob(_) { return .Null }
+    if v is .Text(s) {
+        let n = s.trim()
+        if n.is_empty() || numeric_end(n, false) != n.len() { return .Null }
+    }
+    let x = to_real(v)
+    .Int(if x < 0.0 { -1 } else if x > 0.0 { 1 } else { 0 })
+}
+
+priv fn sql_round(args: [Value]) -> Value {
+    let x = to_real(args[0])
+    let digits: i64 = if args.len() == 1 { 0 } else { std.num.clamp(to_integer(args[1]), 0, 30) }
+    if x.abs() >= 4503599627370496.0 { return real(x) }
+    if digits == 0 { return real(x.round()) }
+    if digits > 18 {
+        let scale = std.f64.pow(10.0, digits.to_f64())
+        if x.abs() * scale >= 4503599627370496.0 { return real(x) }
+        return real((x * scale).round() / scale)
+    }
+    real(std.num.parse_f64(std.text.fmt_f64_fixed(x, digits.to_u64())) ?? x)
+}
+
+priv fn sql_extreme(args: [Value], maximum: bool) -> Value {
+    let index: u64 = 0
+    for i in 1..args.len() {
+        if (compare(args[i], args[index]) == .Greater) == maximum { index = i }
+    }
+    args[index].clone()
+}
+
+priv fn text_size(s: str, bytes: bool) -> u64 {
+    if bytes { return s.len() }
+    let end = s.find("\0") ?? s.len()
+    std.text.char_count(s[0..end])
+}
+
+priv fn sql_length(v: Value, bytes: bool) -> Value {
+    let n = match v {
+        .Blob(data) => data.len(),
+        .Text(s) => text_size(s, bytes),
+        _ => text_size(v.to_text(), bytes),
+    }
+    .Int(n.to_i64())
+}
+
+priv fn substring_bounds(n: u64, args: [Value]) -> (u64, u64) {
+    let position = to_integer(args[1])
+    let size = n.to_i64()
+    let start = if position < 0 { size + position } else { position - 1 }
+    let end = if args.len() == 3 { start.saturating_add(to_integer(args[2])) } else { size }
+    let a = std.num.clamp(start, 0, size).to_u64()
+    let b = std.num.clamp(end, 0, size).to_u64()
+    if b < a { (b, a) } else { (a, b) }
+}
+
+priv fn sql_substr(args: [Value]) -> Value {
+    if args[0] is .Blob(b) {
+        let range = substring_bounds(b.len(), args)
+        return .Blob(b.slice(range.0, range.1))
+    }
+    let text = args[0].to_text()
+    let range = substring_bounds(text_size(text, false), args)
+    if range.0 == range.1 { return .Text("") }
+    let pos: u64 = 0
+    let start: u64 = 0
+    for i in 0..range.1 {
+        if i == range.0 { start = pos }
+        pos += text.decode_char(pos).len
+    }
+    .Text(text[start..pos].clone())
+}
+
+priv fn sql_instr(a: Value, b: Value) -> Value {
+    if a is .Blob(haystack) && b is .Blob(needle) {
+        if needle.is_empty() { return .Int(1) }
+        let at = std.bytes.find(haystack, 0, haystack.len(), needle)
+        if at == haystack.len() { return .Int(0) }
+        return .Int(at.to_i64() + 1)
+    }
+    let s = a.to_text()
+    let pos = s.find(b.to_text()) catch { NotFound { .. } => return .Int(0) }
+    .Int(s[0..pos].char_count().to_i64() + 1)
+}
+
+priv fn sql_trim(name: str, args: [Value]) -> Value {
+    let s = args[0].to_text()
+    let cut = if args.len() == 2 { args[1].to_text() } else { " " }
+    if name == "trim" { return .Text(s.trim_matches(cut)) }
+    let lo: u64 = 0
+    let hi = s.len()
+    if name == "ltrim" {
+        while lo < hi {
+            let next = lo + s.decode_char(lo).len
+            if !cut.contains(s[lo..next]) { break }
+            lo = next
+        }
+    } else {
+        while hi > lo {
+            let prev = s.char_start_before(hi)
+            if !cut.contains(s[prev..hi]) { break }
+            hi = prev
+        }
+    }
+    .Text(s[lo..hi].clone())
+}
+
+priv fn sql_replace(args: [Value]) -> Value fails { SqlError } {
+    let s = args[0].to_text()
+    let needle = args[1].to_text()
+    let replacement = args[2].to_text()
+    if !needle.is_empty() && replacement.len() > needle.len() {
+        let growth = replacement.len() - needle.len()
+        if s.len() > MAX_SCALAR_BYTES || s.count(needle) > (MAX_SCALAR_BYTES - s.len()) / growth {
+            fail error("string or blob too big")
+        }
+    }
+    .Text(s.replace(needle, replacement))
+}
+
+priv fn sql_concat(args: [Value], separated: bool) -> Value fails { SqlError } {
+    if separated && args[0] is .Null { return .Null }
+    let sep = if separated { args[0].to_text() } else { "" }
+    let first: u64 = if separated { 1 } else { 0 }
+    let seen = false
+    let out = ""
+    for i in first..args.len() {
+        if args[i] is .Null { continue }
+        let item = args[i].to_text()
+        let size = out.len() + item.len() + (if seen { sep.len() } else { 0 })
+        if size > MAX_SCALAR_BYTES { fail error("string or blob too big") }
+        if seen { out.push(sep) }
+        out.push(item)
+        seen = true
+    }
+    .Text(out)
+}
+
+priv fn sql_char(args: [Value]) -> Value {
+    let s = ""
+    for arg in args {
+        let code = to_integer(arg)
+        if code < 0 || code > 1114111 || (code >= 55296 && code <= 57343) {
+            s.push("�")
+        } else {
+            s.push_char(std.text.Char(code.to_u32()))
+        }
+    }
+    .Text(s)
+}
+
+priv fn sql_unicode(s: str) -> Value {
+    if s.is_empty() || s.byte(0) == 0 { return .Null }
+    .Int(s.decode_char(0).c.to_i64())
+}
+
+priv fn sql_hex(v: Value) -> str fails { SqlError } {
+    if v is .Blob(data) {
+        if data.len() > MAX_SCALAR_BYTES / 2 { fail error("string or blob too big") }
+        return std.enc.hex_str_in(data, .Upper)
+    }
+    let text = v.to_text()
+    if text.len() > MAX_SCALAR_BYTES / 2 { fail error("string or blob too big") }
+    std.enc.hex_str_in(std.bytes.of_str(text), .Upper)
+}
+
+priv fn sql_unhex(args: [Value]) -> Value {
+    let s = args[0].to_text()
+    let ignore = if args.len() == 2 { args[1].to_text() } else { "" }
+    let bytes: Vec<u8> = []
+    let pos: u64 = 0
+    while pos < s.len() && s.byte(pos) != 0 {
+        if std.enc.hex_nibble(s.byte(pos)) is .Some(hi) {
+            if pos + 1 == s.len() { return .Null }
+            let .Some(lo) = std.enc.hex_nibble(s.byte(pos + 1)) else { return .Null }
+            bytes.push((hi << 4) | lo)
+            pos += 2
+        } else {
+            let end = pos + s.decode_char(pos).len
+            if !ignore.contains(s[pos..end]) { return .Null }
+            pos = end
+        }
+    }
+    .Blob(bytes)
+}
+
+priv fn quote_real(x: f64) -> str {
+    if x.is_infinite() { return if x < 0.0 { "-9.0e+999" } else { "9.0e+999" } }
+    let short = decimal(x)
+    if (std.num.parse_f64(short) ?? 0.0) == x { return short }
+    // Keep enough precision for a round trip while fitting the significand in a signed integer.
+    let full = std.text.fmt_f64_sci(x, 18)
+    let exp = full.find("e") ?? full.len()
+    let first: u64 = if x < 0.0 { 1 } else { 0 }
+    let significand: Option<i64> = try std.num.parse_i64(full[first..exp].clone().replace(".", ""))
+    if significand.is_none() {
+        full = std.text.fmt_f64_sci(x, 17)
+        exp = full.find("e") ?? full.len()
+    }
+    let end = exp
+    while end > 1 && full.byte(end - 1) == '0' && full.byte(end - 2) != '.' { end -= 1 }
+    "${full[0..end]}${full[exp..]}"
+}
+
+priv fn sql_quote(v: Value) -> str fails { SqlError } {
+    match v {
+        .Null => "NULL",
+        .Blob(_) => "X'${sql_hex(v)?}'",
+        .Int(i) => "$i",
+        .Real(x) => quote_real(x),
+        .Text(s) => {
+            let end = s.find("\0") ?? s.len()
+            let text = s[0..end].clone().replace("'", "''")
+            "'$text'"
+        },
+    }
+}
+
+priv fn scalar(name: str, args: [Value]) -> Value fails { SqlError } {
+    validate_scalar(name, args.len())?
+    match name {
+        "typeof" => return .Text(type_name(args[0])),
+        "hex" => return .Text(sql_hex(args[0])?),
+        "quote" => return .Text(sql_quote(args[0])?),
+        "char" => return sql_char(args),
+        "concat" | "concat_ws" => return sql_concat(args, name == "concat_ws")?,
+        "nullif" => return if compare(args[0], args[1]) == .Equal { .Null } else { args[0].clone() },
+        "zeroblob" => {
+            let n = std.num.max(to_integer(args[0]), 0).to_u64()
+            if n > MAX_SCALAR_BYTES { fail error("string or blob too big") }
+            return .Blob(Vec.filled(n, 0))
+        },
+        _ => {},
+    }
+    for arg in args { if arg is .Null { return .Null } }
+    let v = args[0]
+    match name {
+        "abs" => sql_abs(v)?,
+        "sign" => sql_sign(v),
+        "round" => sql_round(args),
+        "min" | "max" => sql_extreme(args, name == "max"),
+        "length" | "octet_length" => sql_length(v, name == "octet_length"),
+        "substr" | "substring" => sql_substr(args),
+        "upper" => .Text(std.text.ascii_upper_str(v.to_text())),
+        "lower" => .Text(std.text.ascii_lower_str(v.to_text())),
+        "trim" | "ltrim" | "rtrim" => sql_trim(name, args),
+        "instr" => sql_instr(v, args[1]),
+        "replace" => sql_replace(args)?,
+        "unicode" => sql_unicode(v.to_text()),
+        "like" | "glob" => boolean(matches_pattern(v.to_text(), args[1].to_text(), name == "glob")?),
+        "unhex" => sql_unhex(args),
+        _ => fail error("no such function: $name"),
+    }
+}

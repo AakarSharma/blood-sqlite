@@ -1,0 +1,171 @@
+namespace bloodsql.storage
+
+priv fn varint_size(n: u64) -> u64 {
+    if n < 128 { return 1 }
+    if n >= (1 << 56) { return 9 }
+    (70 - n.leading_zeros()) / 7
+}
+
+priv fn push_varint(mut out: std.bytes.Bytes, n: u64) {
+    if n < 128 {
+        out.push_byte(n.to_u8())
+        return
+    }
+    let size = varint_size(n)
+    let wide = size == 9
+    let last: u64 = if wide { 8 } else { 7 }
+    for i in 0..size - 1 {
+        let shift = last + (size - i - 2) * 7
+        out.push_byte((n >> shift).to_u8() | 128)
+    }
+    out.push_byte(if wide { n.to_u8() } else { n.to_u8() & 127 })
+}
+
+priv fn varint(mut r: std.bytes.Reader) -> u64 fails { bloodsql.SqlError } {
+    let n: u64 = 0
+    for i in 0..9 {
+        let .Some(byte) = r.u8() else { fail bloodsql.error("Truncated SQLite varint") }
+        if i == 8 { return (n << 8) | byte.to_u64() }
+        n = (n << 7) | (byte & 127).to_u64()
+        if byte < 128 { break }
+    }
+    n
+}
+
+priv fn integer_type(n: i64) -> u64 {
+    if n == 0 { return 8 }
+    if n == 1 { return 9 }
+    if n >= -128 && n <= 127 { return 1 }
+    if n >= -32768 && n <= 32767 { return 2 }
+    if n >= -8388608 && n <= 8388607 { return 3 }
+    if n >= -2147483648 && n <= 2147483647 { return 4 }
+    if n >= -140737488355328 && n <= 140737488355327 { return 5 }
+    6
+}
+
+priv fn serial_type(value: bloodsql.Value) -> u64 {
+    match value {
+        .Null => 0,
+        .Int(n) => integer_type(n),
+        .Real(x) => if x.is_nan() { 0 } else { 7 },
+        .Blob(bytes) => 12 + 2 * bytes.len(),
+        .Text(text) => 13 + 2 * text.len(),
+    }
+}
+
+priv fn field_size(tag: u64) -> u64 {
+    match tag {
+        0 | 8 | 9 => 0,
+        1 | 2 | 3 | 4 => tag,
+        5 => 6,
+        6 | 7 => 8,
+        _ => (tag - 12) / 2,
+    }
+}
+
+@derive(Copy)
+priv struct RecordSize {
+    priv header: u64,
+    priv payload: u64,
+}
+
+priv fn measure(values: [bloodsql.Value], alias: u64 = std.u64.MAX) -> RecordSize fails { bloodsql.SqlError } {
+    if values.is_empty() { fail bloodsql.error("SQLite record needs at least one column") }
+    if alias != std.u64.MAX && alias >= values.len() { fail bloodsql.error("Missing SQLite rowid alias") }
+    let tags: u64 = 0
+    let body: u64 = 0
+    for i in 0..values.len() {
+        let tag = if i == alias { 0 } else { serial_type(values[i]) }
+        tags += varint_size(tag)
+        body += field_size(tag)
+    }
+    let header = tags + 1
+    while tags + varint_size(header) != header {
+        header = tags + varint_size(header)
+    }
+    if header + body > MAX_PAYLOAD { fail bloodsql.error("SQLite record exceeds size limit") }
+    RecordSize { header, payload: header + body }
+}
+
+priv fn push_number(mut out: std.bytes.Bytes, n: i64) {
+    match integer_type(n) {
+        1 => out.push_byte(n.to_u8()),
+        2 => out.push_u16_be(n.to_u16()),
+        3 => out.push_u24_be(n.to_u32()),
+        4 => out.push_u32_be(n.to_u32()),
+        5 => {
+            out.push_u16_be((n >> 32).to_u16())
+            out.push_u32_be(n.to_u32())
+        },
+        6 => out.push_u64_be(n.to_u64()),
+        _ => (),
+    }
+}
+
+priv fn write_record(mut out: std.bytes.Bytes, values: [bloodsql.Value], size: RecordSize, alias: u64 = std.u64.MAX) {
+    out.clear()
+    out.reserve(size.payload)
+    push_varint(mut out, size.header)
+    for i in 0..values.len() {
+        push_varint(mut out, if i == alias { 0 } else { serial_type(values[i]) })
+    }
+    for i in 0..values.len() {
+        if i == alias { continue }
+        match values[i] {
+            .Null => (),
+            .Int(n) => push_number(mut out, n),
+            .Real(x) => if !x.is_nan() { out.push_u64_be(x.to_bits()) },
+            .Text(text) => out.push_str(text),
+            .Blob(bytes) => out.push_bytes(bytes),
+        }
+    }
+}
+
+priv fn read_field(tag: u64, bytes: [u8]) -> bloodsql.Value fails { bloodsql.SqlError } {
+    match tag {
+        0 => .Null,
+        1 => .Int(bytes[0].to_i8().to_i64()),
+        2 => .Int(std.bytes.load_i16_be(bytes, 0).to_i64()),
+        3 => .Int(std.bytes.load_i24_be(bytes, 0).to_i64()),
+        4 => .Int(std.bytes.load_i32_be(bytes, 0).to_i64()),
+        5 => {
+            let high = std.bytes.load_i16_be(bytes, 0).to_i64()
+            .Int((high << 32) | std.bytes.load_u32_be(bytes, 2).to_i64())
+        },
+        6 => .Int(std.bytes.load_i64_be(bytes, 0)),
+        7 => {
+            let x = std.f64.from_bits(std.bytes.load_u64_be(bytes, 0))
+            if x.is_nan() { .Null } else { .Real(x) }
+        },
+        8 => .Int(0),
+        9 => .Int(1),
+        _ if tag % 2 == 0 => .Blob(bytes.to_vec()),
+        _ => {
+            let text = std.text.from_utf8_slice(bytes) catch {
+                std.Malformed { .. } => fail bloodsql.error("Invalid UTF-8 in SQLite record"),
+            }
+            .Text(text)
+        },
+    }
+}
+
+priv fn read_record(payload: [u8]) -> Vec<bloodsql.Value> fails { bloodsql.SqlError } {
+    let r = std.bytes.Reader.new(payload)
+    let header = varint(mut r)?
+    if header <= r.pos() || header > payload.len() {
+        fail bloodsql.error("Invalid SQLite record header length")
+    }
+    let tags = std.bytes.Reader.new(payload[r.pos()..header])
+    let body = std.bytes.Reader.new(payload[header..])
+    let values = Vec.with_capacity<bloodsql.Value>(std.num.min(tags.remaining(), 32))
+    while !tags.is_empty() {
+        let tag = varint(mut tags)?
+        if tag == 10 || tag == 11 { fail bloodsql.error("Reserved SQLite serial type") }
+        let .Some(bytes) = body.take(field_size(tag)) else {
+            fail bloodsql.error("Truncated SQLite field")
+        }
+        values.push(read_field(tag, bytes)?)
+    }
+    if !body.is_empty() { fail bloodsql.error("Trailing bytes in SQLite record") }
+    values
+}

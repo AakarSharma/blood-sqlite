@@ -1,0 +1,135 @@
+namespace bloodsql
+
+priv struct Savepoint {
+    priv name: str,
+    priv before: Option<Catalog> = .None,
+    priv dirty: bool,
+}
+
+pub struct Database {
+    priv catalog: Catalog = Catalog {},
+    priv counters: Counters = Counters {},
+    priv savepoints: Vec<Savepoint> = [],
+    priv dirty: bool = false,
+    priv readonly: bool = false,
+}
+
+pub struct Prepared {
+    priv statement: Statement,
+}
+
+pub fn Database.new() -> Database { Database {} }
+
+pub fn prepare_next(sql: str, mut offset: u64) -> Option<Prepared> fails { SqlError } {
+    let .Some(stmt) = parse_next(sql, mut offset)? else { return .None }
+    .Some(Prepared { statement: move stmt })
+}
+
+priv fn begin_write(mut db: Database) fails { SqlError } {
+    if db.readonly { fail error("attempt to write a readonly database") }
+    let n = db.savepoints.len()
+    if n > 0 && db.savepoints[n - 1].before.is_none() {
+        db.savepoints[n - 1].before = .Some(db.catalog.clone())
+    }
+}
+
+priv fn savepoint_index(db: Database, name: str) -> u64 fails { SqlError } {
+    let i = db.savepoints.len()
+    while i > 0 {
+        i -= 1
+        if same_name(db.savepoints[i].name, name) { return i }
+    }
+    fail error("no such savepoint: $name")
+}
+
+priv fn release_to(mut db: Database, index: u64, rollback: bool) {
+    while db.savepoints.len() > index {
+        let .Some(frame) = db.savepoints.try_pop() else { break }
+        if rollback {
+            if frame.before is .Some(catalog) { db.catalog = catalog.clone() }
+            db.dirty = frame.dirty
+        } else {
+            let n = db.savepoints.len()
+            if n > 0 && db.savepoints[n - 1].before.is_none() {
+                db.savepoints[n - 1].before = move frame.before
+            }
+        }
+    }
+}
+
+priv fn transaction(mut db: Database, action: str, name: str) fails { SqlError } {
+    match action {
+        "begin" | "savepoint" => {
+            if action == "begin" && !db.savepoints.is_empty() { fail error("transaction already open") }
+            if db.savepoints.len() >= 64 { fail error("too many savepoints") }
+            db.savepoints.push(Savepoint { name: name.clone(), dirty: db.dirty })
+        },
+        "commit" | "rollback" => {
+            if db.savepoints.is_empty() { fail error("no transaction is active") }
+            release_to(mut db, 0, action == "rollback")
+        },
+        "release" | "rollback to" => {
+            let at = savepoint_index(db, name)?
+            release_to(mut db, at, action == "rollback to")
+            if action == "rollback to" { db.savepoints.push(Savepoint { name: name.clone(), dirty: db.dirty }) }
+        },
+        _ => fail error("unknown transaction action $action"),
+    }
+}
+
+priv fn create_relation(mut db: Database, def: TableDef, stmt: Statement) fails { SqlError } {
+    if has_object(db.catalog.tables, def.name) {
+        if def.if_absent && (try table_number(db.catalog.tables, def.name)).is_ok() { return }
+        fail error("object already exists: ${def.name}")
+    }
+    let table = new_table(def, stmt.exprs, schema_sql(stmt.sql)?)?
+    if table.auto { db.catalog.has_sequence = true }
+    db.catalog.tables.push(move table)
+}
+
+priv fn create_access(mut db: Database, def: IndexDef, sql: str) fails { SqlError } {
+    check_name(def.name)?
+    if has_object(db.catalog.tables, def.name) {
+        if def.if_absent && (try table_number(db.catalog.tables, def.name)).is_err() { return }
+        fail error("object already exists: ${def.name}")
+    }
+    let id = table_number(db.catalog.tables, def.table)?
+    add_index(mut db.catalog.tables[id], def, schema_sql(sql)?)?
+}
+
+priv fn set_pragma(mut db: Database, name: str, arg: str) fails { SqlError } {
+    let n = std.num.parse_i64(arg) catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail error("invalid value for pragma $name"),
+    }
+    let value = if n < -2147483648 || n > 2147483647 { 0 } else { n }
+    if name == "user_version" { db.catalog.user_version = value } else { db.catalog.application_id = value }
+}
+
+pub fn Database.execute(mut db: Database, prepared: Prepared, params: [Value]) -> Rows fails { SqlError } {
+    let stmt = prepared.statement
+    if params.len() > stmt.params { fail error("too many bound parameters") }
+    if stmt.explain && !(stmt.kind is .Select(_)) { fail error("EXPLAIN requires SELECT") }
+    match stmt.kind {
+        .Select(q) => return select_catalog(db.catalog, stmt.exprs, params, db.counters, q, stmt.explain)?,
+        .Transaction(action, name) => {
+            transaction(mut db, action, name)?
+            return Rows {}
+        },
+        .Pragma(name, arg) if arg.is_empty() || (name != "user_version" && name != "application_id") =>
+            return read_pragma(db.catalog, name, arg)?,
+        _ => {},
+    }
+    begin_write(mut db)?
+    match stmt.kind {
+        .CreateTable(def) => create_relation(mut db, def, stmt)?,
+        .CreateIndex(def) => create_access(mut db, def, stmt.sql)?,
+        .Drop(kind, name, if_exists) => drop_object(mut db.catalog, kind, name, if_exists)?,
+        .Insert(insert) => perform_insert(mut db.catalog, stmt.exprs, params, mut db.counters, insert)?,
+        .Update(update) => perform_update(mut db.catalog, stmt.exprs, params, mut db.counters, update)?,
+        .Delete(delete) => perform_delete(mut db.catalog, stmt.exprs, params, mut db.counters, delete)?,
+        .Pragma(name, arg) => set_pragma(mut db, name, arg)?,
+        _ => fail error("unsupported statement"),
+    }
+    db.dirty = true
+    Rows {}
+}

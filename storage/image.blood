@@ -1,0 +1,71 @@
+namespace bloodsql.storage
+
+pub struct Row {
+    pub rowid: i64,
+    pub values: Vec<bloodsql.Value>,
+}
+
+pub struct Table {
+    pub rootpage: u64 = 0,
+    pub name: str,
+    pub sql: str,
+    pub rows: Vec<Row>,
+}
+
+pub struct Index {
+    pub rootpage: u64 = 0,
+    pub name: str,
+    pub table: str,
+    pub sql: str,
+    pub records: Vec<Vec<bloodsql.Value>>,
+}
+
+pub struct Image {
+    pub tables: Vec<Table> = [],
+    pub indexes: Vec<Index> = [],
+    pub user_version: i64 = 0,
+    pub application_id: i64 = 0,
+}
+
+priv const TABLE_LEAF: u8 = 13
+priv const TABLE_INTERIOR: u8 = 5
+priv const INDEX_LEAF: u8 = 10
+priv const INDEX_INTERIOR: u8 = 2
+priv const MAX_PAYLOAD: u64 = 2147483647
+
+priv fn local_size(usable: u64, payload: u64, index: bool) -> u64 {
+    let limit = if index { (usable - 12) * 64 / 255 - 23 } else { usable - 35 }
+    if payload <= limit { return payload }
+    let minimum = (usable - 12) * 32 / 255 - 23
+    let aligned = minimum + (payload - minimum) % (usable - 4)
+    if aligned <= limit { aligned } else { minimum }
+}
+
+priv struct Schema {
+    priv name: str,
+    priv table: str,
+    priv sql: str,
+    priv root: u64,
+    priv index: bool,
+}
+
+/// A table borrowed from the engine. An INTEGER PRIMARY KEY is encoded as a NULL field.
+pub struct TableView {
+    pub name: view str,
+    pub sql: str,
+    pub rows: [Row],
+    pub alias: u64 = std.u64.MAX,
+}
+
+pub struct IndexView {
+    pub name: view str,
+    pub table: view str,
+    pub sql: str,
+    pub records: [Vec<bloodsql.Value>],
+}
+
+priv fn check_key(values: [bloodsql.Value]) fails { bloodsql.SqlError } {
+    if values.len() < 2 || !(values[values.len() - 1] is .Int(_)) {
+        fail bloodsql.error("Missing SQLite index rowid")
+    }
+}

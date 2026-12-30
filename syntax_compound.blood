@@ -1,0 +1,72 @@
+namespace bloodsql
+
+priv const MAX_QUERY_DEPTH: u64 = 24
+
+// Each SELECT binds an independent expression arena. Parameter slots span the statement.
+priv fn nested_query(mut p: Parser) -> NestedQuery fails { SqlError } {
+    if p.subquery_depth >= MAX_QUERY_DEPTH { fail error("too many nested SELECT statements") }
+    let outer = std.mem.take(mut p.exprs)
+    let heights = std.mem.take(mut p.heights)
+    let last_boolean = p.last_boolean
+    p.last_boolean = NONE
+    p.subquery_depth += 1
+    let query = parse_query(mut p)?
+    p.subquery_depth -= 1
+    let exprs = std.mem.replace(mut p.exprs, move outer)
+    p.heights = move heights
+    p.last_boolean = last_boolean
+    NestedQuery { exprs, query }
+}
+
+priv fn cte_key(name: str) -> str {
+    "\0cte$name"
+}
+
+priv fn parse_ctes(mut p: Parser) -> Vec<Cte> fails { SqlError } {
+    let ctes: Vec<Cte> = []
+    if !eat(mut p, "with")? { return ctes }
+    if p.token.key == "recursive" { fail error("recursive CTEs are unsupported") }
+    loop {
+        let name = identifier(mut p)?
+        for cte in ctes {
+            if std.text.eq_ignore_ascii_case(cte.name, name) { fail error("duplicate WITH table name: $name") }
+        }
+        p.cte_names.push(name.clone())
+        let columns: Vec<str> = if p.token.key == "(" { name_list(mut p, false)? } else { [] }
+        expect(mut p, "as")?
+        expect(mut p, "(")?
+        let body = nested_query(mut p)?
+        expect(mut p, ")")?
+        ctes.push(Cte { name, columns, body })
+        if !eat(mut p, ",")? { break }
+    }
+    ctes
+}
+
+priv fn compound_op(key: str) -> bool {
+    key == "union" || key == "intersect" || key == "except"
+}
+
+priv fn parse_compound(mut p: Parser, move arm: Select) -> Select fails { SqlError } {
+    let compounds: Vec<Compound> = []
+    let op = ""
+    loop {
+        if compounds.len() >= 500 { fail error("too many terms in compound SELECT") }
+        let body = NestedQuery { query: move arm, exprs: std.mem.take(mut p.exprs) }
+        p.heights.clear()
+        p.last_boolean = NONE
+        compounds.push(Compound { op, body })
+        if !compound_op(p.token.key) { break }
+        op = p.token.key.clone()
+        advance(mut p)?
+        if op == "union" && eat(mut p, "all")? { op = "union all" }
+        arm = select_core(mut p)?
+    }
+    let expr = add_expr(mut p, .Star(""))?
+    let item = Item { expr, alias: "", label: "*" }
+    let source = Source { table: "\0compound", alias: "", left: false, on: NONE }
+    Select {
+        compounds, items: [item], sources: [source], distinct: false,
+        filter: NONE, groups: [], having: NONE, orders: [], limit: NONE, offset: NONE,
+    }
+}

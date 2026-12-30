@@ -1,0 +1,39 @@
+namespace bloodsql
+
+test "numeric affinity converts only well-formed numbers and preserves 64-bit keys" {
+    assert apply_affinity(.Text("  +123.50e2 "), .Numeric) == .Int(12350)
+    assert apply_affinity(.Text("1.5 kg"), .Numeric) == .Text("1.5 kg")
+    assert apply_affinity(.Text("9007199254740993"), .Numeric) == .Int(9007199254740993)
+    assert apply_affinity(.Int(4), .Real) == .Real(4.0)
+    assert apply_affinity(.Text(".125"), .Integer) == .Real(0.125)
+    assert apply_affinity(.Real(2.0), .Blob) == .Real(2.0)
+    assert cast_value(.Text("9e2"), .Integer) == .Int(9)
+    assert cast_value(.Text("9e2"), .Numeric) == .Int(900)
+    assert cast_value(.Text("1.5 kg"), .Real) == .Real(1.5)
+    assert cast_value(.Text("xyz"), .Integer) == .Int(0)
+}
+
+test "binary ordering compares integers exactly against rounded reals" {
+    assert compare(.Null, .Int(-1)) == .Less
+    assert compare(.Int(std.i64.MAX), .Real(9223372036854775808.0)) == .Less
+    assert compare(.Int(9007199254740993), .Real(9007199254740992.0)) == .Greater
+    assert compare(.Real(3.0), .Int(3)) == .Equal
+    assert compare(.Text("abcd"), .Blob([0])) == .Less
+    assert compare(.Blob([1, 0]), .Blob([1, 2])) == .Less
+}
+
+test "SQLite 3.51 real text format" {
+    assert decimal(100.0) == "100.0"
+    assert decimal(0.00001) == "1.0e-05"
+    assert decimal(1.0e15) == "1.0e+15"
+    assert decimal(0.01) == "0.01"
+    assert decimal(123.12345678912345) == "123.123456789123"
+    assert decimal(1.0 / 3.0) == "0.333333333333333"
+}
+
+test "NUMERIC cast uses the signed 51-bit range for float-like text" {
+    assert cast_value(.Text("2251799813685248.0"), .Numeric) == .Real(2251799813685248.0)
+    assert cast_value(.Text("2251799813685247.0"), .Numeric) == .Int(2251799813685247)
+    assert cast_value(.Text("-2251799813685248.0"), .Numeric) == .Int(-2251799813685248)
+    assert cast_value(.Text("2251799813685248"), .Numeric) == .Int(2251799813685248)
+}

@@ -1,0 +1,129 @@
+namespace bloodsql
+
+priv const USAGE: str = "Usage: blood-sqlite [--header] [--readonly] [--separator TEXT] [--nullvalue TEXT] [DATABASE [SQL]]\n\nDATABASE defaults to :memory:. Supply SQL as an argument or on stdin.\nUse only offline copies of SQLite files. Writers replace the complete file on commit.\n"
+
+priv struct Options {
+    priv header: bool = false,
+    priv readonly: bool = false,
+    priv separator: str = "|",
+    priv nullvalue: str = "",
+    priv setup: str = "",
+    priv path: str = ":memory:",
+    priv sql: Option<str> = .None,
+}
+
+priv fn options(args: [str]) -> Options fails { SqlError } {
+    let flags = Options {}
+    let i: u64 = 0
+    while i < args.len() && args[i].starts_with("-") {
+        let flag = args[i]
+        i += 1
+        if flag == "--" { break }
+        match flag {
+            "--header" | "-header" => flags.header = true,
+            "--readonly" | "-readonly" => flags.readonly = true,
+            "--separator" | "--nullvalue" | "--bench" => {
+                if i == args.len() { fail error("missing argument for $flag") }
+                if flag == "--separator" { flags.separator = args[i].clone() }
+                if flag == "--nullvalue" { flags.nullvalue = args[i].clone() }
+                if flag == "--bench" { flags.setup = args[i].clone() }
+                i += 1
+            },
+            _ => fail error("unknown flag: $flag"),
+        }
+    }
+    if i < args.len() {
+        flags.path = args[i].clone()
+        i += 1
+    }
+    if i < args.len() {
+        flags.sql = .Some(args[i].clone())
+        i += 1
+    }
+    if i < args.len() { fail error("too many arguments") }
+    if !flags.setup.is_empty() && flags.path != ":memory:" { fail error("--bench requires :memory:") }
+    flags
+}
+
+priv fn append_rows(mut out: Vec<u8>, rows: Rows, flags: Options) {
+    if flags.header && !rows.data.is_empty() {
+        out.push_str(std.text.join(rows.columns, flags.separator))
+        out.push_byte('\n')
+    }
+    for row in rows.data {
+        for i in 0..row.len() {
+            if i > 0 { out.push_str(flags.separator) }
+            match row[i] {
+                .Null => out.push_str(flags.nullvalue),
+                .Int(n) => out.push_i64(n),
+                .Real(n) => out.push_str(decimal(n)),
+                .Text(s) => out.push_str(s),
+                .Blob(b) => out.push_bytes(b),
+            }
+        }
+        out.push_byte('\n')
+    }
+}
+
+priv fn execute_memory(mut db: Database, sql: str, flags: Options, mut output: Vec<u8>) fails { SqlError } {
+    let offset: u64 = 0
+    while prepare_next(sql, mut offset)? is .Some(prepared) {
+        let rows = db.execute(prepared, [])?
+        append_rows(mut output, rows, flags)
+    }
+}
+
+priv fn run_cli(flags: Options, sql: str, mut output: Vec<u8>)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { SqlError, std.sys.IoError, std.Malformed } {
+    if flags.path != ":memory:" { return execute_file(flags.path, sql, flags, mut output)? }
+    let db = Database.new()
+    db.readonly = flags.readonly
+    if flags.setup.is_empty() { return execute_memory(mut db, sql, flags, mut output)? }
+    let setup = std.sys.Fs.read_text(flags.setup)?
+    execute_memory(mut db, setup, flags, mut output)?
+    if !output.is_empty() { fail error("benchmark setup must not return rows") }
+    let start = std.sys.Clock.now()
+    execute_memory(mut db, sql, flags, mut output)?
+    let elapsed = std.sys.Clock.now() - start
+    std.sys.Stdio.eprintln("elapsed_ns=$elapsed")
+}
+
+priv fn cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if !args.is_empty() && (args[0] == "--help" || args[0] == "-h") {
+        std.sys.Stdio.write_out(USAGE)?
+        return 0
+    }
+    if !args.is_empty() && args[0] == "--version" {
+        std.sys.Stdio.write_out("blood-sqlite 0.1.0\n")?
+        return 0
+    }
+    let out: Vec<u8> = []
+    let status: u8 = try {
+        let flags = options(args)?
+        let sql = if flags.sql is .Some(s) { s.clone() } else { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()? }
+        run_cli(flags, sql, mut out)?
+        0
+    } catch {
+        SqlError { message } => {
+            std.sys.Stdio.eprintln("Error: $message")
+            1
+        },
+        std.Malformed { at } => {
+            std.sys.Stdio.eprintln("Error: invalid UTF-8 at byte $at")
+            1
+        },
+        _ => ?,
+    }
+    std.sys.Stdio.write_out(out)?
+    status
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        cli() catch { std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("Error: $kind ($path)")
+            1
+        } }
+    }
+}

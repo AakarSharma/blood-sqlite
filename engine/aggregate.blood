@@ -1,0 +1,128 @@
+namespace bloodsql
+
+priv struct Accumulator {
+    priv count: i64 = 0,
+    priv whole: i64 = 0,
+    priv sum: f64 = 0.0,
+    priv correction: f64 = 0.0,
+    priv fractional: bool = false,
+    priv extreme: Value = .Null,
+    priv text: str = "",
+    priv seen: Set<Value> = Set.new(),
+}
+
+priv struct Group {
+    priv key: Vec<Value> = [],
+    priv first: Vec<u64>,
+    priv values: Vec<Accumulator>,
+}
+
+priv struct Groups {
+    priv by_key: Map<Vec<Value>, u64> = Map.new(),
+    priv items: Vec<Group> = [],
+}
+
+priv fn normalized(values: [Value]) -> Vec<Value> {
+    let key: Vec<Value> = Vec.with_capacity(values.len())
+    for value in values { key.push(normalize_number(value.clone())) }
+    key
+}
+
+priv fn new_group(p: Program, move key: Vec<Value>, positions: [u64]) -> Group {
+    Group {
+        key: move key, first: positions.to_vec(),
+        values: Vec.filled(p.aggregates.len(), Accumulator {}),
+    }
+}
+
+priv fn add_real(mut a: Accumulator, x: f64) {
+    let next = a.sum + x
+    if a.sum.abs() >= x.abs() {
+        a.correction += (a.sum - next) + x
+    } else {
+        a.correction += (x - next) + a.sum
+    }
+    a.sum = next
+}
+
+priv fn sum_step(mut a: Accumulator, value: Value, exact: bool) fails { SqlError } {
+    if !a.fractional {
+        if value is .Int(n) {
+            if (try a.whole.checked_add(n)) is .Ok(total) {
+                a.whole = total
+                return
+            }
+            if exact { fail error("integer overflow") }
+        }
+        a.fractional = true
+        a.sum = a.whole.to_f64()
+    }
+    add_real(mut a, to_real(value))
+}
+
+priv fn step_aggregate(p: Program, frame: Frame, mut a: Accumulator, id: u64) -> bool fails { SqlError } {
+    let .Call(name, args, distinct) = p.exprs[id] else { fail error("expected aggregate") }
+    if args.is_empty() || p.exprs[args[0]] is .Star(_) {
+        a.count += 1
+        return false
+    }
+    let v = evaluate(p, frame, args[0])?
+    if v is .Null { return false }
+    if distinct && !a.seen.insert(normalize_number(v.clone())) { return false }
+    a.count += 1
+    match name {
+        "count" => {},
+        "avg" | "sum" | "total" => sum_step(mut a, v, name == "sum")?,
+        "min" | "max" => {
+            let cmp = compare(v, a.extreme)
+            if a.extreme is .Null || (name == "min" && cmp == .Less) || (name == "max" && cmp == .Greater) {
+                a.extreme = move v
+                return true
+            }
+        },
+        "group_concat" | "string_agg" => {
+            if a.count > 1 {
+                if args.len() == 2 { a.text.push(evaluate(p, frame, args[1])?.to_text()) } else { a.text.push(",") }
+            }
+            a.text.push(v.to_text())
+        },
+        _ => fail error("unknown aggregate $name"),
+    }
+    false
+}
+
+priv fn fold_row(p: Program, frame: Frame, groups: [u64], mut all: Groups) fails { SqlError } {
+    let pos: u64 = 0
+    if groups.len() > 0 {
+        let key: Vec<Value> = Vec.with_capacity(groups.len())
+        for id in groups { key.push(normalize_number(evaluate(p, frame, id)?)) }
+        if all.by_key.lookup(key) is .Some(n) {
+            pos = n
+        } else {
+            pos = all.items.len()
+            all.by_key.insert(key.clone(), pos)
+            all.items.push(new_group(p, move key, frame.positions))
+        }
+    } else if all.items.is_empty() {
+        all.items.push(new_group(p, [], frame.positions))
+    }
+    for i in 0..p.aggregates.len() {
+        if step_aggregate(p, frame, mut all.items[pos].values[i], p.aggregates[i])? {
+            for j in 0..frame.positions.len() { all.items[pos].first[j] = frame.positions[j] }
+        }
+    }
+}
+
+priv fn finish_aggregate(a: Accumulator, expr: Expr) -> Value {
+    let .Call(name, _, _) = expr else { return .Null }
+    if name == "count" { return .Int(a.count) }
+    if a.count == 0 { return if name == "total" { .Real(0.0) } else { .Null } }
+    let sum = if !a.fractional { a.whole.to_f64() } else if a.correction.is_finite() { a.sum + a.correction } else { a.sum }
+    match name {
+        "min" | "max" => a.extreme.clone(),
+        "group_concat" | "string_agg" => .Text(a.text.clone()),
+        "sum" if !a.fractional => .Int(a.whole),
+        "avg" => real(sum / a.count.to_f64()),
+        _ => real(sum),
+    }
+}

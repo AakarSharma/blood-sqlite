@@ -1,0 +1,159 @@
+namespace bloodsql
+
+priv fn unary(op: str, x: Value) -> Value fails { SqlError } {
+    if x is .Null { return .Null }
+    match op {
+        "+" => x.clone(),
+        "-" => match as_number(x) {
+            .Int(i) if i != std.i64.MIN => .Int(-i),
+            _ => real(-to_real(x)),
+        },
+        "not" => boolean(!truth(x)),
+        "~" => .Int(~to_integer(x)),
+        _ => fail error("unknown unary operator $op"),
+    }
+}
+
+priv fn shift(x: i64, n: i64, left: bool) -> Value {
+    let forward = left != (n < 0)
+    let count = n.unsigned_abs()
+    if count >= 64 { return .Int(if !forward && x < 0 { -1 } else { 0 }) }
+    if forward { .Int(x << count.to_i64()) } else { .Int(x >> count.to_i64()) }
+}
+
+priv fn arithmetic(op: str, x: Value, y: Value) -> Value fails { SqlError } {
+    let a = as_number(x)
+    let b = as_number(y)
+    if op == "%" {
+        let divisor = to_integer(b)
+        if divisor == 0 { return .Null }
+        let n: i64 = if divisor == -1 { 0 } else { to_integer(a) % divisor }
+        if a is .Real(_) || b is .Real(_) { return .Real(n.to_f64()) }
+        return .Int(n)
+    }
+    if a is .Int(i) && b is .Int(j) {
+        if op == "/" && j == 0 { return .Null }
+        let value: Option<i64> = match op {
+            "+" => try i.checked_add(j),
+            "-" => try i.checked_sub(j),
+            "*" => try i.checked_mul(j),
+            "/" => try i.checked_div(j),
+            _ => fail error("unknown operator $op"),
+        }
+        if value is .Some(n) { return .Int(n) }
+    }
+    let l = to_real(a)
+    let r = to_real(b)
+    match op {
+        "+" => real(l + r),
+        "-" => real(l - r),
+        "*" => real(l * r),
+        "/" => if r == 0.0 { .Null } else { real(l / r) },
+        _ => fail error("unknown operator $op"),
+    }
+}
+
+priv fn compare_op(op: str, a: Value, aa: Affinity, b: Value, ba: Affinity) -> Value {
+    if a is .Null || b is .Null {
+        let both = a is .Null && b is .Null
+        if op == "is" { return boolean(both) }
+        if op == "is not" { return boolean(!both) }
+        return .Null
+    }
+    let cmp = with_affinity(a, aa, b, ba)
+    boolean(match op {
+        "=" | "is" => cmp == .Equal,
+        "!=" | "is not" => cmp != .Equal,
+        "<" => cmp == .Less,
+        "<=" => cmp != .Greater,
+        ">" => cmp == .Greater,
+        _ => cmp != .Less,
+    })
+}
+
+priv fn logical(op: str, a: Value, b: Value) -> Value {
+    let want = op == "or"
+    if (!(a is .Null) && truth(a) == want) || (!(b is .Null) && truth(b) == want) {
+        return boolean(want)
+    }
+    if a is .Null || b is .Null { return .Null }
+    boolean(!want)
+}
+
+priv fn binary(op: str, a: Value, aa: Affinity, b: Value, ba: Affinity) -> Value fails { SqlError } {
+    match op {
+        "and" | "or" => return logical(op, a, b),
+        "=" | "!=" | "<" | ">" | "<=" | ">=" | "is" | "is not" => return compare_op(op, a, aa, b, ba),
+        _ => {},
+    }
+    if a is .Null || b is .Null { return .Null }
+    match op {
+        "&" => .Int(to_integer(a) & to_integer(b)),
+        "|" => .Int(to_integer(a) | to_integer(b)),
+        "<<" | ">>" => shift(to_integer(a), to_integer(b), op == "<<"),
+        "||" => .Text("${a.to_text()}${b.to_text()}"),
+        "like" | "glob" => boolean(matches_pattern(b.to_text(), a.to_text(), op == "glob")?),
+        _ => arithmetic(op, a, b)?,
+    }
+}
+
+priv fn glob_class(p: str, at: u64, c: u32) -> (u64, bool) {
+    let i = at + 1
+    let negative = i < p.len() && p.byte(i) == '^'
+    if negative { i += 1 }
+    let hit = false
+    let start = i
+    while i < p.len() {
+        if p.byte(i) == ']' && i != start { return (i + 1, hit != negative) }
+        let lo = std.text.decode_char(p, i)
+        i += lo.len
+        if i + 1 < p.len() && p.byte(i) == '-' && p.byte(i + 1) != ']' {
+            let hi = std.text.decode_char(p, i + 1)
+            i += 1 + hi.len
+            if c >= lo.c && c <= hi.c { hit = true }
+        } else if c == lo.c { hit = true }
+    }
+    (p.len(), false)
+}
+
+priv fn matches_pattern(pattern: str, s: str, glob: bool) -> bool fails { SqlError } {
+    if pattern.len() > 50000 { fail error("LIKE or GLOB pattern too complex") }
+    let star: u8 = if glob { '*' } else { '%' }
+    let single: u8 = if glob { '?' } else { '_' }
+    let p: u64 = 0
+    let i: u64 = 0
+    let retry_at = NONE
+    let consumed: u64 = 0
+    while i < s.len() {
+        if p < pattern.len() && pattern.byte(p) == star {
+            p += 1
+            retry_at = p
+            consumed = i
+            continue
+        }
+        let current = std.text.decode_char(s, i)
+        if p < pattern.len() {
+            let token = std.text.decode_char(pattern, p)
+            let same = token.c == current.c || (!glob && token.c < 128 && current.c < 128 &&
+                std.text.ascii_lower(token.c.to_u8()) == std.text.ascii_lower(current.c.to_u8()))
+            if glob && pattern.byte(p) == '[' {
+                let cls = glob_class(pattern, p, current.c)
+                if cls.1 {
+                    p = cls.0
+                    i += current.len
+                    continue
+                }
+            } else if pattern.byte(p) == single || same {
+                p += token.len
+                i += current.len
+                continue
+            }
+        }
+        if retry_at == NONE { return false }
+        consumed += std.text.decode_char(s, consumed).len
+        i = consumed
+        p = retry_at
+    }
+    while p < pattern.len() && pattern.byte(p) == star { p += 1 }
+    p == pattern.len()
+}

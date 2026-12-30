@@ -1,0 +1,149 @@
+namespace bloodsql
+
+/// Absent expression. All other expression ids index the enclosing statement's arena.
+pub const NONE: u64 = std.u64.MAX
+
+pub struct Statement {
+    pub exprs: Vec<Expr>,
+    pub kind: Stmt,
+    pub sql: str,
+    pub explain: bool,
+    pub params: u64,
+}
+
+pub enum Stmt {
+    CreateTable(TableDef),
+    CreateIndex(IndexDef),
+    Drop(str, str, bool),
+    Insert(Insert),
+    Update(Update),
+    Delete(Delete),
+    Select(Select),
+    Transaction(str, str),
+    Pragma(str, str),
+}
+
+pub enum Expr {
+    Literal(Value),
+    Column(str, str),
+    Star(str),
+    Param(u64),
+    Unary(str, u64),
+    Binary(str, u64, u64),
+    Call(str, Vec<u64>, bool),
+    In(u64, Vec<u64>),
+    Between(u64, u64, u64),
+    Case(u64, Vec<u64>, u64),
+    Cast(u64, str),
+}
+
+pub struct TableDef {
+    pub name: str,
+    pub columns: Vec<ColumnDef>,
+    pub if_absent: bool,
+    pub primary: Vec<str>,
+    pub primary_position: u64 = 0,
+    pub uniques: Vec<Vec<str>>,
+}
+
+pub struct ColumnDef {
+    pub name: str,
+    pub declared: str,
+    pub not_null: bool,
+    pub default_expr: u64,
+    pub default_sql: str,
+    pub auto: bool,
+}
+
+pub struct IndexDef {
+    pub name: str,
+    pub table: str,
+    pub columns: Vec<str>,
+    pub unique: bool,
+    pub if_absent: bool,
+}
+
+pub struct Insert {
+    pub table: str,
+    pub columns: Vec<str>,
+    pub conflict: str,
+    pub rows: Vec<Vec<u64>>,
+    pub query: Option<Select>,
+}
+
+pub struct Update {
+    pub table: str,
+    pub columns: Vec<str>,
+    pub values: Vec<u64>,
+    pub filter: u64,
+}
+
+pub struct Delete {
+    pub table: str,
+    pub filter: u64,
+}
+
+pub struct Select {
+    pub subqueries: Vec<Subquery> = [],
+    pub ctes: Vec<Cte> = [],
+    pub derived: Vec<Derived> = [],
+    pub compounds: Vec<Compound> = [],
+    pub distinct: bool,
+    pub items: Vec<Item>,
+    pub sources: Vec<Source>,
+    pub filter: u64,
+    pub groups: Vec<u64>,
+    pub having: u64,
+    pub orders: Vec<OrderTerm>,
+    pub limit: u64,
+    pub offset: u64,
+}
+
+pub struct Item {
+    pub expr: u64,
+    pub alias: str,
+    pub label: str,
+}
+
+pub struct Source {
+    pub table: str,
+    pub alias: str,
+    pub left: bool,
+    pub on: u64,
+}
+
+@derive(Copy) pub struct OrderTerm {
+    pub expr: u64,
+    pub desc: bool,
+}
+
+pub struct NestedQuery {
+    pub exprs: Vec<Expr>,
+    pub query: Select,
+}
+
+pub struct Cte {
+    pub name: str,
+    pub columns: Vec<str>,
+    pub body: NestedQuery,
+}
+
+pub struct Derived {
+    pub source: u64,
+    pub body: NestedQuery,
+}
+
+pub struct Compound {
+    pub op: str,
+    pub body: NestedQuery,
+}
+
+@derive(Copy, Eq)
+pub enum SubqueryMode { Scalar, Exists, In }
+
+pub struct Subquery {
+    pub target: u64,
+    pub mode: SubqueryMode,
+    pub body: NestedQuery,
+    pub lhs: u64,
+}

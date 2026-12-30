@@ -1,0 +1,141 @@
+namespace bloodsql
+
+priv struct Parser {
+    pub sql: view str,
+    pub token: Token,
+    pub last: u64,
+    pub exprs: Vec<Expr> = [],
+    pub heights: Vec<u8> = [],
+    pub params: u64 = 0,
+    pub named: Map<str, u64> = Map.new(),
+    pub depth: u64 = 0,
+    pub last_boolean: u64 = NONE,
+    pub subquery_depth: u64 = 0,
+    pub cte_names: Vec<str> = [],
+}
+
+priv fn advance(mut p: Parser) fails { SqlError } {
+    p.last = p.token.end
+    p.token = sql_token(p.sql, p.last)?
+}
+
+priv fn eat(mut p: Parser, key: str) -> bool fails { SqlError } {
+    if p.token.key != key { return false }
+    advance(mut p)?
+    true
+}
+
+priv fn unexpected(p: Parser, expected: str) -> SqlError {
+    let at = p.token.start
+    if p.token.kind == .End { return error("expected $expected at end of input") }
+    let near: view str = p.sql[at..p.token.end]
+    error("expected $expected near '$near' at byte $at")
+}
+
+priv fn expect(mut p: Parser, key: str) fails { SqlError } {
+    if !eat(mut p, key)? { fail unexpected(p, key) }
+}
+
+priv fn identifier(mut p: Parser) -> str fails { SqlError } {
+    let raw: view str = p.sql[p.token.start..p.token.end]
+    let name = match p.token.kind {
+        .Word => raw.to_owned(),
+        .Ident | .String => unquote(raw),
+        _ => fail unexpected(p, "an identifier"),
+    }
+    advance(mut p)?
+    name
+}
+
+pub fn parse_next(sql: str, mut offset: u64) -> Option<Statement> fails { SqlError } {
+    if offset > sql.len() || !sql.is_char_boundary(offset) {
+        fail error("invalid SQL offset $offset")
+    }
+    let p = Parser { sql, token: sql_token(sql, offset)?, last: offset }
+    while eat(mut p, ";")? {}
+    if p.token.kind == .End {
+        offset = sql.len()
+        return .None
+    }
+    let start = p.token.start
+    let explain = eat(mut p, "explain")?
+    if explain && eat(mut p, "query")? { expect(mut p, "plan")? }
+    let kind = parse_statement(mut p)?
+    if p.token.kind != .End && p.token.key != ";" { fail unexpected(p, "end of statement") }
+    offset = p.token.end
+    let source = sql[start..p.last].clone()
+    let Parser { exprs, params, .. } = move p
+    .Some(Statement { exprs, kind, sql: source, explain, params })
+}
+
+pub fn parse(sql: str) -> Vec<Statement> fails { SqlError } {
+    let statements: Vec<Statement> = []
+    let offset: u64 = 0
+    while offset < sql.len() {
+        let .Some(statement) = parse_next(sql, mut offset)? else { break }
+        statements.push(move statement)
+    }
+    statements
+}
+
+priv fn parse_pragma(mut p: Parser) -> Stmt fails { SqlError } {
+    let name = std.text.ascii_lower_str(object_name(mut p)?)
+    let wrapped = eat(mut p, "(")?
+    let arg = ""
+    if wrapped || eat(mut p, "=")? {
+        if p.token.key == "+" || p.token.key == "-" {
+            arg = p.token.key.clone()
+            advance(mut p)?
+            if p.token.kind != .Number { fail unexpected(p, "a number") }
+        }
+        if p.token.kind == .Number {
+            arg.push(p.sql[p.token.start..p.token.end])
+            advance(mut p)?
+        } else {
+            arg = identifier(mut p)?
+        }
+        if wrapped { expect(mut p, ")")? }
+    }
+    .Pragma(name, arg)
+}
+
+priv fn parse_transaction(mut p: Parser, action: str) -> Stmt fails { SqlError } {
+    if action == "savepoint" || action == "release" {
+        if action == "release" && p.token.key == "savepoint" { advance(mut p)? }
+        return .Transaction(action.clone(), identifier(mut p)?)
+    }
+    if action == "begin" {
+        match p.token.key {
+            "deferred" | "immediate" | "exclusive" => advance(mut p)?,
+            _ => {},
+        }
+    }
+    if eat(mut p, "transaction")? && p.token.key != "to" && p.token.kind is .Word | .Ident | .String {
+        identifier(mut p)?
+    }
+    if action == "rollback" && eat(mut p, "to")? {
+        if p.token.key == "savepoint" { advance(mut p)? }
+        return .Transaction("rollback to", identifier(mut p)?)
+    }
+    .Transaction(if action == "end" { "commit" } else { action.clone() }, "")
+}
+
+priv fn parse_statement(mut p: Parser) -> Stmt fails { SqlError } {
+    let key = p.token.key.clone()
+    if key == "select" || key == "with" { return .Select(parse_query(mut p)?) }
+    advance(mut p)?
+    match key {
+        "insert" | "replace" => .Insert(parse_insert(mut p, key == "replace")?),
+        "update" => .Update(parse_update(mut p)?),
+        "delete" => {
+            expect(mut p, "from")?
+            let table = object_name(mut p)?
+            .Delete(Delete { table, filter: optional_expr(mut p, "where")? })
+        },
+        "create" => parse_create(mut p)?,
+        "drop" => parse_drop(mut p)?,
+        "pragma" => parse_pragma(mut p)?,
+        "begin" | "commit" | "end" | "rollback" | "savepoint" | "release" => parse_transaction(mut p, key)?,
+        _ => fail error("expected SQL statement, got '$key'"),
+    }
+}

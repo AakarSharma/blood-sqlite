@@ -1,0 +1,226 @@
+namespace bloodsql
+
+@derive(Eq, Hash) pub enum Value {
+    Null,
+    Int(i64),
+    Real(f64),
+    Text(str),
+    Blob(Vec<u8>),
+}
+
+pub struct SqlError {
+    pub message: str,
+}
+
+pub fn error(move message: str) -> SqlError {
+    SqlError { message: move message }
+}
+
+@derive(Copy, Eq) priv enum Affinity { None, Blob, Text, Integer, Real, Numeric }
+
+priv fn affinity(declared: str) -> Affinity {
+    let s = std.text.ascii_upper_str(declared)
+    if s.contains("INT") { return .Integer }
+    if s.contains("CHAR") || s.contains("CLOB") || s.contains("TEXT") { return .Text }
+    if s.is_empty() || s.contains("BLOB") { return .Blob }
+    if s.contains("REAL") || s.contains("FLOA") || s.contains("DOUB") { return .Real }
+    .Numeric
+}
+
+priv fn numeric_affinity(a: Affinity) -> bool {
+    a is .Integer | .Real | .Numeric
+}
+
+priv fn boolean(b: bool) -> Value {
+    .Int(if b { 1 } else { 0 })
+}
+
+priv fn real(x: f64) -> Value {
+    if x.is_nan() { .Null } else { .Real(x) }
+}
+
+priv fn type_name(v: Value) -> str {
+    match v {
+        .Null => "null",
+        .Int(_) => "integer",
+        .Real(_) => "real",
+        .Text(_) => "text",
+        .Blob(_) => "blob",
+    }
+}
+
+priv fn decimal(x: f64) -> str {
+    if x == 0.0 { return "0.0" }
+    if x.is_infinite() { return if x < 0.0 { "-Inf" } else { "Inf" } }
+    let sci = std.text.fmt_f64_sci(x, 14)
+    let e = sci.find("e") ?? sci.len()
+    if e == sci.len() { return sci }
+    let exponent = std.num.parse_i64(sci[e + 1..sci.len()]) ?? 0
+    let plain = exponent >= -4 && exponent < 15
+    let s = if plain { std.text.fmt_f64_fixed(x, (14 - exponent).to_u64()) } else { sci[0..e].clone() }
+    let end = s.len()
+    while end > 1 && s.byte(end - 1) == '0' && s.byte(end - 2) != '.' {
+        end -= 1
+    }
+    if plain { s[0..end].clone() } else { "${s[0..end]}${sci[e..sci.len()]}" }
+}
+
+pub fn Value.to_text(v: Value) -> str {
+    match v {
+        .Null => "",
+        .Int(n) => "$n",
+        .Real(x) => decimal(x),
+        .Text(s) => s.clone(),
+        .Blob(b) => Vec.into_str_lossy(b.clone()),
+    }
+}
+
+priv fn numeric_end(s: str, integer_only: bool) -> u64 {
+    let i: u64 = 0
+    if s.starts_with("-") || s.starts_with("+") { i += 1 }
+    let start = i
+    while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+    let digits = i - start
+    if !integer_only && i < s.len() && s.byte(i) == '.' {
+        i += 1
+        let fraction = i
+        while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+        digits += i - fraction
+    }
+    if digits == 0 { return 0 }
+    if !integer_only && i < s.len() && std.text.ascii_lower(s.byte(i)) == 'e' {
+        let mark = i
+        i += 1
+        if i < s.len() && (s.byte(i) == '+' || s.byte(i) == '-') { i += 1 }
+        let first = i
+        while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+        if i == first { return mark }
+    }
+    i
+}
+
+priv fn parse_number(s: str) -> Value {
+    let start: u64 = if s.starts_with("+") { 1 } else { 0 }
+    let n = s[start..s.len()]
+    let integer: Option<i64> = try std.num.parse_i64(n)
+    if integer is .Some(i) { return .Int(i) }
+    real(std.num.parse_f64(n) ?? 0.0)
+}
+
+priv fn as_number(v: Value) -> Value {
+    if v is .Int(_) | .Real(_) | .Null { return v.clone() }
+    let s = v.to_text().trim()
+    let end = numeric_end(s, false)
+    if end == 0 { return .Int(0) }
+    parse_number(s[0..end])
+}
+
+priv fn to_integer(v: Value) -> i64 {
+    match v {
+        .Int(n) => n,
+        .Real(x) => x.to_i64(),
+        .Null => 0,
+        _ => {
+            let s = v.to_text().trim()
+            let end = numeric_end(s, true)
+            if end == 0 { return 0 }
+            let start: u64 = if s.starts_with("+") { 1 } else { 0 }
+            std.num.parse_i64(s[start..end]) ?? (if s.starts_with("-") { std.i64.MIN } else { std.i64.MAX })
+        },
+    }
+}
+
+priv fn to_real(v: Value) -> f64 {
+    match as_number(v) {
+        .Int(n) => n.to_f64(),
+        .Real(x) => x,
+        _ => 0.0,
+    }
+}
+
+priv fn truth(v: Value) -> bool {
+    match v {
+        .Null => false,
+        .Int(i) => i != 0,
+        .Real(x) => x != 0.0,
+        _ => to_real(v) != 0.0,
+    }
+}
+
+priv fn normalize_number(move v: Value) -> Value {
+    if v is .Real(x) {
+        if x < 9223372036854775808.0 && x >= -9223372036854775808.0 && x.to_i64().to_f64() == x {
+            return .Int(x.to_i64())
+        }
+    }
+    move v
+}
+
+priv fn apply_affinity(move v: Value, a: Affinity) -> Value {
+    if a == .Text && v is .Int(_) | .Real(_) { return .Text(v.to_text()) }
+    if !numeric_affinity(a) { return move v }
+    if v is .Text(s) {
+        let t = s.trim()
+        if t.is_empty() || numeric_end(t, false) != t.len() { return move v }
+        v = parse_number(t)
+    }
+    if a == .Real {
+        if v is .Int(i) { return .Real(i.to_f64()) }
+        return move v
+    }
+    normalize_number(move v)
+}
+
+priv fn cast_value(v: Value, a: Affinity) -> Value {
+    if v is .Null { return .Null }
+    match a {
+        .Text => .Text(v.to_text()),
+        .Integer => .Int(to_integer(v)),
+        .Real => .Real(to_real(v)),
+        .Blob => if v is .Blob(_) { v.clone() } else { .Blob(std.bytes.of_str(v.to_text())) },
+        .Numeric => {
+            if v is .Real(_) | .Int(_) { return v.clone() }
+            let n = as_number(v)
+            if n is .Real(x) && (x < -2251799813685248.0 || x >= 2251799813685248.0) { return n }
+            normalize_number(move n)
+        },
+        .None => v.clone(),
+    }
+}
+
+priv fn cmp_integer_real(i: i64, x: f64) -> Ordering {
+    if x >= 9223372036854775808.0 { return .Less }
+    if x < -9223372036854775808.0 { return .Greater }
+    let n = x.to_i64()
+    if i == n { i.to_f64().cmp(x) } else { i.cmp(n) }
+}
+
+priv fn compare(a: Value, b: Value) -> Ordering {
+    match (a, b) {
+        (.Null, .Null) => .Equal,
+        (.Null, _) => .Less,
+        (_, .Null) => .Greater,
+        (.Int(x), .Int(y)) => x.cmp(y),
+        (.Int(x), .Real(y)) => cmp_integer_real(x, y),
+        (.Real(x), .Int(y)) => cmp_integer_real(y, x).reverse(),
+        (.Real(x), .Real(y)) => x.cmp(y),
+        (.Text(x), .Text(y)) => x.cmp(y),
+        (.Blob(x), .Blob(y)) => x.cmp(y),
+        (.Blob(_), _) => .Greater,
+        (_, .Blob(_)) => .Less,
+        (.Text(_), _) => .Greater,
+        (_, .Text(_)) => .Less,
+    }
+}
+
+priv fn with_affinity(a: Value, aa: Affinity, b: Value, ba: Affinity) -> Ordering {
+    if numeric_affinity(aa) && !numeric_affinity(ba) && b is .Text(_) {
+        return compare(a, apply_affinity(b.clone(), .Numeric))
+    }
+    if numeric_affinity(ba) && !numeric_affinity(aa) && a is .Text(_) {
+        return compare(apply_affinity(a.clone(), .Numeric), b)
+    }
+    if aa == .Text && ba == .None { return compare(a, apply_affinity(b.clone(), .Text)) }
+    if ba == .Text && aa == .None { return compare(apply_affinity(a.clone(), .Text), b) }
+    compare(a, b)
+}

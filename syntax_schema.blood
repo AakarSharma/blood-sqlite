@@ -1,0 +1,169 @@
+namespace bloodsql
+
+priv fn object_name(mut p: Parser) -> str fails { SqlError } {
+    let name = identifier(mut p)?
+    if !eat(mut p, ".")? { return name }
+    if !std.text.eq_ignore_ascii_case(name, "main") { fail error("unknown database: $name") }
+    identifier(mut p)?
+}
+
+priv fn name_list(mut p: Parser, sorted: bool) -> Vec<str> fails { SqlError } {
+    expect(mut p, "(")?
+    let names: Vec<str> = []
+    loop {
+        names.push(identifier(mut p)?)
+        if sorted && p.token.key == "asc" { advance(mut p)? }
+        if !eat(mut p, ",")? { break }
+    }
+    expect(mut p, ")")?
+    names
+}
+
+priv fn column_constraint(key: str) -> bool {
+    match key {
+        "constraint" | "primary" | "not" | "null" | "unique" | "check" | "default"
+        | "collate" | "references" | "generated" | "as" | "autoincrement" | "foreign" | "on" => true,
+        _ => false,
+    }
+}
+
+priv fn type_dimension(mut p: Parser) fails { SqlError } {
+    if p.token.key == "+" || p.token.key == "-" { advance(mut p)? }
+    if p.token.kind != .Number { fail unexpected(p, "a numeric type dimension") }
+    advance(mut p)?
+}
+
+priv fn declared_type(mut p: Parser) -> str fails { SqlError } {
+    if p.token.kind is .Ident | .String {
+        let name = identifier(mut p)?
+        if std.text.eq_ignore_ascii_case(name, "integer") { return "INTEGER" }
+        return name
+    }
+    let start = p.token.start
+    while p.token.kind == .Word && !column_constraint(p.token.key) { advance(mut p)? }
+    if p.last <= start { return "" }
+    if eat(mut p, "(")? {
+        type_dimension(mut p)?
+        if eat(mut p, ",")? { type_dimension(mut p)? }
+        expect(mut p, ")")?
+    }
+    let declared = p.sql[start..p.last].clone()
+    let upper = std.text.ascii_upper_str(declared)
+    match upper {
+        "INTEGER" | "INT" | "TEXT" | "REAL" | "BLOB" | "ANY" => upper,
+        _ => declared,
+    }
+}
+
+priv fn parse_default(mut p: Parser, mut col: ColumnDef) fails { SqlError } {
+    let wrapped = eat(mut p, "(")?
+    let start = p.token.start
+    if p.token.key == "current_timestamp" || p.token.key == "current_date" || p.token.key == "current_time" {
+        fail error("clock defaults are unsupported")
+    }
+    if wrapped {
+        col.default_expr = parse_expr(mut p, 1)?
+    } else if p.token.kind is .Number | .Blob | .String || p.token.key == "null" ||
+              p.token.key == "true" || p.token.key == "false" {
+        col.default_expr = parse_atom(mut p)?
+    } else if p.token.key == "+" || p.token.key == "-" {
+        if sql_token(p.sql, p.token.end)?.kind != .Number { fail unexpected(p, "a signed number") }
+        col.default_expr = parse_atom(mut p)?
+    } else {
+        let name = identifier(mut p)?
+        col.default_expr = add_expr(mut p, .Literal(.Text(name)))?
+    }
+    if p.params > 0 { fail error("parameters are not allowed in DEFAULT") }
+    col.default_sql = p.sql[start..p.last].clone()
+    if wrapped { expect(mut p, ")")? }
+}
+
+priv fn set_primary(mut table: TableDef, move names: Vec<str>) fails { SqlError } {
+    if !table.primary.is_empty() { fail error("multiple primary keys") }
+    table.primary_position = table.uniques.len()
+    table.primary = move names
+}
+
+priv fn parse_column(mut p: Parser, mut table: TableDef) fails { SqlError } {
+    let name = identifier(mut p)?
+    let declared = declared_type(mut p)?
+    let col = ColumnDef { name, declared, not_null: false, default_expr: NONE, default_sql: "", auto: false }
+    while p.token.key != "," && p.token.key != ")" {
+        if eat(mut p, "constraint")? { identifier(mut p)? }
+        if eat(mut p, "primary")? {
+            expect(mut p, "key")?
+            set_primary(mut table, [col.name.clone()])?
+            if p.token.key == "asc" { advance(mut p)? }
+            col.auto = eat(mut p, "autoincrement")?
+            if col.auto && col.declared != "INTEGER" { fail error("AUTOINCREMENT requires an INTEGER PRIMARY KEY") }
+        } else if eat(mut p, "not")? {
+            expect(mut p, "null")?
+            col.not_null = true
+        } else if eat(mut p, "null")? {
+            if col.not_null { fail error("contradictory NULL constraints") }
+        } else if eat(mut p, "unique")? {
+            table.uniques.push([col.name.clone()])
+        } else if eat(mut p, "default")? {
+            if col.default_expr != NONE { fail error("duplicate DEFAULT") }
+            parse_default(mut p, mut col)?
+        } else {
+            fail unexpected(p, "a supported column constraint, comma or ')'")
+        }
+    }
+    table.columns.push(move col)
+}
+
+priv fn parse_create_table(mut p: Parser, if_absent: bool) -> TableDef fails { SqlError } {
+    let name = object_name(mut p)?
+    let table = TableDef { name, if_absent, columns: [], primary: [], uniques: [] }
+    expect(mut p, "(")?
+    let constraints = false
+    loop {
+        if eat(mut p, "constraint")? {
+            identifier(mut p)?
+            constraints = true
+        }
+        if eat(mut p, "primary")? {
+            expect(mut p, "key")?
+            set_primary(mut table, name_list(mut p, true)?)?
+            constraints = true
+        } else if eat(mut p, "unique")? {
+            table.uniques.push(name_list(mut p, true)?)
+            constraints = true
+        } else if constraints || column_constraint(p.token.key) {
+            fail unexpected(p, "a supported table constraint")
+        } else {
+            parse_column(mut p, mut table)?
+        }
+        if !eat(mut p, ",")? { break }
+    }
+    expect(mut p, ")")?
+    if table.columns.is_empty() { fail error("a table requires at least one column") }
+    table
+}
+
+priv fn parse_create(mut p: Parser) -> Stmt fails { SqlError } {
+    let unique = eat(mut p, "unique")?
+    let table_def = !unique && eat(mut p, "table")?
+    if !table_def { expect(mut p, "index")? }
+    let if_absent = eat(mut p, "if")?
+    if if_absent {
+        expect(mut p, "not")?
+        expect(mut p, "exists")?
+    }
+    if table_def { return .CreateTable(parse_create_table(mut p, if_absent)?) }
+    let name = object_name(mut p)?
+    expect(mut p, "on")?
+    let table = object_name(mut p)?
+    let columns = name_list(mut p, true)?
+    .CreateIndex(IndexDef { name, table, columns, unique, if_absent })
+}
+
+priv fn parse_drop(mut p: Parser) -> Stmt fails { SqlError } {
+    let kind = p.token.key.clone()
+    if kind != "table" && kind != "index" { fail unexpected(p, "TABLE or INDEX") }
+    advance(mut p)?
+    let if_exists = eat(mut p, "if")?
+    if if_exists { expect(mut p, "exists")? }
+    .Drop(kind, object_name(mut p)?, if_exists)
+}

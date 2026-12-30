@@ -1,0 +1,250 @@
+namespace bloodsql
+
+priv struct Field {
+    priv name: str,
+    priv declared: str,
+    priv affinity: Affinity,
+    priv not_null: bool = false,
+    priv primary: u64 = 0,
+    priv default_value: Value = .Null,
+    priv default_sql: str = "",
+}
+
+priv struct Access {
+    priv rootpage: u64 = 0,
+    priv name: str,
+    priv sql: str,
+    priv unique: bool,
+    priv columns: Vec<u64>,
+    priv entries: Vec<Vec<Value>> = [],
+}
+
+priv struct Relation {
+    priv rootpage: u64 = 0,
+    priv name: str,
+    priv sql: str,
+    priv fields: Vec<Field> = [],
+    priv rowid_column: u64 = NONE,
+    priv auto: bool = false,
+    priv sequence: i64 = 0,
+    priv sequence_rowid: i64 = 0,
+    priv indexes: Vec<Access> = [],
+    priv rows: Vec<storage.Row> = [],
+}
+
+priv struct Catalog {
+    priv sequence_rootpage: u64 = 0,
+    priv tables: Vec<Relation> = [],
+    priv has_sequence: bool = false,
+    priv user_version: i64 = 0,
+    priv application_id: i64 = 0,
+}
+
+@derive(Copy) priv struct Counters {
+    priv changed: i64 = 0,
+    priv total: i64 = 0,
+    priv last_rowid: i64 = 0,
+}
+
+pub struct Rows {
+    pub columns: Vec<str> = [],
+    pub data: Vec<Vec<Value>> = [],
+}
+
+priv fn same_name(a: str, b: str) -> bool {
+    std.text.eq_ignore_ascii_case(a, b)
+}
+
+priv fn is_rowid(name: str) -> bool {
+    same_name(name, "rowid") || same_name(name, "_rowid_") || same_name(name, "oid")
+}
+
+priv fn table_number(tables: [Relation], name: str) -> u64 fails { SqlError } {
+    for i in 0..tables.len() {
+        if same_name(tables[i].name, name) { return i }
+    }
+    fail error("no such table: $name")
+}
+
+priv fn has_object(tables: [Relation], name: str) -> bool {
+    for t in tables {
+        if same_name(t.name, name) { return true }
+        for idx in t.indexes {
+            if same_name(idx.name, name) { return true }
+        }
+    }
+    false
+}
+
+priv fn field_number(t: Relation, name: str) -> u64 {
+    for i in 0..t.fields.len() {
+        if same_name(t.fields[i].name, name) { return i }
+    }
+    NONE
+}
+
+priv fn column_number(t: Relation, name: str) -> u64 fails { SqlError } {
+    let i = field_number(t, name)
+    if i != NONE { return i }
+    if is_rowid(name) { return t.rowid_column }
+    fail error("no such column: $name")
+}
+
+priv fn column_numbers(t: Relation, names: [str], allow_rowid: bool) -> Vec<u64> fails { SqlError } {
+    let ids: Vec<u64> = []
+    for name in names {
+        if !allow_rowid && field_number(t, name) == NONE { fail error("no such column: $name") }
+        let i = column_number(t, name)?
+        if ids.contains(i) { fail error("duplicate column: $name") }
+        ids.push(i)
+    }
+    ids
+}
+
+priv fn row_value(row: storage.Row, column: u64) -> Value {
+    if column == NONE { return .Int(row.rowid) }
+    row.values[column].clone()
+}
+
+priv fn compare_prefix(a: [Value], b: [Value]) -> Ordering {
+    for i in 0..std.num.min(a.len(), b.len()) {
+        let c = compare(a[i], b[i])
+        if c != .Equal { return c }
+    }
+    .Equal
+}
+
+priv fn locate(rows: [storage.Row], key: i64) -> u64 {
+    let hi = rows.len()
+    if hi == 0 || rows[hi - 1].rowid < key { return hi }
+    let lo: u64 = 0
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if rows[mid].rowid < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn index_bound(entries: [Vec<Value>], key: [Value], after: bool) -> u64 {
+    let hi = entries.len()
+    let lo: u64 = 0
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let c = compare_prefix(entries[mid], key)
+        if c == .Less || (after && c == .Equal) { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn index_record(columns: [u64], row: storage.Row) -> Vec<Value> {
+    let entry: Vec<Value> = Vec.with_capacity(columns.len() + 1)
+    for col in columns { entry.push(row.values[col].clone()) }
+    entry.push(.Int(row.rowid))
+    entry
+}
+
+priv fn record_rowid(entry: [Value]) -> i64 {
+    let .Int(key) = entry[entry.len() - 1] else { return 0 }
+    key
+}
+
+priv fn conflicts(a: [Value], b: [Value], n: u64) -> bool {
+    for i in 0..n {
+        if a[i] is .Null || compare(a[i], b[i]) != .Equal { return false }
+    }
+    true
+}
+
+priv fn build_index(mut idx: Access, rows: [storage.Row]) fails { SqlError } {
+    let entries: Vec<Vec<Value>> = Vec.with_capacity(rows.len())
+    for row in rows { entries.push(index_record(idx.columns, row)) }
+    entries.sort_unstable_by { a, b => compare_prefix(a, b) }
+    if idx.unique {
+        for i in 1..entries.len() {
+            if conflicts(entries[i - 1], entries[i], idx.columns.len()) {
+                fail error("UNIQUE constraint failed: ${idx.name}")
+            }
+        }
+    }
+    idx.entries = move entries
+}
+
+priv fn add_index(mut t: Relation, def: IndexDef, sql: str) fails { SqlError } {
+    let columns = column_numbers(t, def.columns, false)?
+    let idx = Access { name: def.name.clone(), sql: sql.clone(), unique: def.unique, columns: move columns }
+    build_index(mut idx, t.rows)?
+    t.indexes.push(move idx)
+}
+
+priv fn add_auto_index(mut t: Relation, move columns: Vec<u64>) {
+    for idx in t.indexes {
+        if idx.columns == columns { return }
+    }
+    let name = "sqlite_autoindex_${t.name}_${t.indexes.len() + 1}"
+    t.indexes.push(Access { name: move name, sql: "", unique: true, columns: move columns })
+}
+
+priv fn check_name(name: str) fails { SqlError } {
+    if std.text.ascii_lower_str(name).starts_with("sqlite_") {
+        fail error("object name reserved for internal use: $name")
+    }
+}
+
+priv fn drop_object(mut catalog: Catalog, kind: str, name: str, if_exists: bool) fails { SqlError } {
+    if kind == "table" {
+        for i in 0..catalog.tables.len() {
+            if same_name(catalog.tables[i].name, name) {
+                let _ = catalog.tables.remove(i) catch { NotFound => fail error("missing table") }
+                return
+            }
+        }
+    } else {
+        for t in mut catalog.tables {
+            for i in 0..t.indexes.len() {
+                if same_name(t.indexes[i].name, name) {
+                    if t.indexes[i].sql.is_empty() { fail error("cannot drop a constraint index") }
+                    let _ = t.indexes.remove(i) catch { NotFound => fail error("missing index") }
+                    return
+                }
+            }
+        }
+    }
+    if !if_exists { fail error("no such $kind: $name") }
+}
+
+priv fn new_table(def: TableDef, exprs: [Expr], sql: str) -> Relation fails { SqlError } {
+    check_name(def.name)?
+    let p = bind_program([], exprs, [], Counters {}, [], [], false)?
+    let t = Relation { name: def.name.clone(), sql: sql.clone() }
+    for col in def.columns {
+        if field_number(t, col.name) != NONE { fail error("duplicate column name: ${col.name}") }
+        let value = constant(p, col.default_expr)?
+        t.fields.push(Field {
+            name: col.name.clone(), declared: col.declared.clone(), affinity: affinity(col.declared),
+            default_value: move value, default_sql: col.default_sql.clone(), not_null: col.not_null,
+        })
+        if col.auto { t.auto = true }
+    }
+    let primary = column_numbers(t, def.primary, false)?
+    for i in 0..primary.len() { t.fields[primary[i]].primary = i + 1 }
+    if primary.len() == 1 && same_name(t.fields[primary[0]].declared, "INTEGER") {
+        t.rowid_column = primary[0]
+    }
+    for i in 0..=def.uniques.len() {
+        if i == def.primary_position && !primary.is_empty() && t.rowid_column == NONE {
+            add_auto_index(mut t, primary.clone())
+        }
+        if i < def.uniques.len() {
+            let columns = column_numbers(t, def.uniques[i], false)?
+            add_auto_index(mut t, move columns)
+        }
+    }
+    t
+}
+
+priv fn next_sequence_rowid(tables: [Relation]) -> i64 fails { SqlError } {
+    let n: i64 = 0
+    for t in tables { n = std.num.max(n, t.sequence_rowid) }
+    if n == std.i64.MAX { fail error("sqlite_sequence rowid exhausted") }
+    n + 1
+}

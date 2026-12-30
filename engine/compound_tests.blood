@@ -1,0 +1,63 @@
+namespace bloodsql
+
+priv fn query_rows(sql: str, params: [Value]) -> Rows fails { SqlError } {
+    let s = parse(sql)?
+    let .Select(q) = s[0].kind else { fail error("expected SELECT") }
+    run_select([], s[0].exprs, params, Counters {}, q, false)?
+}
+
+test "compound set operations compare NULLs, integers, reals and text" {
+    let rows = query_rows("select null as a union select 1 union select 1.0 union select '1' union select null", [])?
+    assert rows.columns == ["a"]
+    assert rows.data == [[.Null], [.Real(1.0)], [.Text("1")]]
+    let common = query_rows("select 2 union all select 1 union all select 1 intersect select 1.0", [])?
+    assert common.data == [[.Int(1)]]
+    let except = query_rows("select null union all select 1 union all select null except select 1", [])?
+    assert except.data == [[.Null]]
+    let all = query_rows("select 2 union all select 1 union all select 1", [])?
+    assert all.data == [[.Int(2)], [.Int(1)], [.Int(1)]]
+}
+
+test "compound ORDER BY resolves names across terms before applying LIMIT" {
+    let ordered = query_rows("select 1 as a union all select 3 as b union all select 2 order by b desc limit 1 offset 1", [])?
+    assert ordered.columns == ["a"]
+    assert ordered.data == [[.Int(2)]]
+    let sorted = query_rows("select 2, 'b' union all select 2, 'a' union all select 1, 'x' order by 1, 2", [])?
+    assert sorted.data == [[.Int(1), .Text("x")], [.Int(2), .Text("a")], [.Int(2), .Text("b")]]
+    assert (try query_rows("select 1 union select 2, 3", [])).is_err()
+    assert (try query_rows("select 1 union select 2 order by nope", [])).is_err()
+}
+
+test "WITH and derived tables preserve statement parameter slots" {
+    let sql = "with a(id) as (select ?2 union all select :v), b as (select id+? as n from a) select * from (select n from b where n > ?1) t union all select :v order by 1 desc limit ?"
+    let result = query_rows(sql, [.Int(4), .Int(2), .Int(3), .Int(5), .Int(2)])?
+    assert result.columns == ["n"]
+    assert result.data == [[.Int(8)], [.Int(7)]]
+    let joined = query_rows("with t(x) as (select 1 union all select 2) select t.x, u.y from t left join (select 2 as y) u on t.x = u.y order by 1", [])?
+    assert joined.data == [[.Int(1), .Null], [.Int(2), .Int(2)]]
+}
+
+test "nested SELECTs isolate scope and validate width" {
+    let sql = "with c as (select 3 as n) select d.n, c.n from (with c as (select 2 as n) select n from c) d cross join c"
+    assert query_rows(sql, [])?.data == [[.Int(2), .Int(3)]]
+    let dup = query_rows("with t(x,x) as (select 1,2) select x, [x:1] from t", [])?
+    assert dup.data == [[.Int(1), .Int(2)]]
+    assert (try query_rows("with t(x,y) as (select 1) select * from t", [])).is_err()
+    assert (try query_rows("with t(x) as (select * from t) select * from t", [])).is_err()
+    assert (try query_rows("with t as (select 1), T as (select 2) select * from t", [])).is_err()
+    assert (try query_rows("select * from (select 1 as x) t, (select t.x) u", [])).is_err()
+}
+
+test "CTEs shadow unqualified tables and sibling subqueries have independent scopes" {
+    let base = Relation {
+        name: "t", sql: "CREATE TABLE t(a)",
+        fields: [Field { name: "a", declared: "", affinity: .None }],
+        rows: [storage.Row { rowid: 1, values: [.Int(3)] }],
+    }
+    let s = parse("WITH t AS (SELECT a+1 AS a FROM main.t) SELECT t.a, u.a FROM t, main.t u")?
+    let .Select(q) = s[0].kind else { fail error("expected SELECT") }
+    let result = run_select([base], s[0].exprs, [], Counters {}, q, false)?
+    assert result.data == [[.Int(4), .Int(3)]]
+    let sql = "select a.x, b.x from (select 1 as x) a, (select * from (select 2 as x)) b"
+    assert query_rows(sql, [])?.data == [[.Int(1), .Int(2)]]
+}

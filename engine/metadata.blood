@@ -1,0 +1,134 @@
+namespace bloodsql
+
+priv fn pragma_value(name: str, move value: Value) -> Rows {
+    Rows { columns: [name.clone()], data: [[move value]] }
+}
+
+priv fn table_info(tables: [Relation], name: str) -> Rows {
+    let out = Rows { columns: ["cid", "name", "type", "notnull", "dflt_value", "pk"] }
+    for t in tables {
+        if !same_name(t.name, name) { continue }
+        for i in 0..t.fields.len() {
+            let f = t.fields[i]
+            let d = if f.default_sql.is_empty() { Value.Null } else { Value.Text(f.default_sql.clone()) }
+            out.data.push([.Int(i.to_i64()), .Text(f.name.clone()), .Text(f.declared.clone()),
+                           boolean(f.not_null), move d, .Int(f.primary.to_i64())])
+        }
+    }
+    out
+}
+
+priv fn primary_index(t: Relation, idx: Access) -> bool {
+    if t.rowid_column != NONE { return false }
+    for i in 0..idx.columns.len() {
+        if t.fields[idx.columns[i]].primary != i + 1 { return false }
+    }
+    t.fields.count({ f => f.primary != 0 }) == idx.columns.len()
+}
+
+priv fn index_list(tables: [Relation], name: str) -> Rows {
+    let out = Rows { columns: ["seq", "name", "unique", "origin", "partial"] }
+    for t in tables {
+        if !same_name(t.name, name) { continue }
+        for i in 0..t.indexes.len() {
+            let idx = t.indexes[t.indexes.len() - 1 - i]
+            let origin = if !idx.sql.is_empty() { "c" } else if primary_index(t, idx) { "pk" } else { "u" }
+            out.data.push([.Int(i.to_i64()), .Text(idx.name.clone()), boolean(idx.unique), .Text(origin), .Int(0)])
+        }
+    }
+    out
+}
+
+priv fn index_info(tables: [Relation], name: str) -> Rows {
+    let out = Rows { columns: ["seqno", "cid", "name"] }
+    for t in tables {
+        for idx in t.indexes {
+            if !same_name(idx.name, name) { continue }
+            for i in 0..idx.columns.len() {
+                let col = idx.columns[i]
+                out.data.push([.Int(i.to_i64()), .Int(col.to_i64()), .Text(t.fields[col].name.clone())])
+            }
+        }
+    }
+    out
+}
+
+priv fn check_catalog(catalog: Catalog) fails { SqlError } {
+    for t in catalog.tables {
+        for i in 0..t.rows.len() {
+            let row = t.rows[i]
+            if row.values.len() != t.fields.len() || (i > 0 && t.rows[i - 1].rowid >= row.rowid) {
+                fail error("invalid record in ${t.name}")
+            }
+            if t.rowid_column != NONE && row.values[t.rowid_column] != .Int(row.rowid) {
+                fail error("rowid alias mismatch in ${t.name}")
+            }
+            for j in 0..t.fields.len() {
+                if t.fields[j].not_null && row.values[j] is .Null { fail error("unexpected NULL in ${t.name}") }
+            }
+        }
+        for idx in t.indexes { validate_entries(idx, t.rows)? }
+    }
+}
+
+priv fn read_pragma(catalog: Catalog, name: str, arg: str) -> Rows fails { SqlError } {
+    match name {
+        "user_version" => pragma_value(name, .Int(catalog.user_version)),
+        "application_id" => pragma_value(name, .Int(catalog.application_id)),
+        "table_info" => table_info(catalog.tables, arg),
+        "index_list" => index_list(catalog.tables, arg),
+        "index_info" => index_info(catalog.tables, arg),
+        "integrity_check" | "quick_check" => {
+            if !arg.is_empty() { fail error("only full catalog checks are supported") }
+            check_catalog(catalog)?
+            pragma_value(name, .Text("ok"))
+        },
+        "encoding" if arg.is_empty() => pragma_value(name, .Text("UTF-8")),
+        "foreign_keys" if arg.is_empty() => pragma_value(name, .Int(0)),
+        _ => fail error("unsupported pragma: $name"),
+    }
+}
+
+priv fn root_value(page: u64) -> Value {
+    if page == 0 { .Null } else { .Int(page.to_i64()) }
+}
+
+priv fn schema_table(catalog: Catalog, name: str) -> Relation fails { SqlError } {
+    if same_name(name, "sqlite_sequence") {
+        if !catalog.has_sequence { fail error("no such table: sqlite_sequence") }
+        let rows = sequence_rows(catalog)
+        return Relation { name: name.clone(), sql: SEQUENCE_SQL, rows: move rows, fields: [
+            Field { name: "name", declared: "", affinity: .Blob },
+            Field { name: "seq", declared: "", affinity: .Blob },
+        ] }
+    }
+    let rows = Rows { columns: ["type", "name", "tbl_name", "rootpage", "sql"] }
+    for t in catalog.tables {
+        rows.data.push([.Text("table"), .Text(t.name.clone()), .Text(t.name.clone()), root_value(t.rootpage), .Text(t.sql.clone())])
+        for idx in t.indexes {
+            let sql = if idx.sql.is_empty() { Value.Null } else { Value.Text(schema_sql(idx.sql)?) }
+            rows.data.push([.Text("index"), .Text(idx.name.clone()), .Text(t.name.clone()), root_value(idx.rootpage), move sql])
+        }
+    }
+    if catalog.has_sequence {
+        rows.data.push([.Text("table"), .Text("sqlite_sequence"), .Text("sqlite_sequence"), root_value(catalog.sequence_rootpage), .Text(SEQUENCE_SQL)])
+    }
+    let table = ephemeral(name, [], move rows)?
+    table.sql = "CREATE TABLE sqlite_schema(type text,name text,tbl_name text,rootpage int,sql text)"
+    table
+}
+
+priv fn select_catalog(catalog: Catalog, exprs: [Expr], params: [Value], stats: Counters,
+                       q: Select, explain: bool) -> Rows fails { SqlError } {
+    let metadata: Vec<Relation> = []
+    for s in q.sources {
+        if same_name(s.table, "sqlite_schema") || same_name(s.table, "sqlite_master") || same_name(s.table, "sqlite_sequence") {
+            if !has_object(metadata, s.table) { metadata.push(schema_table(catalog, s.table)?) }
+        }
+    }
+    if !metadata.is_empty() {
+        if metadata.len() < q.sources.len() { metadata.append_cloned(catalog.tables) }
+        return run_select(metadata, exprs, params, stats, q, explain)?
+    }
+    run_select(catalog.tables, exprs, params, stats, q, explain)?
+}

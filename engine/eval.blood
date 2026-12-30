@@ -1,0 +1,112 @@
+namespace bloodsql
+
+@derive(Copy) priv struct Frame {
+    priv positions: [u64],
+    priv totals: [Value],
+}
+
+priv fn read_column(p: Program, frame: Frame, source: u64, column: u64) -> Value {
+    let pos = frame.positions[source]
+    if pos == NONE { return .Null }
+    row_value(p.tables[p.sources[source]].rows[pos], column)
+}
+
+priv fn call_value(p: Program, frame: Frame, name: str, args: [u64]) -> Value fails { SqlError } {
+    match name {
+        "changes" => return .Int(p.counters.changed),
+        "total_changes" => return .Int(p.counters.total),
+        "last_insert_rowid" => return .Int(p.counters.last_rowid),
+        "coalesce" | "ifnull" => {
+            for arg in args {
+                let v = evaluate(p, frame, arg)?
+                if !(v is .Null) { return v }
+            }
+            return .Null
+        },
+        "iif" | "if" => {
+            let i: u64 = 0
+            while i + 1 < args.len() {
+                if truth(evaluate(p, frame, args[i])?) { return evaluate(p, frame, args[i + 1])? }
+                i += 2
+            }
+            if i < args.len() { return evaluate(p, frame, args[i])? }
+            return .Null
+        },
+        _ => {},
+    }
+    let values: Vec<Value> = Vec.with_capacity(args.len())
+    for id in args { values.push(evaluate(p, frame, id)?) }
+    scalar(name, values)?
+}
+
+priv fn in_list(p: Program, frame: Frame, lhs: u64, ids: [u64]) -> Value fails { SqlError } {
+    if ids.len() == 0 { return .Int(0) }
+    let a = evaluate(p, frame, lhs)?
+    if a is .Null { return .Null }
+    let missing = false
+    for id in ids {
+        let v = evaluate(p, frame, id)?
+        if v is .Null {
+            missing = true
+        } else if with_affinity(a, p.slots[lhs].affinity, v, .None) == .Equal {
+            return .Int(1)
+        }
+    }
+    if missing { .Null } else { .Int(0) }
+}
+
+priv fn case_value(p: Program, frame: Frame, base: u64, pairs: [u64], fallback: u64) -> Value fails { SqlError } {
+    let target = evaluate(p, frame, base)?
+    let i: u64 = 0
+    while i < pairs.len() {
+        let arm = pairs[i]
+        let when = evaluate(p, frame, arm)?
+        let hit = if base == NONE { truth(when) } else {
+            truth(compare_op("=", target, p.slots[base].affinity, when, p.slots[arm].affinity))
+        }
+        if hit { return evaluate(p, frame, pairs[i + 1])? }
+        i += 2
+    }
+    evaluate(p, frame, fallback)?
+}
+
+priv fn evaluate(p: Program, frame: Frame, id: u64) -> Value fails { SqlError } {
+    if id == NONE { return .Null }
+    let slot = p.slots[id]
+    if slot.aggregate != NONE { return frame.totals[slot.aggregate].clone() }
+    match p.exprs[id] {
+        .Literal(v) => v.clone(),
+        .Param(n) => if n < p.params.len() { p.params[n].clone() } else { .Null },
+        .Column(_, _) => if slot.alias != NONE { evaluate(p, frame, slot.alias)? } else {
+            read_column(p, frame, slot.source, slot.column)
+        },
+        .Star(_) => fail error("invalid wildcard expression"),
+        .Unary(op, a) => unary(op, evaluate(p, frame, a)?)?,
+        .Cast(a, _) => cast_value(evaluate(p, frame, a)?, slot.affinity),
+        .In(a, ids) => in_list(p, frame, a, ids)?,
+        .Case(base, pairs, other) => case_value(p, frame, base, pairs, other)?,
+        .Call(name, args, _) => call_value(p, frame, name, args)?,
+        .Binary(op, a, b) => {
+            let x = evaluate(p, frame, a)?
+            if op == "and" && !(x is .Null) && !truth(x) { return .Int(0) }
+            if op == "or" && truth(x) { return .Int(1) }
+            binary(op, x, p.slots[a].affinity, evaluate(p, frame, b)?, p.slots[b].affinity)?
+        },
+        .Between(a, b, c) => {
+            let x = evaluate(p, frame, a)?
+            let lo = compare_op(">=", x, p.slots[a].affinity, evaluate(p, frame, b)?, p.slots[b].affinity)
+            let hi = compare_op("<=", x, p.slots[a].affinity, evaluate(p, frame, c)?, p.slots[c].affinity)
+            logical("and", lo, hi)
+        },
+    }
+}
+
+priv fn passes(p: Program, frame: Frame, filter: u64) -> bool fails { SqlError } {
+    filter == NONE || truth(evaluate(p, frame, filter)?)
+}
+
+priv fn constant(p: Program, id: u64) -> Value fails { SqlError } {
+    if id == NONE { return .Null }
+    if p.slots[id].inputs > 0 || p.slots[id].grouped { fail error("expected a constant expression") }
+    evaluate(p, Frame { positions: [], totals: [] }, id)?
+}

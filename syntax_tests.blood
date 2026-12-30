@@ -1,0 +1,185 @@
+namespace bloodsql
+
+test "SQL script boundaries preserve schema and expressions" {
+    let sql = "-- hello\n ; CREATE table Foo(id integer primary key, name text default 'n''a;');\n/* ; */ INSERT INTO Foo(id) VALUES (1),(2); SELECT id, upper(name) as n FROM Foo order by id desc;"
+    let script = parse(sql)?
+    assert script.len() == 3
+    assert script[0].sql == "CREATE table Foo(id integer primary key, name text default 'n''a;')"
+    assert script[0].kind is .CreateTable(_)
+    assert script[1].kind is .Insert(_)
+    assert script[2].kind is .Select(_)
+}
+
+priv fn invalid_sql(sql: str) -> bool {
+    (try parse(sql)).is_err()
+}
+
+test "SQL parse_next consumes one statement before a later syntax error" {
+    let sql = ";;select 'नमस्ते'; select 'oops"
+    let offset: u64 = 0
+    assert parse_next(sql, mut offset)?.is_some()
+    assert sql[offset..sql.len()] == " select 'oops"
+    assert (try parse_next(sql, mut offset)).is_err()
+    assert parse("-- blank\n ;; /* ignored ; */")?.is_empty()
+    let bad: u64 = 1
+    assert (try parse_next("😊", mut bad)).is_err()
+}
+
+test "SQL identifiers retain spelling and column constraints" {
+    let sql = "CREATE TABLE IF NOT EXISTS main.[Set] (\"Id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"a\"\"b\" double precision, [Str] text unique not null default 'x''y', f decimal(10,2) default (2 * (1+1)), unique (Id, Str)); create unique index if not exists ix on [Set](Id ASC, Str); drop index if exists ix"
+    let statements = parse(sql)?
+    assert statements.len() == 3
+    if statements[0].kind is .CreateTable(t) {
+        assert t.if_absent && t.name == "Set" && t.columns.len() == 4
+        assert t.columns[0].auto && t.primary[0] == "Id"
+        assert t.columns[1].name == "a\"b" && t.columns[1].declared == "double precision"
+        assert t.columns[2].not_null && t.columns[2].default_sql == "'x''y'"
+        assert statements[0].exprs[t.columns[2].default_expr] is .Literal(.Text("x'y"))
+        assert t.columns[3].declared == "decimal(10,2)" && t.columns[3].default_sql == "2 * (1+1)"
+        assert t.uniques.len() == 2 && t.uniques[1][1] == "Str"
+    } else { assert false }
+    if statements[1].kind is .CreateIndex(ix) {
+        assert ix.unique && ix.if_absent && ix.columns.len() == 2
+    } else { assert false }
+    assert statements[2].kind is .Drop("index", "ix", true)
+}
+
+test "SQL literal forms and repeated bind slots" {
+    let statements = parse("SELECT x'00fF', -9223372036854775808, 0xffffffffffffffff, 1_000, 3.e1, .5, NULL, TRUE, FALSE, ?2, :who, ?, :who, ?1")?
+    let s = statements[0]
+    assert s.params == 4
+    if s.exprs[0] is .Literal(.Blob(bytes)) {
+        assert bytes.len() == 2 && bytes[1] == 255
+    } else { assert false }
+    assert s.exprs[1] is .Literal(.Int(_))
+    assert s.exprs[2] is .Literal(.Int(-1))
+    assert s.exprs[3] is .Literal(.Int(1000))
+    if s.exprs[4] is .Literal(.Real(x)) { assert x == 30.0 } else { assert false }
+    if s.exprs[5] is .Literal(.Real(x)) { assert x == 0.5 } else { assert false }
+    assert s.exprs[6] is .Literal(.Null)
+    assert s.exprs[7] is .Literal(.Int(1))
+    assert s.exprs[8] is .Literal(.Int(0))
+    assert s.exprs[9] is .Param(1)
+    assert s.exprs[10] is .Param(2)
+    assert s.exprs[11] is .Param(3)
+    assert s.exprs[12] is .Param(2)
+    assert s.exprs[13] is .Param(0)
+}
+
+test "SQL precedence and negated predicates" {
+    let statements = parse("select not a = 2 + 3 * 4 or b not between 5 and 7 and c is not null, a not in (1, 2), a not like 'x%', a is not distinct from b")?
+    let s = statements[0]
+    assert s.exprs[4] is .Binary("*", 2, 3)
+    assert s.exprs[5] is .Binary("+", 1, 4)
+    assert s.exprs[6] is .Binary("=", 0, 5)
+    assert s.exprs[7] is .Unary("not", 6)
+    assert s.exprs[11] is .Between(8, 9, 10)
+    assert s.exprs[12] is .Unary("not", 11)
+    assert s.exprs[15] is .Binary("is not", 13, 14)
+    assert s.exprs[16] is .Binary("and", 12, 15)
+    assert s.exprs[17] is .Binary("or", 7, 16)
+    assert s.exprs[21] is .In(18, _)
+    assert s.exprs[22] is .Unary("not", 21)
+    assert s.exprs[25] is .Binary("like", 23, 24)
+    assert s.exprs[26] is .Unary("not", 25)
+    assert s.exprs[29] is .Binary("is", 27, 28)
+}
+
+test "SQL queries preserve labels, joins and limits" {
+    let statements = parse("EXPLAIN QUERY PLAN SELECT DISTINCT a.*, count(distinct b.id) AS c, CASE a.f WHEN 1 THEN CAST(2 AS TEXT) ELSE 'ok' END label FROM A a LEFT OUTER JOIN B b ON b.f=a.f CROSS JOIN C WHERE b.f>1 GROUP BY a.f HAVING c>2 ORDER BY c DESC,a.f ASC LIMIT 3, 5")?
+    let s = statements[0]
+    assert s.explain
+    if s.kind is .Select(q) {
+        assert q.distinct && q.items.len() == 3
+        assert s.exprs[q.items[0].expr] is .Star("a")
+        assert q.items[1].label == "count(distinct b.id)" && q.items[1].alias == "c"
+        assert s.exprs[q.items[1].expr] is .Call("count", _, true)
+        assert s.exprs[q.items[2].expr] is .Case(_, _, _)
+        assert q.items[2].alias == "label"
+        assert q.sources.len() == 3 && q.sources[1].left && q.sources[1].on != NONE
+        assert q.sources[2].on == NONE && q.sources[2].table == "C"
+        assert q.filter != NONE && q.groups.len() == 1 && q.having != NONE
+        assert q.orders.len() == 2 && q.orders[0].desc && !q.orders[1].desc
+        assert s.exprs[q.limit] is .Literal(.Int(5))
+        assert s.exprs[q.offset] is .Literal(.Int(3))
+    } else { assert false }
+}
+
+test "SQL writes and transaction control" {
+    let statements = parse("BEGIN IMMEDIATE TRANSACTION; SAVEPOINT s; INSERT OR IGNORE INTO t(a) VALUES (3), (4); REPLACE INTO t SELECT a FROM u; UPDATE t SET a=a+1, b=NULL WHERE a=4; DELETE FROM t; ROLLBACK TRANSACTION TO SAVEPOINT s; RELEASE s; END; PRAGMA main.table_info('t')")?
+    assert statements[0].kind is .Transaction("begin", "")
+    assert statements[1].kind is .Transaction("savepoint", "s")
+    if statements[2].kind is .Insert(x) {
+        assert x.conflict == "ignore" && x.rows.len() == 2 && x.columns[0] == "a"
+    } else { assert false }
+    if statements[3].kind is .Insert(x) {
+        assert x.conflict == "replace" && x.query.is_some()
+    } else { assert false }
+    if statements[4].kind is .Update(x) {
+        assert x.filter != NONE && x.values.len() == 2
+    } else { assert false }
+    assert statements[5].kind is .Delete(_)
+    assert statements[6].kind is .Transaction("rollback to", "s")
+    assert statements[7].kind is .Transaction("release", "s")
+    assert statements[8].kind is .Transaction("commit", "")
+    assert statements[9].kind is .Pragma("table_info", "t")
+}
+
+test "SQL malformed input fails cleanly" {
+    let cases: Vec<str> = [
+        "select 1e", "select x'0'", "select x'ffgg'", "select ?0", "select 1 +", "select 1__1",
+        "select a between 1", "select a not > 1", "select 3abc", "select from t", "select 1,",
+        "create table t(id int primary key, b int primary key)", "create table t(id default (?))",
+        "select a from t left x", "insert into t values (1, 2),(3)", "select 1; drop table",
+        "create index x on t(a, b desc)", "create table t(a integer primary key desc)",
+        "create table t(id int check(id > 0))", "create table t(a default current_timestamp)",
+        "create index x on t(a collate nocase)", "create table t(id int, primary key(id desc))",
+        "select 1 union distinct select 2", "select ?32767", "create table t(a int references x)",
+    ]
+    for sql in cases { assert invalid_sql(sql) }
+    assert invalid_sql("select ")
+    let nested = std.text.repeat("(", 120)
+    let chain = std.text.repeat("+1", 120)
+    assert invalid_sql("select $nested")
+    assert invalid_sql("select 1$chain")
+}
+
+test "SQL preserves autoindex creation order" {
+    let s = parse("create table t(a unique, b, c, primary key(b,c), unique(c))")?
+    if s[0].kind is .CreateTable(table) {
+        assert table.primary_position == 1
+        assert table.primary.len() == 2
+        assert table.uniques[0][0] == "a" && table.uniques[1][0] == "c"
+    } else { assert false }
+}
+
+test "SQL IS TRUE tests truthiness only for a literal boolean" {
+    let statements = parse("SELECT 2 IS (TRUE), 2 IS 1, 2 IS NOT FALSE, 2 IS TRUE+0")?
+    let nodes = statements[0].exprs
+    assert nodes[2] is .Unary("not", 0)
+    assert nodes[3] is .Unary("not", 2)
+    assert nodes[4] is .Binary("is", 3, 1)
+    assert nodes[7] is .Binary("is", 5, 6)
+    assert nodes[12] is .Binary("is not", 11, 9)
+    assert nodes[16] is .Binary("+", 14, 15)
+    assert nodes[17] is .Binary("is", 13, 16)
+}
+
+test "SQL nested queries isolate expression ids and share parameters" {
+    let script = parse("with c(v) as (select ?2 union all select :k) select ? from (select :k from c) t union select ?1 order by 1 limit ?")?
+    let s = script[0]
+    assert s.params == 5
+    if s.kind is .Select(q) {
+        let c = q.ctes[0].body.query
+        assert c.compounds[0].body.exprs[0] is .Param(1)
+        assert c.compounds[1].body.exprs[0] is .Param(2)
+        assert q.compounds[0].body.exprs[0] is .Param(3)
+        assert q.compounds[0].body.query.derived[0].body.exprs[0] is .Param(2)
+        assert q.compounds[1].body.exprs[0] is .Param(0)
+        assert s.exprs[q.limit] is .Param(4)
+    } else { assert false }
+    assert invalid_sql("with recursive c(n) as (select 1) select * from c")
+    assert invalid_sql("select a from t union select b from u order by random()")
+    let nested = std.text.repeat("select * from (", 26)
+    assert invalid_sql(nested)
+}

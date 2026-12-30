@@ -1,0 +1,85 @@
+namespace bloodsql
+
+test "schema SQL retains quoted names and removes IF NOT EXISTS and main qualifiers" {
+    let table = "create table if not exists main.\"odd.name\" (id integer primary key)"
+    let index = "create UNIQUE index if not exists main.[by id] ON main.\"odd.name\"(id)"
+    assert schema_sql(table)? == "CREATE TABLE \"odd.name\" (id integer primary key)"
+    assert schema_sql(index)? == "CREATE UNIQUE INDEX [by id] ON \"odd.name\"(id)"
+}
+
+test "catalog restores rowid aliases, REAL affinity and defaults for short records" {
+    let rows: Vec<storage.Row> = [storage.Row { rowid: -42, values: [.Null, .Int(77)] }]
+    let writer = storage.Writer.new()
+    writer.table(storage.TableView {
+        name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY, n REAL, s TEXT NOT NULL DEFAULT 50, a REAL DEFAULT '3.7')", rows,
+    })?
+    let catalog = load_catalog(writer.finish(-7, 921)?)?
+    assert catalog.tables[0].rows[0].values == [.Int(-42), .Real(77.0), .Text("50"), .Real(3.7)]
+    let restored = storage.decode(export_catalog(catalog)?)?
+    assert restored.tables[0].rows[0].values == [.Null, .Real(77.0), .Text("50"), .Real(3.7)]
+    assert restored.user_version == -7
+    assert restored.application_id == 921
+}
+
+test "catalog retains sqlite_sequence values above the last surviving rowid" {
+    let rows: Vec<storage.Row> = [storage.Row { rowid: 1, values: [.Null] }]
+    let seq: Vec<storage.Row> = [storage.Row { rowid: 8, values: [.Text("t"), .Int(100)] }]
+    let writer = storage.Writer.new()
+    writer.table(storage.TableView {
+        name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY AUTOINCREMENT)", rows,
+    })?
+    writer.table(storage.TableView { name: "sqlite_sequence", sql: SEQUENCE_SQL, rows: seq })?
+    let catalog = load_catalog(writer.finish(0, 0)?)?
+    assert catalog.has_sequence
+    assert catalog.tables[0].sequence == 100
+    let restored = storage.decode(export_catalog(catalog)?)?
+    assert restored.tables[1].rows[0].rowid == 8
+    assert restored.tables[1].rows[0].values == seq[0].values
+}
+
+priv fn indexed_fixture(records: [Vec<Value>]) -> Vec<u8> fails { SqlError } {
+    let writer = storage.Writer.new()
+    let rows: Vec<storage.Row> = [
+        storage.Row { rowid: 1, values: [.Text("z")] },
+        storage.Row { rowid: 4, values: [.Text("a")] },
+    ]
+    writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(s TEXT UNIQUE)", rows })?
+    writer.index(storage.IndexView { name: "sqlite_autoindex_t_1", table: "t", sql: "", records })?
+    writer.finish(0, 0)?
+}
+
+test "catalog verifies stored key order and index coverage without rebuilding" {
+    let a: Vec<Value> = [.Text("a"), .Int(4)]
+    let z: Vec<Value> = [.Text("z"), .Int(1)]
+    let good = indexed_fixture([a.clone(), z.clone()])?
+    let catalog = load_catalog(good)?
+    assert catalog.tables[0].indexes[0].entries[0] == a
+    let reversed = indexed_fixture([z.clone(), a.clone()])?
+    assert (try load_catalog(reversed)).is_err()
+    let stale = indexed_fixture([a.clone(), [.Text("y"), .Int(1)]])?
+    assert (try load_catalog(stale)).is_err()
+    let short = indexed_fixture([a])?
+    assert (try load_catalog(short)).is_err()
+}
+
+test "catalog rejects incomplete and inconsistent schema objects" {
+    let definitions: Vec<str> = [
+        "CREATE TABLE t(n UNIQUE)", "CREATE TABLE another(n)", "CREATE TABLE t(n NOT NULL)",
+        "CREATE TABLE t(n); DROP TABLE t", "CREATE TABLE t(n INTEGER PRIMARY KEY AUTOINCREMENT)",
+    ]
+    let rows: Vec<storage.Row> = [storage.Row { rowid: 1, values: [.Null] }]
+    for sql in definitions {
+        let writer = storage.Writer.new()
+        writer.table(storage.TableView { name: "t", sql: sql.clone(), rows })?
+        let bytes = writer.finish(0, 0)?
+        assert (try load_catalog(bytes)).is_err()
+    }
+}
+
+test "empty and ordinary images are writable, extension reserves are protected" {
+    check_writable_image([])?
+    let bytes = export_catalog(Catalog {})?
+    check_writable_image(bytes)?
+    bytes[20] = 16
+    assert (try check_writable_image(bytes)).is_err()
+}

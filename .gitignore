@@ -1,0 +1,17 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/bloodsql
+.local/
+build/
+*.db
+*.db-*
+*.sqlite
+__pycache__/
+*.pyc
+.DS_Store
