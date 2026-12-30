@@ -1,5 +1,6 @@
 """Keep each committed table and chart reproducible from the paired samples."""
 
+from itertools import combinations
 from pathlib import Path
 import unittest
 from xml.etree import ElementTree
@@ -12,19 +13,27 @@ from verify import read_report, verify_report
 class PublishedReportTests(unittest.TestCase):
     def test_m4_reports_use_identical_candidates_and_logical_inputs(self):
         root = Path(__file__).with_name("results")
-        apple = read_report(root / "apple-m4-pro.json")
-        homebrew = read_report(root / "homebrew-m4-pro.json")
-        for key in ("source", "blood_compiler", "environment", "config"):
-            self.assertEqual(apple[key], homebrew[key])
-        for report in (apple, homebrew):
+        reports = [read_report(filename) for filename in sorted(root.glob("*-m4-pro.json"))]
+        self.assertGreaterEqual(len(reports), 2)
+        for report in reports:
             cli, steady = report["sections"]
             self.assertEqual(
                 cli["engines"][0]["source_id"], steady["engines"][0]["source_id"]
             )
-        for one, two in zip(apple["fixtures"], homebrew["fixtures"]):
+        for left, right in combinations(reports, 2):
+            with self.subTest(
+                first=left["sections"][0]["engines"][0]["version"],
+                second=right["sections"][0]["engines"][0]["version"],
+            ):
+                self.check_comparable(left, right)
+
+    def check_comparable(self, left, right):
+        for key in ("source", "blood_compiler", "environment", "config"):
+            self.assertEqual(left[key], right[key])
+        for one, two in zip(left["fixtures"], right["fixtures"]):
             for key in ("rows", "creation_sql", "state"):
                 self.assertEqual(one[key], two[key])
-        for one, two in zip(apple["sections"], homebrew["sections"]):
+        for one, two in zip(left["sections"], right["sections"]):
             self.assertEqual(one["engines"][1], two["engines"][1])
             self.assertNotEqual(
                 one["engines"][0]["source_id"], two["engines"][0]["source_id"]
