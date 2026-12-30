@@ -1,0 +1,141 @@
+namespace bloodsql
+
+priv fn rank_integer(expr: Expr, params: [Value]) -> Option<i64> {
+    if expr is .Literal(.Int(n)) { return .Some(n) }
+    if expr is .Param(i) && i < params.len() && params[i] is .Int(n) { return .Some(n) }
+    .None
+}
+
+@derive(Copy) priv struct RankBound {
+    priv column: u64,
+    priv count: u64,
+}
+
+// Only a leading predicate can discard rows before later WHERE expressions
+// without hiding errors. Keep the original predicate on the reduced relation.
+priv fn rank_bound(exprs: [Expr], params: [Value], filter: u64) -> Option<RankBound> {
+    let id = filter
+    while exprs[id] is .Binary(op, left, _) && op == "and" { id = left }
+    let (column, bound, strict) = match exprs[id] {
+        .Binary(op, a, b) if op == "<" || op == "<=" => (a, b, op == "<"),
+        .Binary(op, a, b) if op == ">" || op == ">=" => (b, a, op == ">"),
+        .Binary(op, a, b) if op == "=" || op == "is" => {
+            if exprs[a] is .Column(_, _) { (a, b, false) } else { (b, a, false) }
+        },
+        .Between(a, b, c) if rank_integer(exprs[b], params).is_some() => (a, c, false),
+        _ => return .None,
+    }
+    let .Some(n) = rank_integer(exprs[bound], params) else { return .None }
+    if n < 1 || n > 128 { return .None }
+    let count = if strict { n - 1 } else { n }
+    if count == 0 { return .None }
+    .Some(RankBound { column, count: count.to_u64() })
+}
+
+priv fn ranked_source(q: Select) -> Option<view NestedQuery> {
+    if q.sources.len() != 1 || !q.subqueries.is_empty() || !q.compounds.is_empty() { return .None }
+    if q.ctes.is_empty() && q.derived.len() == 1 { return .Some(q.derived[0].body) }
+    if q.derived.is_empty() && q.ctes.len() == 1 && !q.ctes[0].recursive &&
+        same_name(q.sources[0].table, cte_key(q.ctes[0].name)) {
+        return .Some(q.ctes[0].body)
+    }
+    .None
+}
+
+priv fn rank_input(body: NestedQuery) -> bool {
+    let q = body.query
+    q.sources.len() == 1 && q.sources[0].on == NONE && q.subqueries.is_empty() &&
+        q.ctes.is_empty() && q.derived.is_empty() && q.compounds.is_empty() &&
+        q.groups.is_empty() && q.having == NONE && q.orders.is_empty() && !q.distinct &&
+        q.limit == NONE && q.offset == NONE &&
+        q.items.any({ item => body.exprs[item.expr] is .Call(call) && call.name == "row_number" })
+}
+
+priv fn window_column_order(a: storage.Row, b: storage.Row, column: u64) -> Ordering {
+    if column == NONE { return a.rowid.cmp(b.rowid) }
+    compare(a.values[column], b.values[column])
+}
+
+priv fn partition_order(p: Program, spec: WindowSpec, a: storage.Row, b: storage.Row) -> Ordering {
+    for id in spec.partitions {
+        let cmp = window_column_order(a, b, p.slots[id].column)
+        if cmp != .Equal { return cmp }
+    }
+    .Equal
+}
+
+priv fn window_row_before(p: Program, spec: WindowSpec, a: storage.Row, b: storage.Row) -> bool {
+    for term in spec.orders {
+        let cmp = window_column_order(a, b, p.slots[term.expr].column)
+        if cmp != .Equal { return if term.desc { cmp == .Greater } else { cmp == .Less } }
+    }
+    false
+}
+
+priv fn top_partitions(p: Program, q: Select, plan: Plan, count: u64) -> Vec<Vec<u64>> fails { SqlError } {
+    let spec = plan.windows[0]
+    let rows = p.tables[p.sources[0]].rows
+    let positions = [NONE]
+    let span = scan_span(p, Frame { positions, totals: [] }, plan.scans[0])?
+    let by_key: Map<Vec<Value>, u64> = Map.new()
+    let key: Vec<Value> = []
+    let groups: Vec<Vec<u64>> = []
+    for pos in span.start..span.end {
+        if q.filter != NONE {
+            positions[0] = pos
+            if !passes(p, Frame { positions, totals: [] }, q.filter)? { continue }
+        }
+        key.clear()
+        for id in spec.partitions { key.push(normalize_number(row_value(rows[pos], p.slots[id].column))) }
+        let group = if by_key.lookup(key) is .Some(i) {
+            i
+        } else {
+            let i = groups.len()
+            by_key.insert(std.mem.take(mut key), i)
+            groups.push([])
+            i
+        }
+        groups[group].insert_top_k(pos, count) { a, b => window_row_before(p, spec, rows[a], rows[b]) }
+    }
+    groups.sort_by { a, b => partition_order(p, spec, rows[a[0]], rows[b[0]]) }
+    groups
+}
+
+priv fn try_partition_top(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters,
+                          q: Select) -> Option<Rows> fails { SqlError } {
+    if q.filter == NONE { return .None }
+    let .Some(bound) = rank_bound(exprs, params, q.filter) else { return .None }
+    let .Column(qualifier, label) = exprs[bound.column] else { return .None }
+    let .Some(body) = ranked_source(q) else { return .None }
+    if !rank_input(body) { return .None }
+    if !qualifier.is_empty() && !same_name(qualifier, source_name(q.sources[0])) { return .None }
+    let inner = body.query
+    let p = bind_program(tables, body.exprs, params, counters, inner.sources, inner.items, true, inner.windows)?
+    if p.windows.len() != 1 || !p.aggregates.is_empty() { return .None }
+    let plan = make_plan(p, inner)?
+    if plan.scans[0].index != NONE { return .None }
+    let spec = plan.windows[0]
+    if !spec.partitions.all({ id => p.slots[id].source == 0 }) ||
+        !spec.orders.all({ term => p.slots[term.expr].source == 0 }) ||
+        !plan.projections.all({ col => col.source == 0 || col.expr == p.windows[0] }) { return .None }
+    let names = if q.ctes.is_empty() { [] } else { q.ctes[0].columns.view_of() }
+    if !names.is_empty() && names.len() != plan.projections.len() { return .None }
+    let ranked = ephemeral(q.sources[0].table, names, describe_projection(p, plan))?
+    let column = field_number(ranked, label)
+    if column == NONE || plan.projections[column].expr != p.windows[0] { return .None }
+
+    let groups = top_partitions(p, inner, plan, bound.count)?
+    let rows = p.tables[p.sources[0]].rows
+    for group in groups {
+        for i in 0..group.len() {
+            let values = Vec.with_capacity<Value>(plan.projections.len())
+            for col in plan.projections {
+                if col.expr == p.windows[0] { values.push(.Int(i.to_i64() + 1)) } else {
+                    values.push(row_value(rows[group[i]], col.column))
+                }
+            }
+            ranked.rows.push(storage.Row { rowid: ranked.rows.len().to_i64() + 1, values: move values })
+        }
+    }
+    .Some(simple_select([move ranked], exprs, params, counters, q, .Run)?)
+}

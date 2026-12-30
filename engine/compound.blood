@@ -166,5 +166,6 @@ priv fn run_select(tables: [Relation], exprs: [Expr], params: [Value], counters:
     }
     if mode == .Explain { fail error("EXPLAIN requires a simple SELECT") }
     if q.ctes.is_empty() && q.derived.is_empty() { return select_resolved(tables, exprs, params, counters, q, mode)? }
+    if mode == .Run && try_partition_top(tables, exprs, params, counters, q)? is .Some(rows) { return rows }
     select_scoped(tables, exprs, params, counters, q, mode)?
 }

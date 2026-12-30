@@ -36,7 +36,20 @@ Blood discards unused named windows before binding their expressions and subquer
 
 ## Execution costs and tests
 
-The [window evaluator](../engine/window.blood) materializes input rows in memory. It reuses a sort for adjacent calls over the same named window. Moving sums, averages and counts maintain the current aggregate as rows enter and leave. A monotone queue tracks candidates for moving minima and maxima. Moving string concatenation still rebuilds the text when the start of a frame changes. Producing a long concatenated string per row can take quadratic time and space.
+The general [window evaluator](../engine/window.blood) materializes input rows in memory. It reuses a sort for adjacent calls over the same named window. Moving sums, averages and counts maintain the current aggregate as rows enter and leave. A monotone queue tracks candidates for moving minima and maxima. Moving string concatenation still rebuilds the text when the start of a frame changes. Producing a long concatenated string per row can take quadratic time and space.
+
+When a query only needs the first few rows in each partition, a [bounded scan](../engine/window_top.blood) can avoid sorting the entire input. For example, this query selects the two highest scores per team and breaks ties by id.
+
+```sql
+WITH ranked AS (
+    SELECT id, team, score,
+           row_number() OVER (PARTITION BY team ORDER BY score DESC, id) AS place
+    FROM sales
+)
+SELECT team, id, score FROM ranked WHERE place <= 2 ORDER BY team, place;
+```
+
+The scan keeps at most the requested number of row positions per partition, preserves input order for ties and copies projected values only for the winners. It accepts a leading comparison with a positive integer literal or bound parameter up to 128. The outer query still applies its original filter, grouping and ordering. A single CTE or derived table is eligible when it reads one source in table order, projects only columns and one `row_number()`, and partitions and orders by columns. Queries with an inner LIMIT, secondary index scan, extra windows or computed projections use the general evaluator. [Regression tests](../engine/window_top_tests.blood) cover ties, NULLs, mixed types, parameters and expression errors.
 
 [Window tests](../tests/window_sql.py) compare 3,696 combinations with [native SQLite](https://sqlite.org/windowfunctions.html) on a nine-row dataset. Some CLI versions print floating-point results at different precision. The matrix accepts a relative difference up to `6e-15` for real-valued percent ranks, cumulative distributions and averages. The other cases use exact text comparisons.
 

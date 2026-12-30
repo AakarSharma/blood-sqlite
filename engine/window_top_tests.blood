@@ -1,0 +1,92 @@
+namespace bloodsql
+
+priv fn bounded_window(sql: str, params: [Value]) -> Option<Rows> fails { SqlError } {
+    let stmts = parse(sql)?
+    let .Select(q) = stmts[0].kind else { fail error("expected SELECT") }
+    try_partition_top([demo_table()?], stmts[0].exprs, params, Counters {}, q)?
+}
+
+test "bounded row_number keeps the first rows in scan order across equal keys" {
+    let db = sales_window()?
+    let first = batch(mut db, "WITH r AS (
+        SELECT *, row_number() OVER (PARTITION BY team ORDER BY score DESC) AS n FROM sales)
+        SELECT team, id, n FROM r WHERE n <= 1 ORDER BY team")?
+    assert first.data == [[.Text("a"),.Int(2),.Int(1)], [.Text("b"),.Int(1),.Int(1)]]
+    let last = batch(mut db, "SELECT id, score, n FROM (
+        SELECT *, row_number() OVER w AS n FROM sales
+        WINDOW w AS (PARTITION BY team ORDER BY score, id DESC)) AS r
+        WHERE 3 > r.n ORDER BY team, n LIMIT 2 OFFSET 1")?
+    assert last.data == [[.Int(4),.Int(2),.Int(2)], [.Int(5),.Null,.Int(1)]]
+    let tied = batch(mut db, "SELECT id FROM (
+        SELECT id, row_number() OVER () AS n FROM sales) WHERE n BETWEEN 2 AND 3")?
+    assert tied.data == [[.Int(2)], [.Int(3)]]
+}
+
+test "bounded row_number partitions preserve mixed types, compound keys and implicit rowids" {
+    let db = Database.new()
+    let data = batch(mut db, "CREATE TABLE t(a,b,c);
+        INSERT INTO t VALUES(1,0,1),(1.0,0,3),(NULL,'a',1),(NULL,'a',2),
+            ('1',0,1),(x'31',0,1),(1,1,2),(-0.0,1,2),(0,1,2);
+        WITH ranked AS (SELECT rowid AS k, row_number() OVER (
+          PARTITION BY a,b ORDER BY c DESC,rowid DESC) AS n FROM t)
+        SELECT k FROM ranked WHERE n IS 1")?
+    assert data.data == [[.Int(4)], [.Int(9)], [.Int(2)], [.Int(7)], [.Int(5)], [.Int(6)]]
+}
+
+test "bounded row_number resolves CTE names and integer parameters before applying outer logic" {
+    let sql = "WITH r(i, team, score, pos) AS (
+        SELECT *, row_number() OVER w FROM t WHERE id>=?1
+        WINDOW w AS (PARTITION BY tag ORDER BY score))
+        SELECT team, sum(i) AS total FROM r AS s
+        WHERE ?2>=s.POS AND i<>?3 GROUP BY team ORDER BY total DESC"
+    let .Some(rows) = bounded_window(sql, [.Int(2), .Int(2), .Int(5)])? else {
+        fail error("expected a bounded partition scan")
+    }
+    assert rows.columns == ["team", "total"]
+    assert rows.data == [[.Text("a"), .Int(6)], [.Text("b"), .Int(3)]]
+    let .Some(empty) = bounded_window(sql, [.Int(100), .Int(1), .Int(3)])? else {
+        fail error("expected an empty bounded partition scan")
+    }
+    assert empty.columns == rows.columns && empty.data.is_empty()
+    assert bounded_window(sql, [.Int(1), .Text("1"), .Int(2)])?.is_none()
+}
+
+test "bounded row_number declines ambiguous predicates and order-sensitive inner queries" {
+    let inner = "SELECT *, row_number() OVER (ORDER BY score) AS n FROM t"
+    for query in [
+        "SELECT * FROM ($inner LIMIT 3) WHERE n<=1",
+        "SELECT * FROM ($inner ORDER BY id) WHERE n<=1",
+        "SELECT * FROM ($inner WHERE tag='a') WHERE n<=1",
+        "SELECT * FROM ($inner) WHERE n<='2'",
+        "SELECT * FROM ($inner) WHERE n<=2 OR id=1",
+        "SELECT * FROM ($inner) WHERE n<=1.5",
+        "SELECT * FROM ($inner) WHERE n<=129",
+        "SELECT * FROM ($inner) WHERE id=1 AND n<=1",
+        "SELECT * FROM ($inner) WHERE score<=1",
+        "SELECT * FROM (SELECT id AS n,row_number() OVER () AS n FROM t) WHERE n<=1",
+        "SELECT * FROM (SELECT id+1,row_number() OVER () AS n FROM t) WHERE n<=1",
+        "SELECT * FROM (SELECT row_number() OVER (ORDER BY -id) AS n FROM t) WHERE n<=1",
+        "SELECT * FROM (SELECT row_number() OVER () AS n,rank() OVER () FROM t) WHERE n<=1",
+        "SELECT * FROM (SELECT rank() OVER () AS n FROM t) WHERE n<=1",
+    ] {
+        assert bounded_window(query, [])?.is_none()
+    }
+}
+
+test "bounded row_number cannot hide expression errors or shadow source columns" {
+    let db = sales_window()?
+    let inner = "SELECT id, row_number() OVER (ORDER BY id) AS n FROM sales"
+    let danger = "CASE WHEN id=5 THEN abs(-9223372036854775808) ELSE 1 END"
+    assert (try batch(mut db, "SELECT id FROM ($inner) WHERE ($danger) AND n<=1")).is_err()
+    assert (try batch(mut db, "SELECT id FROM ($inner) WHERE n BETWEEN ($danger) AND 1")).is_err()
+    assert (try batch(mut db, "SELECT id FROM ($inner WHERE $danger) WHERE n<=1")).is_err()
+    assert (try batch(mut db, "SELECT * FROM (SELECT $danger, row_number() OVER (ORDER BY id) AS n
+        FROM sales) WHERE n<=1")).is_err()
+    let short = batch(mut db, "SELECT id FROM ($inner) WHERE n<=1 AND ($danger)")?
+    assert short.data == [[.Int(1)]]
+    let names = batch(mut db, "WITH t(n,n) AS (SELECT id,row_number() OVER (ORDER BY id DESC) FROM sales)
+        SELECT n,[n:1] FROM t WHERE n=1")?
+    assert names.data == [[.Int(1),.Int(5)]]
+    let text = batch(mut db, "SELECT count(*) FROM ($inner) WHERE n<='1'")?
+    assert text.data == [[.Int(5)]]
+}
