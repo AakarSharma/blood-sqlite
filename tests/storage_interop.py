@@ -428,6 +428,59 @@ class StorageInterop(unittest.TestCase):
             self.blood(write, success=False)
         self.assertEqual(database.read_bytes(), original)
 
+    def test_bounded_edits_keep_untouched_rows_across_savepoints_and_failures(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""
+                PRAGMA page_size=512;
+                CREATE TABLE t(id INTEGER PRIMARY KEY, k INTEGER, s TEXT, b BLOB);
+                CREATE TABLE other(x);
+                INSERT INTO other VALUES('kept');
+                CREATE INDEX i ON t(k);
+            """)
+            db.executemany("INSERT INTO t VALUES (?,?,?,?)", (
+                (n, n % 7, f"row-{n}", bytes([n % 251])) for n in range(-900, 901)
+            ))
+            db.commit()
+        original = self.path.read_bytes()
+        self.blood("BEGIN; DELETE FROM t WHERE id>=880; ROLLBACK;")
+        self.blood("UPDATE t SET k=1 WHERE id=10000;")
+        self.assertEqual(self.path.read_bytes(), original)
+        self.blood("""
+            SAVEPOINT batch;
+            UPDATE t SET k=k+7 WHERE id BETWEEN 7 AND 21;
+            SAVEPOINT inner_batch;
+            DELETE FROM t WHERE id>=20;
+            ROLLBACK TO inner_batch;
+            RELEASE inner_batch;
+            RELEASE batch;
+            BEGIN;
+            DELETE FROM t WHERE id=30;
+            INSERT INTO t VALUES(1001,0,'new',NULL);
+            COMMIT;
+            UPDATE t SET k='text' WHERE id=1001;
+            INSERT INTO t VALUES (11,42,NULL,NULL);
+        """, success=False)
+        with closing(sqlite3.connect(self.path)) as db:
+            expected = [
+                (n, n % 7 + (7 if 7 <= n <= 21 else 0), f"row-{n}", bytes([n % 251]))
+                for n in range(-900, 901) if n != 30
+            ] + [(1001, "text", "new", None)]
+            self.assertEqual(db.execute("SELECT * FROM t ORDER BY id").fetchall(), expected)
+            self.assertEqual(db.execute("SELECT * FROM other").fetchall(), [("kept",)])
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+
+    def test_malformed_unselected_record_prevents_a_narrow_edit(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("CREATE TABLE t(id INTEGER PRIMARY KEY, s TEXT);")
+            db.executemany("INSERT INTO t VALUES (?,?)", ((i, f"payload-{i:04d}") for i in range(500)))
+            db.commit()
+        original = self.path.read_bytes()
+        self.assertEqual(original.count(b"payload-0400"), 1)
+        damaged = original.replace(b"payload-0400", b"pay\xffoad-0400")
+        self.path.write_bytes(damaged)
+        self.blood("UPDATE t SET s='changed' WHERE id=4;", success=False)
+        self.assertEqual(self.path.read_bytes(), damaged)
+
     def test_rejects_corrupt_files_and_unsupported_schema_without_replacing_them(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("CREATE TABLE t(a)")

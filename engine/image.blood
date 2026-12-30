@@ -265,14 +265,23 @@ priv fn sequence_rows(catalog: Catalog) -> Vec<storage.Row> {
     rows
 }
 
-priv fn export_catalog(catalog: Catalog) -> Vec<u8> fails { SqlError } {
+priv fn export_catalog(catalog: Catalog, base: [storage.Backing] = []) -> Vec<u8> fails { SqlError } {
     let writer = storage.Writer.new(catalog.format)?
-    for t in catalog.tables {
+    for i in 0..catalog.tables.len() {
+        let t = catalog.tables[i]
+        let source: Option<view storage.Backing> = if base.is_empty() { .None } else { .Some(base[i]) }
         writer.table(storage.TableView {
             name: t.name, sql: t.sql.clone(), rows: t.rows, alias: t.rowid_column,
-        })?
+        }, source)?
         for idx in t.indexes {
-            write_access(mut writer, t.name, idx)?
+            if source is .Some(b) && !b.postings.lists.is_empty() {
+                let merged = Access {
+                    name: idx.name.clone(), sql: idx.sql.clone(), columns: idx.columns.clone(),
+                    unique: false, postings: b.postings.clone(),
+                }
+                for row in t.rows { add_index_row(mut merged, row) }
+                write_access(mut writer, t.name, merged)?
+            } else { write_access(mut writer, t.name, idx)? }
         }
     }
     if catalog.has_sequence {

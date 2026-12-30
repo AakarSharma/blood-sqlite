@@ -94,6 +94,7 @@ priv fn read_payload(
 }
 
 priv struct Tree {
+    priv gather: Gather = Gather {},
     priv index: bool,
     priv rows: Vec<Row> = [],
     priv entries: Entries = Entries {},
@@ -136,7 +137,7 @@ priv fn read_node(page: [u8], number: u64, index: bool) -> Node fails { bloodsql
 }
 
 priv fn read_entry(
-    file: Snapshot, mut seen: std.BitSet, mut cell: std.bytes.Reader, mut tree: Tree,
+    file: Snapshot, mut seen: std.BitSet, mut cell: std.bytes.Reader, mut tree: Tree, at: u64,
 ) fails { bloodsql.SqlError } {
     let size = varint(mut cell)?
     if tree.index {
@@ -153,6 +154,13 @@ priv fn read_entry(
             fail bloodsql.error("Out-of-order or duplicate SQLite rowid")
         }
         tree.previous = .Some(rowid)
+        if tree.gather.plan.is_some() && tree.gather.supported {
+            if tree.rows.len() >= MAX_EDIT_ROWS || !gather_cell(mut tree.gather, mut cell, size, rowid, at, file.usable) {
+                tree.gather.supported = false
+            } else if tree.gather.cells[tree.gather.cells.len() - 1].length != 0 {
+                return
+            }
+        }
         let values = read_payload(file, mut seen, mut cell, size, false)?
         tree.rows.push(Row { rowid, values })
     }
@@ -211,7 +219,7 @@ priv fn walk(
             walk(file, mut seen, left.to_u64(), depth + 1, mut tree)?
         }
         if node.leaf || tree.index {
-            read_entry(file, mut seen, mut cell, mut tree)?
+            read_entry(file, mut seen, mut cell, mut tree, (number - 1) * file.page_size + at)?
         } else {
             let upper = varint(mut cell)?.to_i64()
             if tree.previous is .Some(lower) && lower > upper {
@@ -308,23 +316,50 @@ pub fn Snapshot.schema(file: Snapshot) -> Image fails { bloodsql.SqlError } {
 /// When compact is enabled, narrow integer indexes may use grouped rowids instead of records.
 pub fn decode(data: [u8], compact: bool = false) -> Image fails { bloodsql.SqlError } {
     if data.is_empty() { return Image {} }
+    let .Some(loaded) = read_image(data, compact, [])? else {
+        fail bloodsql.error("Failed to decode SQLite image")
+    }
+    loaded.image
+}
+
+priv fn read_image(data: [u8], compact: bool, move plans: Vec<EditPlan>) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
     let file = Snapshot.open(data)?
     let seen = std.BitSet.new()
     claim_reserved_pages(file, mut seen)?
     claim_freelist(file, mut seen)?
     let image = read_directory(file, mut seen)?
     image.format.extension_data = has_reserved_data(file)
+    let base: Vec<Backing> = []
+    let project = !plans.is_empty()
+    if project && plans.len() != image.tables.len() { return .None }
     for table in mut image.tables {
         let tree = Tree { index: false }
+        if project {
+            let .Some(plan) = plans.try_pop() else { return .None }
+            if plan.root != table.rootpage { return .None }
+            tree.gather.plan = .Some(move plan)
+        }
         walk(file, mut seen, table.rootpage, 1, mut tree)?
         table.rows = move tree.rows
+        if project {
+            if !tree.gather.supported { return .None }
+            let .Some(plan) = tree.gather.plan else { return .None }
+            base.push(Backing { source: data, usable: file.usable, cells: move tree.gather.cells, root: plan.index })
+        }
     }
     for index in mut image.indexes {
         let tree = Tree { index: true, entries: Entries { compact } }
         walk(file, mut seen, index.rootpage, 1, mut tree)?
         index.records = move tree.entries.records
         index.postings = move tree.entries.postings
+        if project {
+            let .Some(i) = base.find_index({ b => b.root == index.rootpage }) else {
+                return .None
+            }
+            if !split_index(mut index, mut base[i]) { return .None }
+        }
     }
+    for b in mut base { b.cells.retain { cell => cell.length != 0 } }
     if seen.len() != file.pages { fail bloodsql.error("Unreferenced SQLite page") }
-    image
+    .Some(Overlay { image: move image, base: move base })
 }

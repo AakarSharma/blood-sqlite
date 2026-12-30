@@ -56,10 +56,10 @@ priv fn read_offline(path: str, previous: Option<std.sys.Stat>) -> std.bytes.Byt
     bytes
 }
 
-priv fn persist_changes(mut db: Database, path: str, mut previous: Option<std.sys.Stat>)
+priv fn persist_changes(mut db: Database, path: str, mut previous: Option<std.sys.Stat>, base: [storage.Backing] = [])
     needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
     if !db.dirty || !db.savepoints.is_empty() { return }
-    let bytes = db.to_image()?
+    let bytes = if base.is_empty() { db.to_image()? } else { export_catalog(db.catalog, base)? }
     if bytes.len() > MAX_FILE_BYTES { fail error("database exceeds the 1 GiB file limit") }
     if inspect_file(path)? != previous { fail error("database changed before commit") }
     restore_roots(mut db.catalog, bytes)?
@@ -76,6 +76,18 @@ priv fn run_file(path: str, sql: str, flags: Options, mut output: Vec<u8>)
         let bytes = read_offline(path, previous)?
         let statements: Vec<Prepared> = read_batch(sql) ?? []
         if !statements.is_empty() { return read_snapshot(bytes.view_of(), statements, flags, mut output)? }
+        if !flags.readonly {
+            // Failed preflight must preserve the effects of any valid earlier autocommit statements.
+            let edits = prepare_edits(bytes.view_of(), sql) ?? .None
+            if edits is .Some(batch) {
+                for prepared in move batch.statements {
+                    let rows = execute_once(mut batch.db, move prepared)?
+                    persist_changes(mut batch.db, path, mut previous, batch.base)?
+                    append_rows(mut output, rows, flags)
+                }
+                return
+            }
+        }
         db = Database.from_image(bytes.view_of())?
     } else if flags.readonly {
         fail error("cannot open missing database in readonly mode")

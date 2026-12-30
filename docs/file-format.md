@@ -39,7 +39,17 @@ A batch of eligible SELECT statements can use the [range reader](../engine/seek.
 - For [secondary indexes](../storage/index_seek.blood), the reader compares the first key field against the requested intervals. It collects matching keys from leaves and interior pages, fetches the referenced table rows in rowid order and checks that each index entry agrees with its row.
 - For joins with bounds on the first source, it loads later sources completely. Queries requiring different access paths on the same table can also load that table completely.
 
-The reduced catalog is private to the read-only batch. The ordinary evaluator applies all remaining predicates, projections, grouping and ordering. A query with no usable bound or an unsupported query shape causes a full load. Compound statements, subqueries, writes and explicit integrity checks also use a full load. A selective read skips the freelist and can succeed even if an unrelated page is damaged.
+The reduced catalog is private to the read-only batch. The ordinary evaluator applies all remaining predicates, projections, grouping and ordering. A query with no usable bound or an unsupported query shape causes a full load. Compound statements, subqueries and explicit integrity checks also use a full load. A selective read skips the freelist and can succeed even if an unrelated page is damaged.
+
+For secondary indexes over a narrow range of integer keys, the [decoder](../storage/entries.blood) stores ordered rowids together for each key. Full and selective reads both check ordering, rowids and agreement with the underlying table. A mixed or sparse index uses ordinary records.
+
+## Bounded file edits
+
+For a batch of writes, the [planner](../engine/overlay.blood) can determine every rowid the statements might touch before execution. Eligible operations include updates, deletes and reads bounded by integer primary key literals, inserts with explicit integer keys, and transaction controls. The planner combines the intervals across the entire batch. The engine executes against complete rows in that union and keeps the remaining cells in the immutable input bytes.
+
+The [storage reader](../storage/overlay.blood) still walks every page, validates every record including UTF-8 and rowid aliases, and checks every index entry against its row. The optimization supports plain rowid tables with at most one nonunique integer index and small inline records. More complex constraints, implicit rowid allocation, changing a primary key, large working sets, overflow records and unsupported SQL use the ordinary loader. A later syntax error still allows earlier valid statements to commit.
+
+At each commit, the writer merges the current rows with the saved cells in rowid order and combines their index entries. Rollbacks use the same transaction journal as other operations. No file pages are modified in place.
 
 ## How saving works
 
@@ -49,7 +59,7 @@ New files use 4,096-byte pages, UTF-8 and schema format 4. Existing files retain
 
 Each file replacement increments the 32-bit change counter and writes the same value to the version-valid-for field. Successful schema changes increment the schema cookie. Rolling back restores its earlier value. Ordinary data changes leave the cookie alone.
 
-Saving repacks the entire file and removes free pages. Physical page numbers, schema rowids and free space can change. The full decoded catalog and the new image must fit in memory. Batch writes inside an explicit transaction to avoid rebuilding the file after each statement.
+Saving repacks the entire file and removes free pages. Physical page numbers, schema rowids and free space can change. The input, working catalog and new image must fit in memory. Batch writes inside an explicit transaction to avoid rebuilding the file after each statement.
 
 ## Checking interoperability
 
@@ -57,7 +67,7 @@ After building the CLI, run the following from the repository root.
 
 ```sh
 .local/toolchain/blood --frozen test storage
-.local/toolchain/blood --frozen test engine/image_tests.blood engine/seek_tests.blood
+.local/toolchain/blood --frozen test engine/image_tests.blood engine/seek_tests.blood engine/overlay_tests.blood
 python3 tests/storage_interop.py
 ```
 

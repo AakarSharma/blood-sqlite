@@ -1,0 +1,114 @@
+namespace bloodsql
+
+// Only literal rowids can be planned before any SQL runs. Changes to counters,
+// parameters, schema, or the data itself cannot change this batch's key ranges.
+priv fn plan_edit_range(p: Program, filter: u64, mut plans: Vec<storage.EditPlan>) -> bool {
+    let scan = plan_scan(p, 0, filter, NONE, false)
+    if scan.index != NONE || scan.bounds.is_empty() { return false }
+    let range = storage.RowRange {}
+    for bound in scan.bounds {
+        let .Expr(id) = bound.rhs else { return false }
+        let .Literal(.Int(key)) = p.exprs[id] else { return false }
+        restrict_range(mut range, bound.kind, key)
+    }
+    if range.first <= range.last { plans[p.sources[0]].ranges.push(range) }
+    true
+}
+
+priv fn plan_insert_ids(
+    t: Relation, insert: Insert, exprs: [Expr], mut plan: storage.EditPlan,
+) -> bool fails { SqlError } {
+    if insert.query.is_some() || !insert.returning.items.is_empty() || !insert.upserts.is_empty() { return false }
+    let target = t.rowid_column
+    if !insert.columns.is_empty() {
+        let names = insert_targets(t, insert.columns)?
+        target = names.find_index({ col => col == .Some(t.rowid_column) }) ?? NONE
+    }
+    if target == NONE || (insert.rows.is_empty() && insert.literals.is_empty()) { return false }
+    for row in insert.literals {
+        if target >= row.len() { return false }
+        let .Int(key) = row[target] else { return false }
+        plan.ranges.push(storage.RowRange { first: key, last: key })
+    }
+    for row in insert.rows {
+        if target >= row.len() { return false }
+        let .Literal(.Int(key)) = exprs[row[target]] else { return false }
+        plan.ranges.push(storage.RowRange { first: key, last: key })
+    }
+    true
+}
+
+priv fn plan_edit(tables: [Relation], stmt: Statement, mut plans: Vec<storage.EditPlan>) -> bool fails { SqlError } {
+    if stmt.explain || stmt.params != 0 { return false }
+    match stmt.kind {
+        .Select(q) => {
+            if !simple_read(stmt) || q.sources.len() != 1 || q.sources[0].on != NONE { return false }
+            let p = bind_program(tables, stmt.exprs, [], Counters {}, q.sources, q.items, true, q.windows)?
+            plan_edit_range(p, q.filter, mut plans)
+        },
+        .Update(u) => {
+            if !u.returning.items.is_empty() { return false }
+            let p = write_program(tables, stmt.exprs, [], Counters {}, u.table)?
+            let t = tables[p.sources[0]]
+            for name in u.columns {
+                if column_number(t, name)? == t.rowid_column { return false }
+            }
+            plan_edit_range(p, u.filter, mut plans)
+        },
+        .Delete(d) => {
+            if !d.returning.items.is_empty() { return false }
+            let p = write_program(tables, stmt.exprs, [], Counters {}, d.table)?
+            plan_edit_range(p, d.filter, mut plans)
+        },
+        .Insert(insert) => {
+            let i = table_number(tables, insert.table)?
+            plan_insert_ids(tables[i], insert, stmt.exprs, mut plans[i])?
+        },
+        .Transaction(_, _) => true,
+        _ => false,
+    }
+}
+
+priv struct EditBatch {
+    priv statements: Vec<Prepared>,
+    priv db: Database,
+    priv base: Vec<storage.Backing>,
+}
+
+priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes } fails { SqlError } {
+    if bytes.is_empty() || sql.len() > bytes.len() { return .None }
+    let snapshot = storage.Snapshot.open(bytes)?
+    let catalog = restore_catalog(snapshot.schema()?)?
+    if catalog.has_sequence || !catalog.views.is_empty() || catalog.format.analyzed { return .None }
+    let plans: Vec<storage.EditPlan> = []
+    for t in catalog.tables {
+        if t.strict || !t.checks.is_empty() || !t.foreign_keys.is_empty() || t.fields.any({ f => f.not_null }) ||
+            t.indexes.len() > 1 || t.fields.len() > 126 { return .None }
+        let plan = storage.EditPlan { root: t.rootpage, fields: t.fields.len(), alias: t.rowid_column }
+        if !t.indexes.is_empty() {
+            let idx = t.indexes[0]
+            if idx.unique || idx.columns.len() != 1 { return .None }
+            plan.index = idx.rootpage
+            plan.column = idx.columns[0]
+            if plan.column == plan.alias || t.fields[plan.column].affinity == .Real { return .None }
+        }
+        plans.push(move plan)
+    }
+    let statements: Vec<Prepared> = []
+    let offset: u64 = 0
+    let changes = false
+    while prepare_next(sql, mut offset)? is .Some(prepared) {
+        let stmt = prepared.statement
+        if !plan_edit(catalog.tables, stmt, mut plans)? { return .None }
+        if stmt.kind is .Update(_) | .Insert(_) | .Delete(_) { changes = true }
+        statements.push(move prepared)
+    }
+    if !changes { return .None }
+    for plan in mut plans {
+        if plan.ranges.len() > storage.MAX_EDIT_ROWS { return .None }
+        coalesce_ranges(mut plan.ranges)
+    }
+    let .Some(loaded) = storage.decode_overlay(bytes, move plans)? else { return .None }
+    let db = Database { catalog: restore_catalog(move loaded.image)? }
+    .Some(EditBatch { statements: move statements, db: move db, base: move loaded.base })
+}

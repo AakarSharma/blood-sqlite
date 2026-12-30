@@ -1,0 +1,58 @@
+namespace bloodsql
+
+priv fn compare_edits(bytes: [u8], sql: str) fails { SqlError } {
+    let .Some(batch) = prepare_edits(bytes, sql)? else { fail error("expected a bounded file edit") }
+    assert batch.db.catalog.tables[0].rows.len() < 64
+    let full = Database.from_image(bytes)?
+    for stmt in batch.statements {
+        let expected = full.execute(stmt, [])?
+        let result = batch.db.execute(stmt, [])?
+        assert result.data == expected.data
+        assert batch.db.dirty == full.dirty
+        assert batch.db.savepoints.len() == full.savepoints.len()
+        if full.dirty && full.savepoints.is_empty() {
+            let expected_file = full.to_image()?
+            let actual_file = export_catalog(batch.db.catalog, batch.base)?
+            assert expected_file == actual_file
+            restore_roots(mut full.catalog, expected_file)?
+            restore_roots(mut batch.db.catalog, actual_file)?
+            full.dirty = false
+            batch.db.dirty = false
+        }
+    }
+}
+
+test "bounded edits retain untouched cells and merge identical indexes across commits" {
+    let bytes = dense_index_fixture(false)?
+    compare_edits(bytes, "BEGIN; UPDATE t SET x=x+2 WHERE id BETWEEN 3 AND 27;
+        DELETE FROM t WHERE id=111; INSERT INTO t VALUES (990,5),(991,0); COMMIT;
+        BEGIN; DELETE FROM t WHERE id>=590; SELECT count(*) FROM t WHERE id>=590; ROLLBACK;
+        SELECT id,x FROM t WHERE id>=590 ORDER BY id; UPDATE t SET x='mixed' WHERE id=0;
+        INSERT OR IGNORE INTO t VALUES (0,1); INSERT OR REPLACE INTO t(id,x) VALUES (3,NULL);")?
+    compare_edits(bytes, "SAVEPOINT a; UPDATE t SET x=7 WHERE id=0;
+        SAVEPOINT b; DELETE FROM t WHERE id<12 AND id>=0; ROLLBACK TO b; RELEASE b; RELEASE a;
+        DELETE FROM t WHERE id>=590; INSERT INTO t(x,id) VALUES (1,600);")?
+    compare_edits(bytes, "DELETE FROM t WHERE id=0; INSERT INTO t VALUES(0,88);
+        UPDATE t SET x=12 WHERE id=0; SELECT x FROM t WHERE id=0;")?
+}
+
+test "the overlay declines dynamic row sets and operations needing access to all rows" {
+    let bytes = dense_index_fixture(false)?
+    let scripts: Vec<str> = [
+        "UPDATE t SET x=0", "DELETE FROM t WHERE x=1", "UPDATE t SET rowid=3 WHERE id=1",
+        "DELETE FROM t WHERE id=last_insert_rowid()", "INSERT INTO t(x) VALUES (3)",
+        "INSERT INTO t VALUES (NULL,3)", "INSERT INTO t SELECT id+1,x FROM t",
+        "UPDATE t SET x=3 WHERE id=0; SELECT COUNT(*) FROM t",
+        "DELETE FROM t WHERE id=0; ALTER TABLE t ADD COLUMN y",
+        "PRAGMA foreign_keys=ON; INSERT INTO t VALUES (600,3)",
+        "INSERT INTO t VALUES (600,3) ON CONFLICT DO NOTHING",
+    ]
+    for sql in scripts { assert prepare_edits(bytes, sql)?.is_none() }
+}
+
+test "a bad index outside every planned interval still rejects the write" {
+    let bytes = dense_index_fixture(true)?
+    let sql = "UPDATE t SET x=42 WHERE id=33"
+    assert prepare_edits(bytes, sql)?.is_none()
+    assert (try Database.from_image(bytes)).is_err()
+}

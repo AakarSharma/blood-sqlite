@@ -1,0 +1,143 @@
+namespace bloodsql.storage
+
+pub struct EditPlan {
+    pub root: u64,
+    pub fields: u64,
+    pub alias: u64,
+    pub index: u64 = 0,
+    pub column: u64 = std.u64.MAX,
+    pub ranges: Vec<RowRange> = [],
+}
+
+@derive(Copy)
+priv struct SavedCell {
+    priv rowid: i64,
+    priv key: i64,
+    priv at: u32,
+    priv length: u16,
+}
+
+pub struct Backing {
+    priv source: [u8],
+    priv usable: u64,
+    priv root: u64,
+    priv cells: Vec<SavedCell>,
+    pub postings: Postings = Postings {},
+}
+
+pub struct Overlay {
+    pub image: Image,
+    pub base: Vec<Backing> = [],
+}
+
+priv struct Gather {
+    priv plan: Option<EditPlan> = .None,
+    priv interval: u64 = 0,
+    priv cells: Vec<SavedCell> = [],
+    priv supported: bool = true,
+}
+
+pub const MAX_EDIT_ROWS: u64 = 4096
+
+// Return None for any shape the fast validator cannot prove safe. The complete
+// record reader is then responsible for rejecting malformed rows.
+priv fn stored_key(plan: EditPlan, payload: [u8]) -> Option<i64> {
+    if plan.fields >= payload.len() || payload[0].to_u64() != plan.fields + 1 {
+        return .None
+    }
+    let pos = plan.fields + 1
+    let key: i64 = 0
+    for i in 0..plan.fields {
+        let tag = payload[i + 1].to_u64()
+        if tag == 10 || tag == 11 || tag >= 128 || (i == plan.alias && tag != 0) { return .None }
+        let next = pos + field_size(tag)
+        if next > payload.len() { return .None }
+        if i == plan.column {
+            if !integer_tag(tag) { return .None }
+            key = read_integer(tag, payload[pos..next])
+        }
+        if tag >= 13 && tag % 2 == 1 {
+            std.bytes.validate_utf8(payload[pos..next]) catch { std.Malformed { .. } => return .None }
+        }
+        pos = next
+    }
+    if pos != payload.len() { return .None }
+    .Some(key)
+}
+
+priv fn gather_cell(
+    mut g: Gather, mut cell: std.bytes.Reader, size: u64, rowid: i64, at: u64, usable: u64,
+) -> bool {
+    let .Some(plan) = g.plan else { return false }
+    if size > usable - 35 { return false }
+    let probe = cell
+    let .Some(payload) = probe.take(size) else { return false }
+    let .Some(key) = stored_key(plan, payload) else { return false }
+    while g.interval < plan.ranges.len() && rowid > plan.ranges[g.interval].last { g.interval += 1 }
+    let keep = g.interval == plan.ranges.len() || rowid < plan.ranges[g.interval].first
+    let length = if keep { (cell.pos() + size).to_u16() } else { 0 }
+    g.cells.push(SavedCell { rowid, key, at: at.to_u32(), length })
+    if keep { let _ = cell.skip(size) }
+    true
+}
+
+priv fn find_cell(cells: [SavedCell], rowid: i64) -> u64 {
+    if cells.is_empty() { return 0 }
+    let offset = rowid.to_u64().wrapping_sub(cells[0].rowid.to_u64())
+    if offset < cells.len() && cells[offset].rowid == rowid { return offset }
+    let lo: u64 = 0
+    let hi = cells.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if cells[mid].rowid < rowid { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// Verify the entire sorted index against every row before splitting either stream.
+priv fn split_index(mut index: Index, mut base: Backing) -> bool {
+    if !index.records.is_empty() { return false }
+    let first = index.postings.first
+    base.postings.first = first
+    let total: u64 = 0
+    for list in mut index.postings.lists {
+        let key = first + base.postings.lists.len().to_i64()
+        let ids: Vec<i64> = []
+        let kept: u64 = 0
+        for j in 0..list.len() {
+            let id = list[j]
+            if j > 0 && id <= list[j - 1] { return false }
+            let at = find_cell(base.cells, id)
+            if at == base.cells.len() || base.cells[at].rowid != id || base.cells[at].key != key { return false }
+            if base.cells[at].length == 0 {
+                ids.push(id)
+            } else {
+                list[kept] = id
+                kept += 1
+            }
+        }
+        total += list.len()
+        list.truncate(kept)
+        base.postings.lists.push(std.mem.replace(mut list, move ids))
+    }
+    total == base.cells.len()
+}
+
+/// Gather complete rows in fixed rowid intervals and immutable cells for the rest.
+/// None means the caller must use ordinary full-image loading before executing SQL.
+pub fn decode_overlay(data: [u8], move plans: Vec<EditPlan>) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
+    if data.len() > std.u32.MAX.to_u64() || plans.is_empty() {
+        return .None
+    }
+    for plan in plans {
+        if plan.fields == 0 || plan.fields > 126 ||
+            (plan.alias != std.u64.MAX && plan.alias >= plan.fields) ||
+            (plan.index != 0 && (plan.column >= plan.fields || plan.column == plan.alias)) { return .None }
+        for i in 0..plan.ranges.len() {
+            let r = plan.ranges[i]
+            if r.first > r.last || (i != 0 && r.first <= plan.ranges[i - 1].last) { return .None }
+        }
+    }
+    plans.reverse()
+    read_image(data, true, move plans)?
+}

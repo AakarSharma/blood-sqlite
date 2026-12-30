@@ -131,26 +131,43 @@ priv fn table_level(
     parents
 }
 
-priv fn write_table(mut file: Pages, rows: [Row], schema: bool, alias: u64 = std.u64.MAX) -> u64 fails { bloodsql.SqlError } {
+priv fn write_table(
+    mut file: Pages, rows: [Row], schema: bool, alias: u64 = std.u64.MAX,
+    saved: [SavedCell] = [], source: [u8] = [],
+) -> u64 fails { bloodsql.SqlError } {
     let root_leaf = schema && schema_fits(rows, file.usable)?
     let first = if root_leaf { 1 } else { allocate(mut file)? }
     let page = begin_page(mut file, first, TABLE_LEAF)
     let cell = std.bytes.Bytes.new()
     let children: Vec<Child> = []
     let previous: i64 = 0
-    for row in rows {
-        if page.count > 0 && row.rowid <= previous {
+    let live: u64 = 0
+    let kept: u64 = 0
+    while live < rows.len() || kept < saved.len() {
+        let reuse = kept < saved.len() && (live == rows.len() || saved[kept].rowid < rows[live].rowid)
+        let key = if reuse { saved[kept].rowid } else { rows[live].rowid }
+        if page.count > 0 && key <= previous {
             fail bloodsql.error("SQLite rowids must be strictly increasing")
         }
-        pack_cell(mut cell, mut file, row.values, measure(row.values, alias)?, .Some(row.rowid), 0, alias)?
-        if cell.len() + 2 > available(page) {
+        let encoded = if reuse {
+            let record = saved[kept]
+            let start = record.at.to_u64()
+            kept += 1
+            source[start..start + record.length.to_u64()]
+        } else {
+            let row = rows[live]
+            pack_cell(mut cell, mut file, row.values, measure(row.values, alias)?, .Some(key), 0, alias)?
+            live += 1
+            cell.view_of()
+        }
+        if encoded.len() + 2 > available(page) {
             finish_page(mut file, page, 0)
             children.push(Child { page: page.number, maximum: previous })
             let next = allocate(mut file)?
             page = begin_page(mut file, next, TABLE_LEAF)
         }
-        append_cell(mut file, mut page, cell)
-        previous = row.rowid
+        append_cell(mut file, mut page, encoded)
+        previous = key
     }
     finish_page(mut file, page, 0)
     if children.is_empty() && (!schema || root_leaf) { return first }
@@ -321,11 +338,14 @@ pub fn Writer.new(format: Format = Format {}) -> Writer fails { bloodsql.SqlErro
     Writer { file, format }
 }
 
-pub fn Writer.table(mut w: Writer, move table: TableView) fails { bloodsql.SqlError } {
+pub fn Writer.table(mut w: Writer, move table: TableView, base: Option<view Backing> = .None) fails { bloodsql.SqlError } {
     if table.sql.is_empty() { fail bloodsql.error("Missing SQLite table definition") }
     let start = w.file.bytes.len()
     errdefer { w.file.bytes.truncate(start) }
-    let root = write_table(mut w.file, table.rows, false, table.alias)?
+    let root = if base is .Some(b) {
+        if b.usable != w.file.usable { fail bloodsql.error("Saved SQLite cells require the original page geometry") }
+        write_table(mut w.file, table.rows, false, table.alias, b.cells, b.source)?
+    } else { write_table(mut w.file, table.rows, false, table.alias)? }
     w.schema.push(schema_entry(Schema {
         kind: "table", name: table.name.to_owned(), table: table.name.to_owned(), sql: move table.sql, root,
     }, w.schema.len() + 1))
