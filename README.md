@@ -58,7 +58,7 @@ This is a partial reimplementation. It lacks triggers, foreign key enforcement, 
 
 ## Test and benchmark locally
 
-Install Python 3.8+, the SQLite CLI (3.37+ for STRICT tables), a C compiler and SQLite development headers. Python uses only the standard library.
+Install Python 3.8+, the SQLite CLI (3.45+ for the full test suite), a C compiler and SQLite development headers. Python uses only the standard library.
 
 ```sh
 make test

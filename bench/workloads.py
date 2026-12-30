@@ -319,7 +319,7 @@ def fixture_write_cases(rows: int) -> Iterator[Case]:
         sql(
             [
                 "BEGIN;",
-                f"UPDATE events SET score = 20_011 WHERE id <= {rollback_rows};",
+                f"UPDATE events SET score = 20011 WHERE id <= {rollback_rows};",
                 f"DELETE FROM events WHERE id >= {rows - rollback_rows + 1};",
                 updated_probe,
                 deleted_probe,

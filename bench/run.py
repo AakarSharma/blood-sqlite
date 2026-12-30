@@ -731,12 +731,14 @@ def markdown(report: dict) -> str:
     reference_column = "SQLite reference" if self_test else "SQLite"
     candidate_column = "SQLite control" if self_test else "Blood SQLite"
     environment = report["environment"]
+    warmup_unit = "pair" if config["warmup_pairs"] == 1 else "pairs"
+    measured_unit = "pair" if config["measurement_pairs"] == 1 else "pairs"
     lines = [
         f"# {title}",
         "",
         f"Measured on {environment['os']} {environment['architecture']}. "
         f"Each cell shows median milliseconds ± median absolute deviation over {config['measurement_pairs']} "
-        f"measured pairs after {config['warmup_pairs']} warm-up pairs.",
+        f"measured {measured_unit} after {config['warmup_pairs']} warm-up {warmup_unit}.",
         "",
         "The ratio divides the reference median by the candidate median. A ratio above 1 favors the candidate.",
     ]
