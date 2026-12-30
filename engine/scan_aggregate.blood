@@ -1,0 +1,130 @@
+namespace bloodsql
+
+@derive(Copy)
+priv enum Reduction { Count, Sum, Min, Max }
+
+@derive(Copy)
+priv enum ReductionInput { Star, Column(u64), Length(u64, bool), Expr(u64) }
+
+@derive(Copy)
+priv struct Measure {
+    priv reduction: Reduction,
+    priv input: ReductionInput,
+    priv filter: u64,
+}
+
+priv fn reduction_input(p: Program, call: SqlCall) -> ReductionInput {
+    if call.args.is_empty() || p.exprs[call.args[0]] is .Star(_) { return .Star }
+    let id = call.args[0]
+    if p.slots[id].source == 0 { return .Column(p.slots[id].column) }
+    if p.exprs[id] is .Call(fncall) && (fncall.name == "length" || fncall.name == "octet_length") {
+        let slot = p.slots[fncall.args[0]]
+        if slot.source == 0 && slot.column != NONE { return .Length(slot.column, fncall.name == "octet_length") }
+    }
+    .Expr(id)
+}
+
+priv fn scan_measure(p: Program, id: u64) -> Option<Measure> {
+    let .Call(call) = p.exprs[id] else { return .None }
+    if call.distinct { return .None }
+    let reduction = match call.name {
+        "count" => Reduction.Count,
+        "sum" | "total" | "avg" => Reduction.Sum,
+        "min" => Reduction.Min,
+        "max" => Reduction.Max,
+        _ => return .None,
+    }
+    .Some(Measure { reduction, input: reduction_input(p, call), filter: call.filter })
+}
+
+@inline
+priv fn reduce_value(mut a: Accumulator, op: Reduction, value: Value) -> bool {
+    if value is .Null { return false }
+    a.count += 1
+    match op {
+        .Count => {},
+        .Sum => sum_step(mut a, value),
+        .Min | .Max => {
+            let cmp = compare(value, a.extreme)
+            if a.extreme is .Null || (op is .Min && cmp == .Less) || (op is .Max && cmp == .Greater) {
+                a.extreme = value.clone()
+                return true
+            }
+        },
+    }
+    false
+}
+
+priv fn accumulate_row(p: Program, frame: Frame, row: storage.Row, measures: [Measure], mut group: Group) fails { SqlError } {
+    for i in 0..measures.len() {
+        let op = measures[i]
+        if op.filter != NONE {
+            let slot = p.slots[op.filter]
+            if slot.source == 0 && slot.column != NONE {
+                if !truth(row.values[slot.column]) { continue }
+            } else if !passes(p, frame, op.filter)? { continue }
+        }
+        let changed = match op.input {
+            .Star => {
+                group.values[i].count += 1
+                false
+            },
+            .Column(col) if col == NONE => reduce_value(mut group.values[i], op.reduction, .Int(row.rowid)),
+            .Column(col) => reduce_value(mut group.values[i], op.reduction, row.values[col]),
+            .Length(col, bytes) => {
+                let v = row.values[col]
+                if v is .Null { continue }
+                reduce_value(mut group.values[i], op.reduction, sql_length(v, bytes))
+            },
+            .Expr(id) => reduce_value(mut group.values[i], op.reduction, evaluate(p, frame, id)?),
+        }
+        if changed { group.first[0] = frame.positions[0] }
+    }
+}
+
+priv fn single_group(p: Program, frame: Frame, id: u64, mut lookup: Map<Value, u64>,
+                     mut groups: Vec<Group>) -> u64 fails { SqlError } {
+    if id == NONE {
+        if groups.is_empty() { groups.push(new_group(p, [], frame.positions)) }
+        return 0
+    }
+    let key = normalize_number(evaluate(p, frame, id)?)
+    if lookup.lookup(key) is .Some(i) { return i }
+    let i = groups.len()
+    lookup.insert(key.clone(), i)
+    groups.push(new_group(p, [move key], frame.positions))
+    i
+}
+
+priv fn scan_aggregate(p: Program, q: Select, plan: Plan, mut groups: Groups) -> bool fails { SqlError } {
+    if plan.scans.len() != 1 || q.sources[0].on != NONE || plan.groups.len() > 1 { return false }
+    let predicate = ScanFilter {}
+    if !compile_filter(p, q.filter, mut predicate) { return false }
+    let measures = Vec.with_capacity<Measure>(p.aggregates.len())
+    for id in p.aggregates {
+        let .Some(measure) = scan_measure(p, id) else { return false }
+        measures.push(measure)
+    }
+    let t = p.tables[p.sources[0]]
+    let scan = plan.scans[0]
+    let span = scan_span(p, Frame { positions: [], totals: [] }, scan)?
+    if plan.groups.is_empty() && scan.index == NONE && reduce_column(p, t, span, predicate, measures, mut groups) {
+        return true
+    }
+    let positions: Vec<u64> = [NONE]
+    let grouping = if plan.groups.is_empty() { NONE } else { plan.groups[0] }
+    let lookup = Map.new<Value, u64>()
+    for i in span.start..span.end {
+        let pos = scan_position(t, scan.index, i, span.rowids)?
+        let row = t.rows[pos]
+        positions[0] = pos
+        let frame = Frame { positions, totals: [] }
+        if q.filter != NONE {
+            let accepted = scan_accepts(predicate, row) ?? passes(p, frame, q.filter)?
+            if !accepted { continue }
+        }
+        let group = single_group(p, frame, grouping, mut lookup, mut groups.items)?
+        accumulate_row(p, frame, row, measures, mut groups.items[group])?
+    }
+    true
+}

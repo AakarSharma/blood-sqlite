@@ -1,0 +1,114 @@
+namespace bloodsql
+
+@derive(Copy) priv struct IntegerRange {
+    priv column: u64,
+    priv bounds: storage.RowRange = storage.RowRange {},
+}
+
+priv struct PrefixTest {
+    priv column: u64,
+    priv prefix: str,
+    priv insensitive: bool,
+}
+
+priv struct ScanFilter {
+    priv ranges: Vec<IntegerRange> = [],
+    priv prefixes: Vec<PrefixTest> = [],
+}
+
+priv fn filter_constant(p: Program, id: u64) -> Option<view Value> {
+    match p.exprs[id] {
+        .Literal(v) => .Some(v),
+        .Param(i) if i < p.params.len() => .Some(p.params[i]),
+        _ => .None,
+    }
+}
+
+priv fn integer_range(p: Program, id: u64, rhs: u64, kind: BoundKind, mut predicate: ScanFilter) -> bool {
+    let slot = p.slots[id]
+    if slot.source != 0 || slot.affinity == .Text { return false }
+    let .Some(.Int(value)) = filter_constant(p, rhs) else { return false }
+    for item in mut predicate.ranges {
+        if item.column == slot.column {
+            restrict_range(mut item.bounds, kind, value)
+            return true
+        }
+    }
+    let range = IntegerRange { column: slot.column }
+    restrict_range(mut range.bounds, kind, value)
+    predicate.ranges.push(move range)
+    true
+}
+
+priv fn prefix_filter(p: Program, op: str, lhs: u64, rhs: u64, mut predicate: ScanFilter) -> bool {
+    let .Some(.Text(pattern)) = filter_constant(p, rhs) else { return false }
+    if pattern.contains("\0") { return false }
+    if op == "=" {
+        let .Call(call) = p.exprs[lhs] else { return false }
+        if (call.name != "substr" && call.name != "substring") || call.args.len() != 3 { return false }
+        let .Some(.Int(1)) = filter_constant(p, call.args[1]) else { return false }
+        let .Some(.Int(length)) = filter_constant(p, call.args[2]) else { return false }
+        let slot = p.slots[call.args[0]]
+        if slot.source != 0 || length <= 0 || length.to_u64() != std.text.char_count(pattern) { return false }
+        predicate.prefixes.push(PrefixTest { column: slot.column, prefix: pattern.clone(), insensitive: false })
+        return true
+    }
+    if p.slots[lhs].source != 0 || pattern.len() > 50000 { return false }
+    let like = op == "like"
+    let star = if like { "%" } else { "*" }
+    if !pattern.ends_with(star) { return false }
+    let prefix = pattern[0..pattern.len() - 1]
+    if prefix.contains(star) || (like && prefix.contains("_")) ||
+        (!like && (prefix.contains("?") || prefix.contains("["))) { return false }
+    predicate.prefixes.push(PrefixTest { column: p.slots[lhs].column, prefix: prefix.clone(), insensitive: like })
+    true
+}
+
+priv fn compile_filter(p: Program, id: u64, mut predicate: ScanFilter) -> bool {
+    if id == NONE { return true }
+    if p.exprs[id] is .Between(a, b, c) {
+        return integer_range(p, a, b, .Lower(true), mut predicate) && integer_range(p, a, c, .Upper(true), mut predicate)
+    }
+    let .Binary(op, a, b) = p.exprs[id] else { return false }
+    match op {
+        "and" => compile_filter(p, a, mut predicate) && compile_filter(p, b, mut predicate),
+        "like" | "glob" => prefix_filter(p, op, a, b, mut predicate),
+        "=" | "is" => integer_range(p, a, b, .Equal, mut predicate) || integer_range(p, b, a, .Equal, mut predicate) ||
+            (op == "=" && (prefix_filter(p, op, a, b, mut predicate) || prefix_filter(p, op, b, a, mut predicate))),
+        "<" | "<=" => integer_range(p, a, b, .Upper(op == "<="), mut predicate) ||
+            integer_range(p, b, a, .Lower(op == "<="), mut predicate),
+        ">" | ">=" => integer_range(p, a, b, .Lower(op == ">="), mut predicate) ||
+            integer_range(p, b, a, .Upper(op == ">="), mut predicate),
+        _ => false,
+    }
+}
+
+priv fn has_prefix(text: str, predicate: PrefixTest) -> bool {
+    if !predicate.insensitive { return text.starts_with(predicate.prefix) }
+    if text.len() < predicate.prefix.len() { return false }
+    let bytes: [u8] = text
+    let prefix: [u8] = predicate.prefix
+    for i in 0..prefix.len() {
+        if std.text.ascii_lower(bytes[i]) != std.text.ascii_lower(prefix[i]) { return false }
+    }
+    true
+}
+
+// SQLite permits mixed storage classes even in columns with declared types.
+// A value outside the compiled domain still follows normal affinity rules.
+priv fn scan_accepts(predicate: ScanFilter, row: storage.Row) -> Option<bool> {
+    for range in predicate.ranges {
+        let value = row.rowid
+        if range.column != NONE {
+            let .Int(n) = row.values[range.column] else { return .None }
+            value = n
+        }
+        if value < range.bounds.first || value > range.bounds.last { return .Some(false) }
+    }
+    for prefix in predicate.prefixes {
+        if prefix.column == NONE { return .None }
+        let .Text(s) = row.values[prefix.column] else { return .None }
+        if !has_prefix(s, prefix) { return .Some(false) }
+    }
+    .Some(true)
+}

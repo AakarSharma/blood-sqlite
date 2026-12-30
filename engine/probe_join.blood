@@ -1,0 +1,62 @@
+namespace bloodsql
+
+priv fn join_probe_column(p: Program, q: Select) -> Option<u64> {
+    if p.sources.len() != 2 || !p.join_keys.is_empty() || q.sources[0].on != NONE { return .None }
+    let id = q.sources[1].on
+    if id == NONE { return .None }
+    let .Binary(op, a, b) = p.exprs[id] else { return .None }
+    if op != "=" && op != "is" { return .None }
+    let key = p.tables[p.sources[1]].rowid_column
+    if p.slots[a].source == 1 && p.slots[a].column == key && p.slots[b].source == 0 { return .Some(p.slots[b].column) }
+    if p.slots[b].source == 1 && p.slots[b].column == key && p.slots[a].source == 0 { return .Some(p.slots[a].column) }
+    .None
+}
+
+priv fn probe_join(p: Program, q: Select, plan: Plan) -> Option<Rows> fails { SqlError } {
+    if q.distinct || !plan.orders.is_empty() || !plan.projections.all({ col => col.source != NONE }) { return .None }
+    let .Some(column) = join_probe_column(p, q) else { return .None }
+    let predicate = ScanFilter {}
+    if !compile_filter(p, q.filter, mut predicate) { return .None }
+    let outer = p.tables[p.sources[0]]
+    let inner = p.tables[p.sources[1]]
+    let out = Rows { columns: plan.columns.clone(), affinities: projection_affinities(p, plan.projections) }
+    if plan.offset == plan.stop { return .Some(move out) }
+    let scan = plan.scans[0]
+    let span = scan_span(p, Frame { positions: [], totals: [] }, scan)?
+    let filtered = !bounds_cover(outer, scan, predicate)
+    let seen: u64 = 0
+    out.data.reserve(std.num.min(4096, std.num.min(plan.stop, span.end - span.start)))
+    for i in span.start..span.end {
+        let at = if plan.reverse { span.end - 1 - (i - span.start) } else { i }
+        let pos = scan_position(outer, scan.index, at, span.rowids)?
+        let row = outer.rows[pos]
+        if filtered {
+            let .Some(hit) = scan_accepts(predicate, row) else { return .None }
+            if !hit { continue }
+        }
+        let partner = NONE
+        if column == NONE {
+            partner = probe_row(inner, row.rowid)
+        } else if row.values[column] is .Int(key) {
+            partner = probe_row(inner, key)
+        } else if !(row.values[column] is .Null) { return .None }
+        if partner == NONE && !q.sources[1].left { continue }
+        if seen >= plan.offset {
+            let values = Vec.with_capacity<Value>(plan.projections.len())
+            for col in plan.projections {
+                if col.source == 0 { values.push(row_value(row, col.column)) }
+                else if partner == NONE { values.push(.Null) }
+                else { values.push(row_value(inner.rows[partner], col.column)) }
+            }
+            out.data.push(move values)
+        }
+        seen += 1
+        if seen == plan.stop { break }
+    }
+    .Some(move out)
+}
+
+priv fn probe_row(t: Relation, key: i64) -> u64 {
+    let at = locate(t.rows, key)
+    if at < t.rows.len() && t.rows[at].rowid == key { at } else { NONE }
+}

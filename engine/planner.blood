@@ -181,8 +181,12 @@ priv fn scan_span(p: Program, frame: Frame, scan: Scan) -> ScanRange fails { Sql
         if k is .Null && bound.rhs is .Joined(_, _) { return ScanRange { start: 0, end: 0 } }
         match bound.kind {
             .Equal => {
-                lo = std.num.max(lo, seek(t, scan.index, k, false))
-                hi = std.num.min(hi, seek(t, scan.index, k, true))
+                let start = seek(t, scan.index, k, false)
+                let end = if scan.index == NONE && k is .Int(key) {
+                    if start < t.rows.len() && t.rows[start].rowid == key { start + 1 } else { start }
+                } else { seek(t, scan.index, k, true) }
+                lo = std.num.max(lo, start)
+                hi = std.num.min(hi, end)
             },
             .Lower(inclusive) => lo = std.num.max(lo, seek(t, scan.index, k, !inclusive)),
             .Upper(inclusive) => hi = std.num.min(hi, seek(t, scan.index, k, inclusive)),

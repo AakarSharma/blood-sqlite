@@ -105,7 +105,7 @@ priv fn limit_integer(p: Program, id: u64) -> i64 fails { SqlError } {
 }
 
 priv fn ordered_scan(p: Program, plan: Plan) -> bool {
-    if !p.windows.is_empty() || plan.grouped || plan.scans.len() != 1 || plan.orders.len() != 1 { return false }
+    if !p.windows.is_empty() || plan.grouped || plan.scans.is_empty() || plan.orders.len() != 1 { return false }
     let sort = plan.orders[0]
     let scan = plan.scans[0]
     let t = p.tables[p.sources[0]]
@@ -198,7 +198,7 @@ priv fn emit_row(p: Program, q: Select, plan: Plan, frame: Frame, mut state: Pip
         !beats_cutoff(p, frame, plan, state.rows[plan.stop - 1]) { return }
     let data: Vec<Value> = Vec.with_capacity(plan.projections.len())
     for col in plan.projections {
-        if col.expr == NONE {
+        if col.source != NONE {
             data.push(read_column(p, frame, col.source, col.column))
         } else {
             data.push(evaluate(p, frame, col.expr)?)
@@ -254,7 +254,7 @@ priv fn walk(p: Program, q: Select, plan: Plan, n: u64, mut positions: Vec<u64>,
     let span = scan_span(p, Frame { positions, totals: [] }, scan)?
     let matched = false
     for at in span.start..span.end {
-        let pos = if plan.reverse { span.end - 1 - (at - span.start) } else { at }
+        let pos = if n == 0 && plan.reverse { span.end - 1 - (at - span.start) } else { at }
         positions[n] = scan_position(t, scan.index, pos, span.rowids)?
         if !scan.join_keys.is_empty() && !matches_join(p, positions, scan.join_keys) { continue }
         if !passes(p, Frame { positions, totals: [] }, q.sources[n].on)? { continue }
@@ -305,13 +305,20 @@ priv enum QueryMode { Run, Describe, Explain }
 
 priv fn simple_select(tables: [Relation], exprs: [Expr], params: [Value], counters: Counters, q: Select, mode: QueryMode) -> Rows fails { SqlError } {
     let p = bind_program(tables, exprs, params, counters, q.sources, q.items, true, q.windows)?
+    if mode == .Run && point_projection(p, q)? is .Some(rows) { return move rows }
     let plan = make_plan(p, q, mode == .Describe)?
     if mode == .Explain { return explain_plan(p, plan) }
     if mode == .Describe { return describe_projection(p, plan) }
+    if !plan.grouped && p.windows.is_empty() {
+        if plan.scans.len() == 2 && probe_join(p, q, plan)? is .Some(rows) { return move rows }
+        if scan_columns(p, q, plan)? is .Some(rows) { return move rows }
+    }
     let state = Pipeline {}
     if plan.stop != plan.offset {
-        let positions = Vec.filled(p.sources.len(), NONE)
-        walk(p, q, plan, 0, mut positions, mut state)?
+        if !plan.grouped || !scan_aggregate(p, q, plan, mut state.groups)? {
+            let positions = Vec.filled(p.sources.len(), NONE)
+            walk(p, q, plan, 0, mut positions, mut state)?
+        }
         if plan.grouped { emit_groups(p, q, plan, mut state)? }
         if !p.windows.is_empty() { emit_windows(p, q, plan, mut state)? }
     }

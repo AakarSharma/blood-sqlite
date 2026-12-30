@@ -1,0 +1,64 @@
+namespace bloodsql
+
+test "mixed values and bound parameters preserve row comparisons" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY,n INTEGER,v TEXT);
+        INSERT INTO t VALUES (1,NULL,'a'),(2,5,'Ab'),(3,5.5,'aB'),(4,9,'xx'),(5,'zz',NULL)")?
+    let rows = batch(mut db, "SELECT id FROM t WHERE 5 <= n AND n < 10 ORDER BY id DESC")?
+    assert rows.data == [[.Int(4)],[.Int(3)],[.Int(2)]]
+    assert batch(mut db, "SELECT count(*),sum(n) FROM t WHERE n BETWEEN 5 AND 6")?.data == [[.Int(2),.Real(10.5)]]
+    let offset: u64 = 0
+    let .Some(prepared) = prepare_next("SELECT id FROM t WHERE n >= ? AND v LIKE ? ORDER BY id DESC", mut offset)? else { fail error("expected SELECT") }
+    assert db.execute(prepared,[.Int(5),.Text("a%")])?.data == [[.Int(3)],[.Int(2)]]
+    assert db.execute(prepared,[.Int(8),.Text("x_")])?.data == [[.Int(4)]]
+}
+
+test "typed reductions handle empty, all null, representatives, filters, and fallback on overflow" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY, n INT);
+        INSERT INTO t VALUES (1,NULL),(2,7),(3,9),(4,9),(5,6),(6,-1)")?
+    let all = batch(mut db, "SELECT id,count(*),count(n),sum(n),min(n),total(n),avg(n) FROM t")?
+    assert all.data == [[.Int(6),.Int(6),.Int(5),.Int(30),.Int(-1),.Real(30.0),.Real(6.0)]]
+    assert batch(mut db, "SELECT id,max(n) FROM t")?.data == [[.Int(3),.Int(9)]]
+    for condition in ["id <= 1","id < 1","id > 9"] {
+        let row = batch(mut db, "SELECT count(n),sum(n),min(n),max(n),total(n),avg(n) FROM t WHERE $condition")?
+        assert row.data == [[.Int(0),.Null,.Null,.Null,.Real(0.0),.Null]]
+    }
+    assert batch(mut db, "SELECT sum(n) FILTER(WHERE id > 3),count(*) FILTER(WHERE n) FROM t")?.data == [[.Int(14),.Int(5)]]
+    let _ = batch(mut db, "INSERT INTO t VALUES (7,9223372036854775807)")?
+    assert (try batch(mut db, "SELECT sum(n) FROM t")) is .Err(_)
+    assert batch(mut db, "SELECT total(n) FROM t")?.data[0][0] is .Real(_)
+}
+
+test "prefix scans respect Unicode boundaries, NUL, case and wildcards" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE words(s TEXT); INSERT INTO words VALUES ('Åa'),('åb'),('Åß'),('Åb'||char(0)||'z'),(NULL),('AA')")?
+    assert batch(mut db, "SELECT count(*),sum(length(s)) FROM words WHERE s LIKE 'ÅB%'")?.data == [[.Int(1),.Int(2)]]
+    assert batch(mut db, "SELECT count(*) FROM words WHERE substr(s,1,1)='Å'")?.data == [[.Int(3)]]
+    assert batch(mut db, "SELECT count(*) FROM words WHERE s GLOB 'Å[ab]*'")?.data == [[.Int(2)]]
+    assert batch(mut db, "SELECT count(*) FROM words WHERE s LIKE 'Å_%'")?.data == [[.Int(3)]]
+}
+
+test "top k preserves tied input order, non-projected keys and offsets" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(k,v); INSERT INTO t VALUES (2,'x'),(1,'z'),(NULL,'n'),(1,'y'),(0,'m'),(1,'w'),(2,'x')")?
+    assert batch(mut db, "SELECT v FROM t ORDER BY k LIMIT 3 OFFSET 2")?.data == [[.Text("z")],[.Text("y")],[.Text("w")]]
+    assert batch(mut db, "SELECT rowid FROM t ORDER BY k DESC,v ASC LIMIT 4 OFFSET 1")?.data == [[.Int(7)],[.Int(6)],[.Int(4)],[.Int(2)]]
+    assert batch(mut db, "SELECT k FROM t ORDER BY v LIMIT 0")?.data.is_empty()
+}
+
+test "outer scan order survives left joins and integer probes fall back for nonintegers" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE a(id INTEGER PRIMARY KEY,k);
+        CREATE TABLE b(id INTEGER PRIMARY KEY,v TEXT);
+        INSERT INTO a VALUES(1,7),(2,NULL),(3,8),(4,2),(5,'7');
+        INSERT INTO b VALUES(7,'yes'),(8,'ok')")?
+    let rows = batch(mut db, "SELECT a.id,b.v FROM a LEFT JOIN b ON b.id=a.k WHERE a.id<=4 ORDER BY a.id DESC LIMIT 3 OFFSET 1")?
+    assert rows.data == [[.Int(3),.Text("ok")],[.Int(2),.Null],[.Int(1),.Text("yes")]]
+    let inner = batch(mut db, "SELECT a.id,b.id FROM a JOIN b ON a.k=b.id ORDER BY a.id DESC")?
+    assert inner.data == [[.Int(5),.Int(7)],[.Int(3),.Int(8)],[.Int(1),.Int(7)]]
+    let multiple = batch(mut db, "SELECT b.id,a.id FROM b JOIN a ON a.k=b.id ORDER BY b.id DESC")?
+    assert multiple.data == [[.Int(8),.Int(3)],[.Int(7),.Int(1)],[.Int(7),.Int(5)]]
+    let limited = batch(mut db, "SELECT a.id,b.v FROM a JOIN b ON b.id=a.k WHERE b.v='yes' ORDER BY a.id LIMIT 1")?
+    assert limited.data == [[.Int(1),.Text("yes")]]
+}
