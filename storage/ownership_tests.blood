@@ -67,6 +67,11 @@ test "freelist uses only the usable part of a trunk and accepts a full pointer a
     bytes.put_u32_be(1028, 123)
     for i in 0..123 { bytes.put_u32_be(1032 + i * 4, (i + 4).to_u32()) }
     assert decode(bytes)?.tables.len() == 1
+    let plan = EditPlan { root: 2, fields: 1, alias: std.u64.MAX }
+    let .Some(overlay) = decode_overlay(bytes, [move plan])? else { fail bloodsql.error("expected overlay") }
+    let writer = Writer.new(overlay.image.format, overlay.base)?
+    assert writer.file.bytes.len() == 512
+    assert writer.file.bytes.cap() >= 2 * 512 && writer.file.bytes.cap() <= 4 * 512
     while bytes.len() < 127 * 512 { bytes.push(0) }
     bytes.put_u32_be(28, 127)
     bytes.put_u32_be(36, 125)

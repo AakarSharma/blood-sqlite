@@ -421,9 +421,17 @@ pub struct Writer {
     priv schema: Vec<Row> = [],
 }
 
-pub fn Writer.new(format: Format = Format {}) -> Writer fails { bloodsql.SqlError } {
+pub fn Writer.new(format: Format = Format {}, base: [Backing] = []) -> Writer fails { bloodsql.SqlError } {
     check_writable(format)?
     let bytes = std.bytes.Bytes.zeroed(format.page_size)
+    // A bounded edit rewrites the active pages. Leave room for one table
+    // and one index split without reserving the original freelist.
+    if !base.is_empty() {
+        let source = base[0].source
+        let spare = std.bytes.load_u32_be(source, 36).to_u64() * format.page_size
+        let active = source.len().saturating_sub(spare)
+        bytes.reserve(active + format.page_size)
+    }
     let file = Pages { bytes, stride: format.page_size, usable: format.page_size - format.reserved }
     Writer { file, format }
 }
