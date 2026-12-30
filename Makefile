@@ -1,0 +1,43 @@
+BLOOD ?= $(if $(wildcard .local/toolchain/blood),.local/toolchain/blood,blood)
+PYTHON ?= python3
+BINARY := build/blood-sqlite
+SOURCES := $(wildcard *.blood engine/*.blood storage/*.blood) package.lock
+
+.PHONY: all bootstrap check test unit integration bench bench-quick sanitize clean
+
+all: $(BINARY)
+
+bootstrap:
+	./scripts/bootstrap.sh
+
+$(BINARY): $(SOURCES)
+	mkdir -p build
+	$(BLOOD) --frozen build --release --opt 3 -o $@
+
+check:
+	$(BLOOD) --frozen check
+	$(BLOOD) --frozen lint
+
+unit: check
+	$(BLOOD) --frozen test --release
+	$(PYTHON) -m unittest discover -s bench
+	$(PYTHON) -m unittest discover -s tests
+
+integration: $(BINARY)
+	$(PYTHON) tests/storage_interop.py
+	$(PYTHON) tests/differential.py
+
+test: unit integration
+
+sanitize:
+	$(BLOOD) --frozen test --release --asan
+	$(BLOOD) --frozen test --release --ubsan
+
+bench: $(BINARY)
+	$(PYTHON) bench/run.py
+
+bench-quick: $(BINARY)
+	$(PYTHON) bench/run.py --quick
+
+clean:
+	rm -f $(BINARY)
