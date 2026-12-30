@@ -39,14 +39,15 @@ priv fn add_stat(mut stats: ColumnStats, i: u64, value: i64, spec: ColumnReducti
 }
 
 priv fn vector_stats(data: storage.Columns, predicate: ScanFilter, spec: ColumnReduction) -> Option<ColumnStats> {
-    let values = if spec.column == NONE { data.rowids } else { data.integers[spec.column] }
-    if values.len() != data.rowids.len() { return .None }
+    let rowid = data.is_rowid(spec.column)
+    if !rowid && data.integers[spec.column].len() != data.len() { return .None }
     let stats = ColumnStats {}
     let filtered = !predicate.ranges.is_empty() || !predicate.prefixes.is_empty()
-    for i in 0..values.len() {
+    for i in 0..data.len() {
         if filtered && !vector_accepts(data, predicate, i) { continue }
         if stats.first == NONE { stats.first = i }
-        if !add_stat(mut stats, i, values[i], spec) { return .None }
+        let n = if rowid { data.rowid(i) } else { data.integers[spec.column][i] }
+        if !add_stat(mut stats, i, n, spec) { return .None }
     }
     stats.rows = stats.count
     .Some(stats)

@@ -74,7 +74,7 @@ priv fn group_bucket(mut index: IntegerGroups, key: i64, pos: u64) -> u64 {
 @inline(always)
 priv fn group_number(p: Program, pos: u64, column: u64) -> Option<i64> {
     if p.vectors is .Some(data) {
-        if column == NONE { return .Some(data.rowids[pos]) }
+        if data.is_rowid(column) { return .Some(data.rowid(pos)) }
         if data.integers[column].is_empty() { return .None }
         return .Some(data.integers[column][pos])
     }

@@ -420,7 +420,7 @@ priv fn decode_index(
     index.records = move tree.entries.records
     index.postings = move tree.entries.postings
     if expected is .Some(check) {
-        return tree.gather.supported && index.records.is_empty() && tree.matched == check.rowids.len()
+        return tree.gather.supported && index.records.is_empty() && tree.matched == check.data.len()
     }
     true
 }
@@ -458,7 +458,7 @@ priv fn read_image_from(
             let .Some(plan) = plans.try_pop() else { return .None }
             if plan.root != table.rootpage { return .None }
             if columnar {
-                tree.gather.columns = new_columns(plan.fields)
+                tree.gather.columns = new_columns(plan.fields, plan.alias)
             } else if plan.index != 0 {
                 let .Some(i) = image.indexes.find_index({ idx => idx.rootpage == plan.index }) else { return .None }
                 index = .Some(i)
@@ -489,7 +489,7 @@ priv fn read_image_from(
         for index in mut image.indexes {
             let expected: Option<ExpectedIndex> = if columnar {
                 let .Some(i) = base.find_index({ b => b.root == index.rootpage }) else { return .None }
-                .Some(ExpectedIndex { rowids: columns[i].rowids, values: columns[i].integers[base[i].column] })
+                .Some(ExpectedIndex { data: columns[i], values: columns[i].integers[base[i].column] })
             } else { .None }
             if !decode_index(file, mut seen, mut index, compact, expected)? { return .None }
         }

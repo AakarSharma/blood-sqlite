@@ -1,26 +1,56 @@
 namespace bloodsql.storage
 
-/// Immutable, homogeneous columns in rowid order. For nonempty tables, one
-/// vector per requested field contains all rows and its counterpart is empty.
+@derive(Copy)
+pub struct RowidPrefix {
+    priv first: i64 = 0,
+    priv count: u64 = 0,
+}
+
+/// Homogeneous columns in rowid order. An INTEGER PRIMARY KEY shares its
+/// values with the rowid. Explicit rowids follow any consecutive prefix.
 pub struct Columns {
+    pub prefix: RowidPrefix = RowidPrefix {},
     pub rowids: Vec<i64> = [],
+    pub alias: u64 = std.u64.MAX,
     pub integers: Vec<Vec<i64>> = [],
     pub texts: Vec<Vec<str>> = [],
 }
 
-priv fn new_columns(count: u64) -> Columns {
-    Columns { integers: Vec.filled(count, []), texts: Vec.filled(count, []) }
+pub fn Columns.len(data: Columns) -> u64 {
+    data.prefix.count + data.rowids.len()
+}
+
+pub fn Columns.rowid(data: Columns, pos: u64) -> i64 {
+    if pos < data.prefix.count { return data.prefix.first + pos.to_i64() }
+    data.rowids[pos - data.prefix.count]
+}
+
+pub fn Columns.is_rowid(data: Columns, column: u64) -> bool {
+    column == std.u64.MAX || column == data.alias
+}
+
+pub fn Columns.push_rowid(mut data: Columns, rowid: i64) {
+    if data.len() == 0 { data.prefix.first = rowid }
+    if data.rowids.is_empty() && rowid >= data.prefix.first &&
+        rowid.to_u64().wrapping_sub(data.prefix.first.to_u64()) == data.prefix.count {
+        data.prefix.count += 1
+    } else {
+        data.rowids.push(rowid)
+    }
+}
+
+priv fn new_columns(count: u64, alias: u64) -> Columns {
+    Columns { alias, integers: Vec.filled(count, []), texts: Vec.filled(count, []) }
 }
 
 priv fn column_record(plan: EditPlan, mut columns: Columns, rowid: i64, payload: [u8]) -> bool {
     if plan.fields >= payload.len() || payload[0].to_u64() != plan.fields + 1 { return false }
-    let count = columns.rowids.len()
+    let count = columns.len()
     let pos = plan.fields + 1
     for i in 0..plan.fields {
         let tag = payload[i + 1].to_u64()
         if i == plan.alias {
             if tag != 0 { return false }
-            if i >= 64 || (plan.project & (1 << i)) != 0 { columns.integers[i].push(rowid) }
             continue
         }
         if tag == 10 || tag == 11 || tag >= 128 { return false }
@@ -43,7 +73,7 @@ priv fn column_record(plan: EditPlan, mut columns: Columns, rowid: i64, payload:
         }
         pos = next
     }
-    columns.rowids.push(rowid)
+    columns.push_rowid(rowid)
     pos == payload.len()
 }
 
@@ -58,7 +88,7 @@ pub fn decode_columns(data: [u8], move plans: Vec<EditPlan>) -> Option<Vec<Colum
 
 @derive(Copy)
 priv struct ExpectedIndex {
-    priv rowids: [i64],
+    priv data: view Columns,
     priv values: [i64],
 }
 
@@ -66,15 +96,15 @@ priv fn accepts_pair(index: ExpectedIndex, previous: Option<IntegerPair>, pair: 
     if previous is .Some(prior) {
         if pair.key < prior.key || (pair.key == prior.key && pair.rowid <= prior.rowid) { return false }
     }
-    let ids = index.rowids
-    if ids.is_empty() { return false }
-    let offset = pair.rowid.to_u64().wrapping_sub(ids[0].to_u64())
-    if offset < ids.len() && ids[offset] == pair.rowid { return index.values[offset] == pair.key }
+    let prefix = index.data.prefix
+    let offset = pair.rowid.to_u64().wrapping_sub(prefix.first.to_u64())
+    if offset < prefix.count { return index.values[offset] == pair.key }
+    let ids = index.data.rowids
     let lo: u64 = 0
     let hi = ids.len()
     while lo < hi {
         let mid = lo + (hi - lo) / 2
         if ids[mid] < pair.rowid { lo = mid + 1 } else { hi = mid }
     }
-    lo < ids.len() && ids[lo] == pair.rowid && index.values[lo] == pair.key
+    lo < ids.len() && ids[lo] == pair.rowid && index.values[prefix.count + lo] == pair.key
 }

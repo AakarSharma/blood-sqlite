@@ -61,3 +61,22 @@ test "vector reductions preserve overflow errors, empty tables and dynamic filte
     assert vector_query(tables, queries[4], [])?.is_none()
     assert vector_query(tables, queries[5], [])?.is_none()
 }
+
+test "typed file scans share named and hidden rowids without masking ordinary rowid columns" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(rowid TEXT,k INTEGER PRIMARY KEY,n INTEGER);
+        INSERT INTO t VALUES('a',-2,4),('b',-1,3),('c',0,1),('d',1,2),('e',8,1);
+        CREATE INDEX by_n ON t(n)")?
+    let bytes = db.to_image()?
+    let stmts = read_batch("SELECT *,_rowid_,oid,k,rowid FROM t ORDER BY k DESC;
+        SELECT min(k),max(_rowid_),sum(oid),count(k) FROM t;
+        SELECT k,count(*) FROM t GROUP BY k ORDER BY k;
+        SELECT rowid,k FROM t WHERE n+0>=2 ORDER BY oid LIMIT 2;
+        SELECT k FROM (SELECT k,row_number() OVER (PARTITION BY n ORDER BY k DESC) AS r FROM t)
+          WHERE r=1 ORDER BY k")?
+    let actual: Vec<u8> = []
+    let expected: Vec<u8> = []
+    assert column_batch(bytes, stmts, Options {}, mut actual)?
+    for stmt in stmts { append_rows(mut expected, db.execute(stmt, [])?, Options {}) }
+    assert actual == expected
+}

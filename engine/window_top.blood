@@ -53,7 +53,7 @@ priv fn rank_input(body: NestedQuery) -> bool {
 
 priv fn window_column_order(p: Program, a: u64, b: u64, column: u64) -> Ordering {
     if p.vectors is .Some(data) {
-        if column == NONE { return data.rowids[a].cmp(data.rowids[b]) }
+        if data.is_rowid(column) { return data.rowid(a).cmp(data.rowid(b)) }
         let numbers = data.integers[column]
         if !numbers.is_empty() { return numbers[a].cmp(numbers[b]) }
         return data.texts[column][a].cmp(data.texts[column][b])
@@ -83,7 +83,7 @@ priv fn top_partitions(p: Program, q: Select, plan: Plan, count: u64) -> Vec<Vec
     let spec = plan.windows[0]
     let positions = [NONE]
     let span = if p.vectors is .Some(data) {
-        ScanRange { start: 0, end: data.rowids.len() }
+        ScanRange { start: 0, end: data.len() }
     } else { scan_span(p, Frame { positions, totals: [] }, plan.scans[0])? }
     let by_key: Map<Vec<Value>, u64> = Map.new()
     let key: Vec<Value> = []

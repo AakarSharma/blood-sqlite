@@ -26,8 +26,9 @@ priv fn column_plan(bytes: [u8], mask: u64) -> EditPlan fails { bloodsql.SqlErro
 test "typed scans preserve rowids, aliases, indexed fields and projected UTF-8 text" {
     let bytes = column_fixture(false)?
     let .Some(data) = decode_columns(bytes, [column_plan(bytes, 5)?])? else { fail bloodsql.error("missing columns") }
-    assert data[0].rowids.len() == 320
-    assert data[0].integers[0] == data[0].rowids
+    assert data[0].len() == 320
+    assert data[0].is_rowid(0) && data[0].integers[0].is_empty()
+    for i in 0..320 { assert data[0].rowid(i) == i.to_i64() * 2 - 200 }
     assert data[0].integers[1][100] == 0
     assert data[0].texts[2][100] == "café-100"
     assert data[0].integers[3].is_empty()
@@ -48,4 +49,34 @@ test "typed scans decline stale index entries and mixed storage classes" {
     w.table(TableView { name: "t", sql: "CREATE TABLE t(x)", rows })?
     let plan = EditPlan { root: 2, fields: 1, alias: std.u64.MAX }
     assert decode_columns(w.finish(0, 0)?, [plan])?.is_none()
+}
+
+test "consecutive rowids share the alias and retain an explicit suffix after the first gap" {
+    let cases: Vec<Vec<i64>> = [
+        [], [std.i64.MIN, std.i64.MIN + 1], [-2, -1, 0, 1], [std.i64.MAX - 1, std.i64.MAX],
+        [std.i64.MIN, std.i64.MIN + 1, -1, 0, std.i64.MAX], [-1, 0, 1, 3, 4],
+    ]
+    for ids in cases {
+        let rows: Vec<Row> = []
+        for id in ids { rows.push(Row { rowid: id, values: [.Int(7), .Null] }) }
+        let writer = Writer.new()?
+        writer.table(TableView { name: "t", sql: "CREATE TABLE t(k,id INTEGER PRIMARY KEY)", rows })?
+        writer.integer_index("i", "t", "CREATE INDEX i ON t(k)", 7, [ids.clone()])?
+        let bytes = writer.finish(0, 0)?
+        let image = Snapshot.open(bytes)?.schema()?
+        let plan = EditPlan {
+            root: image.tables[0].rootpage, fields: 2, alias: 1, index: image.indexes[0].rootpage,
+            column: 0, project: 0,
+        }
+        let .Some(all) = decode_columns(bytes, [move plan])? else { fail bloodsql.error("missing columns") }
+        let data = all[0]
+        assert data.len() == ids.len()
+        assert data.is_rowid(std.u64.MAX) && data.is_rowid(1) && !data.is_rowid(0)
+        assert data.integers[1].is_empty()
+        let prefix: u64 = 0
+        while prefix < ids.len() && ids[prefix] == ids[0] + prefix.to_i64() { prefix += 1 }
+        assert data.prefix.count == prefix
+        assert data.rowids.len() == ids.len() - prefix
+        for i in 0..ids.len() { assert data.rowid(i) == ids[i] }
+    }
 }

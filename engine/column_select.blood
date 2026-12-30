@@ -1,7 +1,7 @@
 namespace bloodsql
 
 priv fn vector_value(data: storage.Columns, pos: u64, column: u64) -> Value {
-    if column == NONE { return .Int(data.rowids[pos]) }
+    if data.is_rowid(column) { return .Int(data.rowid(pos)) }
     if !data.integers[column].is_empty() { return .Int(data.integers[column][pos]) }
     .Text(data.texts[column][pos].clone())
 }
@@ -32,17 +32,17 @@ priv fn vector_query(tables: [Relation], stmt: Statement, params: [Value]) -> Op
 
 priv fn fits_vectors(data: storage.Columns, predicate: ScanFilter) -> bool {
     for range in predicate.ranges {
-        if range.column != NONE && data.integers[range.column].is_empty() { return false }
+        if !data.is_rowid(range.column) && data.integers[range.column].is_empty() { return false }
     }
     for prefix in predicate.prefixes {
-        if prefix.column == NONE || data.texts[prefix.column].is_empty() { return false }
+        if data.is_rowid(prefix.column) || data.texts[prefix.column].is_empty() { return false }
     }
     true
 }
 
 priv fn vector_accepts(data: storage.Columns, predicate: ScanFilter, pos: u64) -> bool {
     for range in predicate.ranges {
-        let n = if range.column == NONE { data.rowids[pos] } else { data.integers[range.column][pos] }
+        let n = if data.is_rowid(range.column) { data.rowid(pos) } else { data.integers[range.column][pos] }
         if n < range.bounds.first || n > range.bounds.last { return false }
     }
     for prefix in predicate.prefixes {
@@ -56,7 +56,7 @@ priv fn vector_walk(p: Program, q: Select, plan: Plan, mut state: Pipeline) fail
     let predicate = ScanFilter {}
     let fast = compile_filter(p, q.filter, mut predicate) && fits_vectors(data, predicate)
     if fast && plan.grouped && plan.groups.len() <= 1 && scan_measures(p) is .Some(measures) {
-        let span = ScanRange { start: 0, end: data.rowids.len() }
+        let span = ScanRange { start: 0, end: data.len() }
         if plan.groups.is_empty() {
             if reduce_column(p, p.tables[p.sources[0]], span, predicate, measures, mut state.groups) { return }
         } else if reduce_groups(p, plan.groups[0], span, predicate, measures, mut state.groups)? { return }
@@ -64,8 +64,8 @@ priv fn vector_walk(p: Program, q: Select, plan: Plan, mut state: Pipeline) fail
     let positions: Vec<u64> = [NONE]
     let group_by = if plan.groups.is_empty() { NONE } else { plan.groups[0] }
     let lookup = Map.new<Value, u64>()
-    for at in 0..data.rowids.len() {
-        let pos = if plan.reverse { data.rowids.len() - 1 - at } else { at }
+    for at in 0..data.len() {
+        let pos = if plan.reverse { data.len() - 1 - at } else { at }
         if fast && !vector_accepts(data, predicate, pos) { continue }
         positions[0] = pos
         let frame = Frame { positions, totals: [] }
