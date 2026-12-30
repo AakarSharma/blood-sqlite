@@ -1,0 +1,59 @@
+namespace bloodsql
+
+priv fn merge_sorted<T: std.Storable>(mut items: Vec<T>, move added: Vec<T>, less: |T, T| -> bool) {
+    if added.is_empty() { return }
+    if items.is_empty() || !less(added[0], items[items.len() - 1]) {
+        items.append_move(move added)
+        return
+    }
+    let existing = std.mem.take(mut items)
+    items.reserve(existing.len() + added.len())
+    added.reverse()
+    for prior in move existing {
+        while !added.is_empty() && less(added[added.len() - 1], prior) {
+            let .Some(entry) = added.try_pop() else { break }
+            items.push(move entry)
+        }
+        items.push(move prior)
+    }
+    added.reverse()
+    items.append_move(move added)
+}
+
+priv fn merge_records(mut index: Access, move records: Vec<Vec<Value>>) {
+    records.sort_unstable_by { a, b => compare_prefix(a, b) }
+    merge_sorted(mut index.entries, move records) { a, b => compare_prefix(a, b) == .Less }
+}
+
+priv struct PausedIndex {
+    priv position: u64,
+    priv index: Access,
+}
+
+// Suspend only indexes that cannot affect conflict detection. The table and
+// UNIQUE indexes remain live so later rows still see every earlier insert.
+priv fn pause_indexes(mut t: Relation, plan: InsertPlan, count: u64) -> Vec<PausedIndex> {
+    let paused: Vec<PausedIndex> = []
+    if count < 16 || plan.policy == "replace" || !plan.upserts.is_empty() { return paused }
+    let i = t.indexes.len()
+    while i > 0 {
+        i -= 1
+        if t.indexes[i].unique { continue }
+        let .Some(index) = t.indexes.try_remove(i) else { break }
+        paused.push(PausedIndex { position: i, index })
+    }
+    paused
+}
+
+priv fn resume_indexes(mut t: Relation, mut paused: Vec<PausedIndex>, changes: [Undo]) {
+    while paused.try_pop() is .Some(entry) {
+        let records: Vec<Vec<Value>> = Vec.with_capacity(changes.len())
+        for change in changes {
+            let .Inserted(key) = change else { continue }
+            let pos = locate(t.rows, key)
+            records.push(index_record(entry.index.columns, t.rows[pos]))
+        }
+        merge_records(mut entry.index, move records)
+        insert_ordered(mut t.indexes, entry.position, move entry.index)
+    }
+}

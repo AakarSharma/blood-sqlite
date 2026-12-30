@@ -84,13 +84,27 @@ priv fn set_primary(mut table: TableDef, move names: Vec<str>) fails { SqlError 
     table.primary = move names
 }
 
+priv fn parse_check(mut p: Parser, name: str) -> CheckDef fails { SqlError } {
+    expect(mut p, "(")?
+    let start = p.token.start
+    let outer = start_arena(mut p)
+    let root = parse_expr(mut p, 1)?
+    let exprs = finish_arena(mut p, move outer)
+    if p.params != 0 { fail error("parameters are not allowed in CHECK constraints") }
+    let label = if name.is_empty() { p.sql[start..p.last].clone() } else { name.clone() }
+    expect(mut p, ")")?
+    CheckDef { label, exprs, root }
+}
+
 priv fn parse_column(mut p: Parser, mut table: TableDef) fails { SqlError } {
     let name = identifier(mut p)?
     let declared = declared_type(mut p)?
     let col = ColumnDef { name, declared, not_null: false, default_expr: NONE, default_sql: "", auto: false }
     while p.token.key != "," && p.token.key != ")" {
-        if eat(mut p, "constraint")? { identifier(mut p)? }
-        if eat(mut p, "primary")? {
+        let constraint = if eat(mut p, "constraint")? { identifier(mut p)? } else { "" }
+        if eat(mut p, "check")? {
+            table.checks.push(parse_check(mut p, constraint)?)
+        } else if eat(mut p, "primary")? {
             expect(mut p, "key")?
             set_primary(mut table, [col.name.clone()])?
             if p.token.key == "asc" { advance(mut p)? }
@@ -119,11 +133,15 @@ priv fn parse_create_table(mut p: Parser, if_absent: bool) -> TableDef fails { S
     expect(mut p, "(")?
     let constraints = false
     loop {
+        let constraint = ""
         if eat(mut p, "constraint")? {
-            identifier(mut p)?
+            constraint = identifier(mut p)?
             constraints = true
         }
-        if eat(mut p, "primary")? {
+        if eat(mut p, "check")? {
+            table.checks.push(parse_check(mut p, constraint)?)
+            constraints = true
+        } else if eat(mut p, "primary")? {
             expect(mut p, "key")?
             set_primary(mut table, name_list(mut p, true)?)?
             constraints = true
@@ -138,6 +156,7 @@ priv fn parse_create_table(mut p: Parser, if_absent: bool) -> TableDef fails { S
         if !eat(mut p, ",")? { break }
     }
     expect(mut p, ")")?
+    table.strict = eat(mut p, "strict")?
     if table.columns.is_empty() { fail error("a table requires at least one column") }
     table
 }

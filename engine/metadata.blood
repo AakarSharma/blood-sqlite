@@ -66,6 +66,7 @@ priv fn check_catalog(catalog: Catalog) fails { SqlError } {
             for j in 0..t.fields.len() {
                 if t.fields[j].not_null && row.values[j] is .Null { fail error("unexpected NULL in ${t.name}") }
             }
+            let _ = check_constraints(t, row, "abort")?
         }
         for idx in t.indexes { validate_entries(idx, t.rows)? }
     }
@@ -121,20 +122,38 @@ priv fn schema_table(catalog: Catalog, name: str) -> Relation fails { SqlError }
     }
     let table = ephemeral(name, [], move rows)?
     table.sql = "CREATE TABLE sqlite_schema(type text,name text,tbl_name text,rootpage int,sql text)"
+    for i in 0..table.fields.len() {
+        table.fields[i].affinity = if i == 3 { .Integer } else { .Text }
+    }
     table
+}
+
+priv struct QueryCatalog {
+    priv metadata: Vec<Relation> = [],
+    priv physical: bool = false,
+}
+
+priv fn collect_sources(catalog: Catalog, q: Select, mut scope: QueryCatalog) fails { SqlError } {
+    for s in q.sources {
+        if same_name(s.table, "sqlite_schema") || same_name(s.table, "sqlite_master") || same_name(s.table, "sqlite_sequence") {
+            if !has_object(scope.metadata, s.table) { scope.metadata.push(schema_table(catalog, s.table)?) }
+        } else if !s.table.starts_with("\0") {
+            scope.physical = true
+        }
+    }
+    for cte in q.ctes { collect_sources(catalog, cte.body.query, mut scope)? }
+    for arm in q.compounds { collect_sources(catalog, arm.body.query, mut scope)? }
+    for source in q.derived { collect_sources(catalog, source.body.query, mut scope)? }
+    for sub in q.subqueries { collect_sources(catalog, sub.body.query, mut scope)? }
 }
 
 priv fn select_catalog(catalog: Catalog, exprs: [Expr], params: [Value], stats: Counters,
                        q: Select, explain: bool) -> Rows fails { SqlError } {
-    let metadata: Vec<Relation> = []
-    for s in q.sources {
-        if same_name(s.table, "sqlite_schema") || same_name(s.table, "sqlite_master") || same_name(s.table, "sqlite_sequence") {
-            if !has_object(metadata, s.table) { metadata.push(schema_table(catalog, s.table)?) }
-        }
-    }
-    if !metadata.is_empty() {
-        if metadata.len() < q.sources.len() { metadata.append_cloned(catalog.tables) }
-        return run_select(metadata, exprs, params, stats, q, explain)?
+    let scope = QueryCatalog {}
+    collect_sources(catalog, q, mut scope)?
+    if !scope.metadata.is_empty() {
+        if scope.physical { scope.metadata.append_cloned(catalog.tables) }
+        return run_select(scope.metadata, exprs, params, stats, q, explain)?
     }
     run_select(catalog.tables, exprs, params, stats, q, explain)?
 }

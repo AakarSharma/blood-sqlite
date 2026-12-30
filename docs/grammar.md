@@ -32,14 +32,34 @@ The query returns `Total | 27`, `East | 15` and `West | 12`, in that order.
 | Family | Supported forms |
 | --- | --- |
 | Schema | `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, `DROP TABLE`, `DROP INDEX`. Creation accepts `IF NOT EXISTS` and removal accepts `IF EXISTS`. |
-| Constraints | Column and table `PRIMARY KEY` and `UNIQUE`, column `NOT NULL`, `DEFAULT` literals and parenthesized constant expressions. `INTEGER PRIMARY KEY` aliases the rowid and accepts `AUTOINCREMENT`. |
+| Constraints | Column and table `PRIMARY KEY`, `UNIQUE` and `CHECK`, column `NOT NULL`, `DEFAULT` literals and parenthesized constant expressions. `INTEGER PRIMARY KEY` aliases the rowid and accepts `AUTOINCREMENT`. |
 | Inserts | `INSERT [OR ABORT\|IGNORE\|REPLACE] INTO` with optional column names, followed by one or more `VALUES` rows, `DEFAULT VALUES` or a query. `REPLACE INTO` is a shorthand. |
 | Other writes | `UPDATE table SET column = expression [, ...] [WHERE expression]` and `DELETE FROM table [WHERE expression]`. |
 | Transactions | `BEGIN`, `COMMIT` or `END`, `ROLLBACK`, `SAVEPOINT name`, `RELEASE [SAVEPOINT] name`, `ROLLBACK TO [SAVEPOINT] name`. The three `BEGIN` modes all use the same local snapshot mechanism. |
 | Plans | `EXPLAIN QUERY PLAN` or `EXPLAIN` on a simple SELECT returns the engine's scan and sort plan. |
 | Metadata | `PRAGMA table_info(table)`, `index_list(table)`, `index_info(index)`, `encoding`, `foreign_keys`, `integrity_check`, `quick_check`, `user_version` and `application_id`. The latter two also accept assignment. See the file guide for the scope of integrity checks. |
 
-A column may have no declared type, a simple name such as INTEGER, REAL, TEXT, BLOB or NUMERIC, or a multiword or sized type such as `DOUBLE PRECISION` or `DECIMAL(10,2)`. SQLite affinity rules govern conversions. Index keys are ascending column lists with binary comparison.
+In an ordinary table, a column may have no declared type, a simple name such as INTEGER, REAL, TEXT, BLOB or NUMERIC, or a multiword or sized type such as `DOUBLE PRECISION` or `DECIMAL(10,2)`. SQLite affinity rules govern conversions. Index keys are ascending column lists with binary comparison.
+
+## Data validation
+
+```sql
+CREATE TABLE stock (
+  sku TEXT PRIMARY KEY,
+  minimum INT CHECK (minimum >= 0),
+  quantity INT NOT NULL,
+  source_id ANY,
+  CONSTRAINT enough_stock CHECK (quantity >= minimum)
+) STRICT;
+INSERT INTO stock VALUES ('A', 2, 5, '004')
+RETURNING sku, quantity, source_id, typeof(source_id);
+```
+
+The result keeps `'004'` as text. In a STRICT table each column must have one of six declared types, `INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB` or `ANY`. The engine applies affinity before checking the stored type. An integral real or numeric text can become an integer. A fractional value cannot be stored in an integer column. `ANY` preserves the original storage class. A type mismatch aborts the statement even under `INSERT OR IGNORE`. Strict primary-key columns are implicitly non-null, with the usual generated key behavior for an `INTEGER PRIMARY KEY` receiving NULL.
+
+A CHECK expression can reference multiple columns or the rowid. Give a constraint a name with `CONSTRAINT name CHECK (...)` to identify it in errors. The expression fails for numeric zero and passes for a nonzero value or NULL. Add `NOT NULL` if missing data must fail. `INSERT OR IGNORE` skips rows rejected by CHECK. `REPLACE` cannot bypass a failed CHECK.
+
+CHECK expressions support ordinary operators and deterministic scalar functions. Parameters, subqueries, aggregates and connection-dependent functions such as `changes()` are unsupported. The engine resolves each expression against the complete schema, so a column constraint can reference columns declared later.
 
 ## Conflicts and returned rows
 
@@ -126,4 +146,4 @@ Bind slots are one-based in SQL and zero-based in the Blood parameter array. `?N
 
 The parser limits expressions to 96 levels, nested queries to 24 levels, compound queries to 500 terms and parameters to 32,766 slots. The binder limits a join to 64 sources.
 
-The subset excludes `ALTER TABLE`, views, triggers, foreign keys, `CHECK`, generated columns, descending or expression indexes, custom collations, `STRICT`, `WITHOUT ROWID`, window functions, correlated subqueries and `ATTACH`. Time-dependent defaults are unsupported.
+The subset excludes `ALTER TABLE`, views, triggers, foreign keys, generated columns, descending or expression indexes, custom collations, `WITHOUT ROWID`, window functions, correlated subqueries and `ATTACH`. Time-dependent defaults are unsupported.

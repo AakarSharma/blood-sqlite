@@ -37,7 +37,15 @@ pub enum Expr {
     Cast(u64, str),
 }
 
+pub struct CheckDef {
+    pub label: str,
+    pub exprs: Vec<Expr>,
+    pub root: u64,
+}
+
 pub struct TableDef {
+    pub checks: Vec<CheckDef> = [],
+    pub strict: bool = false,
     pub name: str,
     pub columns: Vec<ColumnDef>,
     pub if_absent: bool,

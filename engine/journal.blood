@@ -20,11 +20,11 @@ priv fn row_revision(at: u64, move undo: Vec<Undo>) -> Revision {
 
 priv fn restore_deleted(mut t: Relation, move old: Vec<storage.Row>) {
     for idx in mut t.indexes {
-        for row in old { idx.entries.push(index_record(idx.columns, row)) }
-        idx.entries.sort_unstable_by { a, b => compare_prefix(a, b) }
+        let records: Vec<Vec<Value>> = Vec.with_capacity(old.len())
+        for row in old { records.push(index_record(idx.columns, row)) }
+        merge_records(mut idx, move records)
     }
-    t.rows.append_move(move old)
-    t.rows.sort_unstable_by { a, b => a.rowid.cmp(b.rowid) }
+    merge_sorted(mut t.rows, move old) { a, b => a.rowid < b.rowid }
 }
 
 priv fn revert(mut catalog: Catalog, move revision: Revision) {

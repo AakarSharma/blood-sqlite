@@ -7,7 +7,10 @@ namespace bloodsql
 
 priv fn read_column(p: Program, frame: Frame, source: u64, column: u64) -> Value {
     let pos = frame.positions[source]
-    if pos == NONE { return .Null }
+    if pos >= CHECK_ROW {
+        if pos == CHECK_ROW && p.candidate is .Some(row) { return row_value(row, column) }
+        return .Null
+    }
     row_value(p.tables[p.sources[source]].rows[pos], column)
 }
 

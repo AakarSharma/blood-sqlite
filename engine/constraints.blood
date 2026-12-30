@@ -1,0 +1,74 @@
+namespace bloodsql
+
+priv const CHECK_ROW: u64 = NONE - 1
+
+priv struct RowCheck {
+    priv definition: CheckDef,
+    priv slots: Vec<Slot>,
+}
+
+priv fn strict_affinity(table: str, column: str, declared: str) -> Affinity fails { SqlError } {
+    match declared {
+        "INT" | "INTEGER" => .Integer,
+        "TEXT" => .Text,
+        "REAL" => .Real,
+        "BLOB" | "ANY" => .Blob,
+        "" => fail error("missing datatype for $table.$column"),
+        _ => fail error("unknown datatype for $table.$column: \"$declared\""),
+    }
+}
+
+priv fn strict_value(field: Field, value: Value) -> bool {
+    if value is .Null { return true }
+    match field.affinity {
+        .Integer => value is .Int(_),
+        .Real => value is .Real(_),
+        .Text => value is .Text(_),
+        .Blob => field.declared == "ANY" || value is .Blob(_),
+        _ => false,
+    }
+}
+
+priv fn compile_checks(t: Relation, checks: [CheckDef]) -> Vec<RowCheck> fails { SqlError } {
+    let tables: Vec<Relation> = [projection_table(t, t.name, [])]
+    let compiled: Vec<RowCheck> = []
+    for check in checks {
+        for expr in check.exprs {
+            if expr is .Star(_) | .Param(_) { fail error("invalid CHECK expression") }
+            if expr is .Call(name, _, _) {
+                if name == "changes" || name == "total_changes" || name == "last_insert_rowid" {
+                    fail error("connection-dependent functions are unsupported in CHECK")
+                }
+            }
+        }
+        let bound = write_program(tables, check.exprs, [], Counters {}, t.name)?
+        compiled.push(RowCheck { definition: check.clone(), slots: move bound.slots })
+    }
+    compiled
+}
+
+priv fn check_constraints(t: Relation, row: storage.Row, policy: str) -> bool fails { SqlError } {
+    if !t.strict && t.checks.is_empty() { return true }
+    if row.values.len() != t.fields.len() { fail error("invalid record width") }
+    if t.strict {
+        for i in 0..t.fields.len() {
+            let field = t.fields[i]
+            if !strict_value(field, row.values[i]) {
+                let kind = if row.values[i] is .Int(_) { "INT" } else { std.text.ascii_upper_str(type_name(row.values[i])) }
+                fail error("cannot store $kind value in ${field.declared} column ${t.name}.${field.name}")
+            }
+        }
+    }
+    for check in t.checks {
+        let p = Program {
+            candidate: .Some(row), tables: [], params: [], counters: Counters {},
+            exprs: check.definition.exprs, slots: check.slots.clone(),
+        }
+        let result = evaluate(p, Frame { positions: [CHECK_ROW], totals: [] }, check.definition.root)?
+        if !(result is .Null) && !truth(result) {
+            if policy == "ignore" { return false }
+            fail error("CHECK constraint failed: ${check.definition.label}")
+        }
+    }
+    true
+}

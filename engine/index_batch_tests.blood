@@ -1,0 +1,32 @@
+namespace bloodsql
+
+test "bulk insert merges secondary indexes without delaying in-batch unique checks" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY AUTOINCREMENT,k UNIQUE,v INTEGER);
+        CREATE INDEX a ON t(v); CREATE UNIQUE INDEX b ON t(k,v); CREATE INDEX c ON t(v,k);
+        INSERT INTO t VALUES(99,100,44),(-1,-10,-2); BEGIN; SAVEPOINT a;
+        WITH RECURSIVE i(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM i WHERE n<60)
+        INSERT OR IGNORE INTO t(id,k,v) SELECT 61-n,n%31,n%10 FROM i")?
+    assert batch(mut db, "SELECT changes(),count(*) FROM t")?.data == [[.Int(31),.Int(33)]]
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    assert batch(mut db, "SELECT count(*) FROM t WHERE v=6")?.data == [[.Int(3)]]
+    assert batch(mut db, "SELECT count(*) FROM t WHERE v>=1")?.data == [[.Int(29)]]
+    let _ = batch(mut db, "SAVEPOINT removed; DELETE FROM t WHERE v>=2 AND v<=7; ROLLBACK TO removed")?
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+    let _ = batch(mut db, "ROLLBACK TO a; COMMIT")?
+    assert batch(mut db, "SELECT id FROM t WHERE v>=-2 ORDER BY id")?.data == [[.Int(-1)], [.Int(99)]]
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+}
+
+test "bulk insert abort restores every paused index in its original position" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE t(id INTEGER PRIMARY KEY,k,v);
+        CREATE INDEX a ON t(v); CREATE UNIQUE INDEX b ON t(k); CREATE INDEX c ON t(v,k);
+        INSERT INTO t VALUES(35,103,44),(-1,-10,-2)")?
+    let before = batch(mut db, "PRAGMA index_list(t)")?
+    assert (try batch(mut db, "WITH RECURSIVE i(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM i WHERE n<55)
+        INSERT INTO t(id,k,v) SELECT n,n%28,n%10 FROM i")).is_err()
+    assert batch(mut db, "PRAGMA index_list(t)")?.data == before.data
+    assert batch(mut db, "SELECT id FROM t WHERE v>=-2 ORDER BY id")?.data == [[.Int(-1)], [.Int(35)]]
+    assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
+}

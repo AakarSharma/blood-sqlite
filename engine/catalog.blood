@@ -20,6 +20,8 @@ priv struct Access {
 }
 
 priv struct Relation {
+    priv strict: bool = false,
+    priv checks: Vec<RowCheck> = [],
     priv rootpage: u64 = 0,
     priv name: str,
     priv sql: str,
@@ -217,12 +219,14 @@ priv fn drop_object(mut catalog: Catalog, kind: str, name: str, if_exists: bool)
 priv fn new_table(def: TableDef, exprs: [Expr], sql: str) -> Relation fails { SqlError } {
     check_name(def.name)?
     let p = bind_program([], exprs, [], Counters {}, [], [], false)?
-    let t = Relation { name: def.name.clone(), sql: sql.clone() }
+    let t = Relation { name: def.name.clone(), sql: sql.clone(), strict: def.strict }
     for col in def.columns {
         if field_number(t, col.name) != NONE { fail error("duplicate column name: ${col.name}") }
         let value = constant(p, col.default_expr)?
+        let declared = if def.strict { std.text.ascii_upper_str(col.declared) } else { col.declared.clone() }
+        let kind = if def.strict { strict_affinity(def.name, col.name, declared)? } else { affinity(declared) }
         t.fields.push(Field {
-            name: col.name.clone(), declared: col.declared.clone(), affinity: affinity(col.declared),
+            name: col.name.clone(), declared: move declared, affinity: kind,
             default_value: move value, default_sql: col.default_sql.clone(), not_null: col.not_null,
         })
         if col.auto { t.auto = true }
@@ -231,7 +235,10 @@ priv fn new_table(def: TableDef, exprs: [Expr], sql: str) -> Relation fails { Sq
     for i in 0..primary.len() { t.fields[primary[i]].primary = i + 1 }
     if primary.len() == 1 && same_name(t.fields[primary[0]].declared, "INTEGER") {
         t.rowid_column = primary[0]
+    } else if t.strict {
+        for id in primary { t.fields[id].not_null = true }
     }
+    if !def.checks.is_empty() { t.checks = compile_checks(t, def.checks)? }
     for i in 0..=def.uniques.len() {
         if i == def.primary_position && !primary.is_empty() && t.rowid_column == NONE {
             add_auto_index(mut t, primary.clone())

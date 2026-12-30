@@ -132,7 +132,7 @@ test "SQL malformed input fails cleanly" {
         "create table t(id int primary key, b int primary key)", "create table t(id default (?))",
         "select a from t left x", "insert into t values (1, 2),(3)", "select 1; drop table",
         "create index x on t(a, b desc)", "create table t(a integer primary key desc)",
-        "create table t(id int check(id > 0))", "create table t(a default current_timestamp)",
+        "create table t(id int check(id > ?))", "create table t(a default current_timestamp)",
         "create index x on t(a collate nocase)", "create table t(id int, primary key(id desc))",
         "select 1 union distinct select 2", "select ?32767", "create table t(a int references x)",
     ]

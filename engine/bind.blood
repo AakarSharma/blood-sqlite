@@ -11,6 +11,7 @@ namespace bloodsql
 }
 
 priv struct Program {
+    priv candidate: Option<view storage.Row> = .None,
     priv tables: [Relation],
     priv exprs: [Expr],
     priv params: [Value],
