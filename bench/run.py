@@ -23,6 +23,8 @@ from workloads import (
     MIN_ROWS,
     QUICK_SIZES,
     STATE_SQL,
+    WORKLOAD_VERSION,
+    WORKLOAD_VERSIONS,
     Case,
     create_database,
     make_cases,
@@ -590,7 +592,7 @@ def steady_section(options, candidate, root, scripts) -> Section:
         "steady-state",
         (reference_engine, candidate_engine),
         identities,
-        list(make_steady_cases(scripts)),
+        list(make_steady_cases(scripts, options.workload_version)),
     )
 
 
@@ -619,7 +621,14 @@ def run_suite(options, engines) -> dict:
             raise BenchmarkError(
                 "Both executables are identical. Use --self-test to validate the harness with SQLite."
             )
-        sections = [Section("cli", engines, identities, list(make_cases(scripts)))]
+        sections = [
+            Section(
+                "cli",
+                engines,
+                identities,
+                list(make_cases(scripts, options.workload_version)),
+            )
+        ]
         setups = {}
         if not options.cli_only:
             sections.append(steady_section(options, candidate, root, scripts))
@@ -714,6 +723,7 @@ def run_suite(options, engines) -> dict:
             "measurement_pairs": options.runs,
             "process_timeout_seconds": options.timeout,
             "scopes": [section.scope for section in sections],
+            "workload_version": options.workload_version,
         },
         "fixtures": fixture_metadata,
         "sections": reports,
@@ -825,6 +835,13 @@ def options_from(argv=None):
         type=int,
         nargs="+",
         help="unique event counts (default: 1000 5000 20000)",
+    )
+    parser.add_argument(
+        "--workload-version",
+        type=int,
+        choices=WORKLOAD_VERSIONS,
+        default=WORKLOAD_VERSION,
+        help=f"workload set (default: {WORKLOAD_VERSION})",
     )
     parser.add_argument(
         "--runs", type=int, help="number of measured pairs per case (default: 6)"

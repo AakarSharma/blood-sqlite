@@ -25,8 +25,10 @@ from run import (
     summarize,
 )
 from workloads import (
+    BASE_WORKLOAD_VERSION,
     MIN_ROWS,
     TEAM_COUNT,
+    WORKLOAD_VERSIONS,
     create_database,
     make_cases,
     make_steady_cases,
@@ -61,6 +63,15 @@ def matches(pattern, value):
 
 def integer(value, minimum=0):
     return type(value) is int and value >= minimum
+
+
+def configured_workload_version(config):
+    version = config.get("workload_version", BASE_WORKLOAD_VERSION)
+    require(
+        type(version) is int and version in WORKLOAD_VERSIONS,
+        "Unsupported workload version",
+    )
+    return version
 
 
 def unique_fields(items):
@@ -408,6 +419,11 @@ def verify_report(report) -> dict:
     check_provenance(report)
 
     config = report["config"]
+    version_field = (
+        ("workload_version",)
+        if isinstance(config, dict) and "workload_version" in config
+        else ()
+    )
     require(
         has_fields(
             config,
@@ -416,9 +432,11 @@ def verify_report(report) -> dict:
             "measurement_pairs",
             "process_timeout_seconds",
             "scopes",
+            *version_field,
         ),
         "Report configuration is incomplete",
     )
+    workload_version = configured_workload_version(config)
     rows, warmups, runs, scopes = (
         config[key]
         for key in ("row_counts", "warmup_pairs", "measurement_pairs", "scopes")
@@ -479,7 +497,9 @@ def verify_report(report) -> dict:
             )
             cli_candidate_sha = candidate_sha
         cases = list(
-            make_cases(scripts) if scope == "cli" else make_steady_cases(scripts)
+            make_cases(scripts, workload_version)
+            if scope == "cli"
+            else make_steady_cases(scripts, workload_version)
         )
         require(
             isinstance(section["cases"], list) and len(section["cases"]) == len(cases),
@@ -498,6 +518,7 @@ def verify_report(report) -> dict:
 def verify_live(report, sqlite, *, exact_fixtures=False, timeout=None):
     reference = Engine("live-sqlite", executable(sqlite), sqlite_cli=True)
     config = report["config"]
+    workload_version = configured_workload_version(config)
     timeout = timeout or config["process_timeout_seconds"]
     scripts = {rows: create_database(rows) for rows in config["row_counts"]}
     with TemporaryDirectory(prefix="blood-bench-verify-") as directory:
@@ -518,7 +539,11 @@ def verify_live(report, sqlite, *, exact_fixtures=False, timeout=None):
         inputs = Inputs(root, fixtures, {}, timeout)
         for section in report["sections"]:
             cli = section["scope"] == "cli"
-            cases = make_cases(scripts) if cli else make_steady_cases(scripts)
+            cases = (
+                make_cases(scripts, workload_version)
+                if cli
+                else make_steady_cases(scripts, workload_version)
+            )
             for item, case in zip(section["cases"], cases):
                 replay = (
                     case

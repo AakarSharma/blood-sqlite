@@ -7,6 +7,9 @@ from typing import Dict, Iterable, Iterator, Optional
 
 DEFAULT_SIZES = (1_000, 5_000, 20_000)
 QUICK_SIZES = (128, 1_024)
+BASE_WORKLOAD_VERSION = 1
+WORKLOAD_VERSION = 2
+WORKLOAD_VERSIONS = (BASE_WORKLOAD_VERSION, WORKLOAD_VERSION)
 MIN_ROWS = 8
 TEAM_COUNT = 32
 BUCKET_COUNT = 128
@@ -70,7 +73,7 @@ def create_database(rows: int) -> bytes:
     )
 
 
-def read_cases(rows: int) -> Iterator[Case]:
+def read_cases(rows: int, workload_version: int = WORKLOAD_VERSION) -> Iterator[Case]:
     probes = Random(486_217)
     hit_count = miss_count = 200
     hits_and_misses = []
@@ -208,6 +211,65 @@ def read_cases(rows: int) -> Iterator[Case]:
         {"queries": sort_queries, "limit": sort_limit},
     )
 
+    if workload_version >= 2:
+        yield from analytical_read_cases(rows)
+
+
+def analytical_read_cases(rows: int) -> Iterator[Case]:
+    team_limit = 3
+    yield Case(
+        "Top 3 per team",
+        rows,
+        "fixture",
+        sql(
+            [
+                "WITH ranked AS (SELECT team_id, id, score, "
+                "ROW_NUMBER() OVER (PARTITION BY team_id ORDER BY score DESC, id) AS team_rank FROM events) "
+                f"SELECT team_id, id, score FROM ranked WHERE team_rank <= {team_limit} ORDER BY team_id, team_rank;"
+            ]
+        ),
+        {"queries": 1, "limit_per_team": team_limit},
+    )
+
+    filtered_queries = 2
+    yield Case(
+        "Filtered aggregate",
+        rows,
+        "fixture",
+        sql(
+            [
+                "SELECT team_id, COUNT(*) FILTER (WHERE active), SUM(score) FILTER (WHERE active) "
+                "FROM events GROUP BY team_id ORDER BY team_id;"
+            ]
+            * filtered_queries
+        ),
+        {"queries": filtered_queries},
+    )
+
+    epoch_seconds = 1_704_067_200
+    event_step_seconds = 900
+    yield Case(
+        "Date bucketing",
+        rows,
+        "fixture",
+        sql(
+            [
+                f"SELECT date({epoch_seconds} + id * {event_step_seconds}, 'unixepoch') AS day, COUNT(*), SUM(score) "
+                "FROM events GROUP BY 1 ORDER BY 1;"
+            ]
+        ),
+        {"queries": 1, "timestamp_step_seconds": event_step_seconds},
+    )
+
+    document = "'{\"metrics\":{\"score\":' || score || ',\"active\":' || active || '}}'"
+    yield Case(
+        "JSON extraction",
+        rows,
+        "fixture",
+        sql([f"SELECT SUM(json_extract({document}, '$.metrics.score')) FROM events;"]),
+        {"queries": 1, "documents_extracted": rows},
+    )
+
 
 def write_cases(rows: int, creation_script: bytes) -> Iterator[Case]:
     yield Case(
@@ -337,7 +399,9 @@ def fixture_write_cases(rows: int) -> Iterator[Case]:
     )
 
 
-def make_cases(fixtures: Dict[int, bytes]) -> Iterator[Case]:
+def make_cases(
+    fixtures: Dict[int, bytes], workload_version: int = WORKLOAD_VERSION
+) -> Iterator[Case]:
     yield Case(
         "Startup and constant query", None, "memory", b"SELECT 1;\n", {"queries": 1}
     )
@@ -345,7 +409,7 @@ def make_cases(fixtures: Dict[int, bytes]) -> Iterator[Case]:
         yield from write_cases(rows, creation_script)
         for case in fixture_write_cases(rows):
             yield replace(case, name=f"File {case.name.lower()}")
-        for case in read_cases(rows):
+        for case in read_cases(rows, workload_version):
             yield replace(case, name=f"File {case.name.lower()}")
         yield Case(
             "File reopen and key hit",
@@ -356,9 +420,11 @@ def make_cases(fixtures: Dict[int, bytes]) -> Iterator[Case]:
         )
 
 
-def make_steady_cases(fixtures: Dict[int, bytes]) -> Iterator[Case]:
+def make_steady_cases(
+    fixtures: Dict[int, bytes], workload_version: int = WORKLOAD_VERSION
+) -> Iterator[Case]:
     for rows in fixtures:
-        for case in read_cases(rows):
+        for case in read_cases(rows, workload_version):
             yield replace(case, database="preloaded")
         for case in fixture_write_cases(rows):
             yield replace(

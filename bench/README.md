@@ -12,6 +12,8 @@ python3 bench/run.py --json benchmark.json > benchmark.md
 
 The default run records six measured pairs after two warm-up pairs per case. Use `--quick` for 128 and 1,024 events with four measured pairs and one warm-up pair. `--rows`, `--runs`, `--warmups` and `--timeout` override their respective defaults. Use `--candidate` or `--reference` to select another executable. Use `--cli-only` to skip the C adapter or `--sqlite-timer` to supply an adapter built against a specific SQLite library. Pass `--blood-compiler` with the compiler that built the candidate to record its version and build revision.
 
+Workload version 2 is the default. It runs 21 CLI cases and 18 in-memory cases per dataset size, plus a single CLI startup case. Pass `--workload-version 1` to repeat the earlier workload set.
+
 The Markdown table goes to stdout and progress goes to stderr. `--json` writes the raw data to a new file after all checks and measured runs pass. The runner generates temporary databases and fixtures locally and removes them on exit.
 
 ## Timed scopes
@@ -41,6 +43,10 @@ The Markdown table goes to stdout and progress goes to stderr. `--json` writes t
 | Group by | Run eight count and sum queries grouped by team. | Both |
 | Inner join | Run 16 primary key ranges of up to 128 rows and join each event to its team. | Both |
 | Sort with limit | Run eight unindexed descending sorts limited to 32 rows, with primary key tie-breaking. | Both |
+| Top 3 per team | Rank all events by descending score within each team, breaking ties by primary key, and return up to three per team. | Both, version 2 |
+| Filtered aggregate | Run two grouped counts and sums over active events using `FILTER`. | Both, version 2 |
+| Date bucketing | Group events by UTC date with timestamps spaced 15 minutes apart from 2024-01-01. Return each day's count and sum. | Both, version 2 |
+| JSON extraction | Construct a nested JSON document per event, extract its numeric score and sum the extracted scores. | Both, version 2 |
 | File reopen and key hit | Open a populated database file and return the last event by primary key. | CLI |
 
 The workload data uses deterministic integer and text values with 32 teams and 128 secondary-index buckets. Probe keys and ranges come from a fixed seed. Result order is explicit wherever a query returns multiple rows. Every file-based sample has a fresh copy of the SQLite-built fixture or starts from a new database file. File reads use the operating system's normal cache. The copies can be warm from filesystem activity during setup, so these measurements represent ordinary file opening and use on the benchmark machine.
@@ -60,7 +66,7 @@ python3 bench/verify.py benchmark.json
 python3 bench/verify.py benchmark.json --live
 ```
 
-The verifier checks format v2 reports against the workload generator in this checkout. It checks the payload checksum, workload SQL digests, case and operation counts, pair order, duration samples, timing summaries and median ratios. `--live` recreates the databases and replays the SQL with native SQLite to verify recorded stdout and ordered database state. Live verification can use `--reference` to select a SQLite executable. Add `--exact-fixtures` to check fixture bytes and file settings with the original SQLite build. The verifier takes no new benchmark timings.
+The verifier checks format v2 reports against the workload version recorded in their configuration. Reports without a workload version use the original workload set. It checks the payload checksum, workload SQL digests, case and operation counts, pair order, duration samples, timing summaries and median ratios. `--live` recreates the databases and replays the SQL with native SQLite to verify recorded stdout and ordered database state. Live verification can use `--reference` to select a SQLite executable. Add `--exact-fixtures` to check fixture bytes and file settings with the original SQLite build. The verifier takes no new benchmark timings.
 
 Pass `--sha256` with the full file digest from a trusted copy to check the report byte for byte. The embedded checksum catches changes to the payload and the live replay checks recorded SQLite results. Historical elapsed times come from the report's raw samples.
 

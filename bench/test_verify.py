@@ -16,6 +16,7 @@ from run import (
     run_suite,
 )
 from verify import read_report, verify_live, verify_report
+from workloads import BASE_WORKLOAD_VERSION, WORKLOAD_VERSION
 
 
 @unittest.skipUnless(shutil.which("sqlite3"), "requires the native SQLite CLI")
@@ -23,7 +24,7 @@ class VerifierTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.sqlite = executable("sqlite3")
-        engines = (
+        cls.engines = (
             Engine("sqlite-reference", cls.sqlite, sqlite_cli=True),
             Engine("sqlite-control", cls.sqlite, sqlite_cli=True),
         )
@@ -40,7 +41,7 @@ class VerifierTests(unittest.TestCase):
             ]
         )
         with contextlib.redirect_stderr(io.StringIO()):
-            cls.original = run_suite(options, engines)
+            cls.original = run_suite(options, cls.engines)
 
     def setUp(self):
         self.report = deepcopy(self.original)
@@ -104,6 +105,42 @@ class VerifierTests(unittest.TestCase):
         verify_report(self.report)
         with self.assertRaisesRegex(BenchmarkError, "Live stdout digest differs"):
             verify_live(self.report, self.sqlite)
+
+    def test_unversioned_legacy_report_still_verifies(self):
+        options = options_from(
+            [
+                "--self-test",
+                "--cli-only",
+                "--rows",
+                "8",
+                "--runs",
+                "2",
+                "--warmups",
+                "0",
+                "--workload-version",
+                str(BASE_WORKLOAD_VERSION),
+            ]
+        )
+        with contextlib.redirect_stderr(io.StringIO()):
+            legacy = run_suite(options, self.engines)
+        self.assertEqual(
+            legacy["config"].pop("workload_version"), BASE_WORKLOAD_VERSION
+        )
+        legacy["payload_sha256"] = payload_sha256(legacy)
+        self.assertEqual(verify_report(legacy)["cases"], 18)
+        verify_live(legacy, self.sqlite, exact_fixtures=True)
+
+    def test_workload_version_cannot_be_missing_from_extended_report(self):
+        self.assertEqual(
+            self.report["config"].pop("workload_version"), WORKLOAD_VERSION
+        )
+        self.reseal()
+        with self.assertRaisesRegex(BenchmarkError, "Missing or unexpected cases"):
+            verify_report(self.report)
+        self.report["config"]["workload_version"] = WORKLOAD_VERSION + 1
+        self.reseal()
+        with self.assertRaisesRegex(BenchmarkError, "Unsupported workload version"):
+            verify_report(self.report)
 
 
 class ReportFileTests(unittest.TestCase):

@@ -25,6 +25,7 @@ from run import (
 from verify import verify_live, verify_report
 from workloads import (
     TEAM_COUNT,
+    WORKLOAD_VERSION,
     create_database,
     fixture_write_cases,
     read_cases,
@@ -117,8 +118,24 @@ class SQLiteFixtureTests(unittest.TestCase):
             ["cli", "steady-state"],
         )
         cli, steady = report["sections"]
-        self.assertEqual(len(cli["cases"]), 18)
-        self.assertEqual(len(steady["cases"]), 14)
+        self.assertEqual(report["config"]["workload_version"], WORKLOAD_VERSION)
+        self.assertEqual(len(cli["cases"]), 22)
+        self.assertEqual(len(steady["cases"]), 18)
+        cli_by_name = {case["name"]: case for case in cli["cases"]}
+        steady_by_name = {case["name"]: case for case in steady["cases"]}
+        for name in (
+            "Top 3 per team",
+            "Filtered aggregate",
+            "Date bucketing",
+            "JSON extraction",
+        ):
+            with self.subTest(workload=name):
+                cli_case = cli_by_name[f"File {name.lower()}"]
+                steady_case = steady_by_name[name]
+                self.assertEqual(cli_case["sql"], steady_case["sql"])
+                self.assertEqual(
+                    cli_case["expected_stdout"], steady_case["expected_stdout"]
+                )
         for section in (cli, steady):
             for case in section["cases"]:
                 first, second, third = case["pairs"]
@@ -138,7 +155,7 @@ class SQLiteFixtureTests(unittest.TestCase):
         self.assertIn("## Steady-state SQL time", markdown(report))
         self.assertEqual(
             verify_report(report),
-            {"cases": 32, "warmup_pairs": 32, "measured_pairs": 64},
+            {"cases": 40, "warmup_pairs": 40, "measured_pairs": 80},
         )
         verify_live(report, self.engine.executable, exact_fixtures=True)
 
