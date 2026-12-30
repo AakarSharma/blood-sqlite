@@ -1,0 +1,50 @@
+namespace bloodsql
+
+// All I/O and flushes reach the real provider. std.sys.Process.exit uses _exit,
+// bypassing defers so SQLite must recover the exact on-disk journal.
+priv layer CrashBoundary(target: str): std.sys.Fs needs { std.sys.Fs, std.sys.Process } {
+    let phase: std.sync.Atomic<u32> = std.sync.Atomic.new(0u32)
+    let transaction: std.sync.Atomic<u32> = std.sync.Atomic.new(0u32)
+
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        let tx = transaction.load(.Relaxed)
+        if at > 0 && bytes.len() == 4096 && phase.load(.Relaxed) == 1 &&
+            target.ends_with("/$tx-partial.db") {
+            let old = std.bytes.Bytes.new()
+            assert std.sys.Fs.read_at(fd, at, bytes.len(), mut old)? == bytes.len()
+            let first: u64 = 0
+            while first < bytes.len() && old.view_of()[first] == bytes[first] { first += 1 }
+            if first + 1 < bytes.len() {
+                let n = std.sys.Fs.write_at(fd, at, bytes[..first + 1])?
+                assert n == first + 1
+                std.sys.Process.exit(82)
+            }
+        }
+        let n = std.sys.Fs.write_at(fd, at, bytes)?
+        if at == 0 && n == bytes.len() {
+            if n > 4096 && std.bytes.load_u64_be(bytes, 0) == 0 {
+                let _ = transaction.fetch_add(1u32, .Relaxed)
+                phase.store(0u32, .Relaxed)
+            } else if n == 12 && std.bytes.load_u64_be(bytes, 0) == 0xd9d505f920a163d7 {
+                phase.store(1u32, .Relaxed)
+            } else if n == 28 && bytes.all({ b => b == 0 }) {
+                phase.store(2u32, .Relaxed)
+            }
+        }
+        n
+    }
+
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        std.sys.Fs.sync(fd, how)?
+        let tx = transaction.load(.Relaxed)
+        if std.sys.Fs.stat_fd(fd)?.file_id() == std.sys.Fs.lstat(target)?.file_id() {
+            if target.ends_with("/$tx-database.db") { std.sys.Process.exit(83) }
+        } else {
+            let state = phase.load(.Relaxed)
+            if state == 0 && target.ends_with("/$tx-body.db") { std.sys.Process.exit(80) }
+            if state == 1 && target.ends_with("/$tx-hot.db") { std.sys.Process.exit(81) }
+            if state == 2 && target.ends_with("/$tx-committed.db") { std.sys.Process.exit(84) }
+        }
+    }
+    ..
+}

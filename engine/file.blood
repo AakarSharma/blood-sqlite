@@ -126,7 +126,7 @@ priv fn persist_changes(mut db: Database, path: str, mut previous: Option<std.sy
 }
 
 priv fn run_file(path: str, sql: str, flags: Options, mut output: Vec<u8>)
-    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, SqlError } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { std.sys.IoError, SqlError } {
     let previous = inspect_file(path)?
     let db = Database.new()
     if previous is .Some(info) {
@@ -158,7 +158,7 @@ priv fn run_file(path: str, sql: str, flags: Options, mut output: Vec<u8>)
 }
 
 priv fn execute_file(path: str, sql: str, flags: Options, mut output: Vec<u8>)
-    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, SqlError } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { std.sys.IoError, SqlError } {
     if flags.readonly { return run_file(path, sql, flags, mut output)? }
     let .Some(lock) = std.sys.Fs.try_lock_path(path)? else { fail error("database is locked") }
     defer std.sys.Fs.Lock.release(move lock)

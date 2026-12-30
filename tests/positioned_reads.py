@@ -37,10 +37,14 @@ def main():
             ROOT / "tests" / "patch_native.blood.fixture",
             workspace / "engine" / "patch_file_tests.blood",
         )
+        shutil.copyfile(
+            ROOT / "tests" / "journal_native.blood.fixture",
+            workspace / "engine" / "rollback_file_tests.blood",
+        )
         subprocess.run(
             [
                 compiler, "--frozen", "test", "--engine", "native",
-                "-k", "positioned reads", "-k", "fsync writes", "-k", "page publisher",
+                "-k", "positioned reads", "-k", "fsync writes", "-k", "page publisher", "-k", "rollback journal",
             ],
             cwd=workspace,
             check=True,

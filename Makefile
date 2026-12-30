@@ -32,6 +32,7 @@ integration: $(BINARY)
 	$(PYTHON) tests/storage_interop.py
 	$(PYTHON) tests/page_commits.py
 	BLOOD="$(BLOOD)" $(PYTHON) tests/positioned_reads.py
+	BLOOD="$(BLOOD)" $(PYTHON) tests/journal_recovery.py
 	$(PYTHON) tests/wal_snapshot.py
 	$(PYTHON) tests/window_sql.py
 	$(PYTHON) tests/json_sql.py

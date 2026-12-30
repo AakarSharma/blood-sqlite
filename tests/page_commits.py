@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -91,6 +92,33 @@ class PageCommits(unittest.TestCase):
                     COMMIT;
                     INSERT INTO jobs VALUES (0,-3,42000,'replaced');
                 """, 5, page_size=size)
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "requires the rollback journal writer")
+    def test_bounded_updates_respect_sqlite_locks_and_preserve_the_inode(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "locked.db"
+            create_fixture(path, 4096, True)
+            path.chmod(0o640)
+            initial = path.read_bytes()
+            original = path.stat()
+            command = [CLI, str(path), "UPDATE jobs SET units=units+1 WHERE id=0;"]
+            journal = Path(f"{path}-journal")
+            for begin in ("BEGIN", "BEGIN IMMEDIATE"):
+                with self.subTest(begin=begin), closing(sqlite3.connect(path)) as reader:
+                    reader.execute(begin)
+                    reader.execute("SELECT * FROM jobs LIMIT 1").fetchone()
+                    blocked = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(blocked.returncode, 1)
+                    self.assertIn(b"locked", blocked.stderr)
+                    self.assertFalse(journal.exists())
+                    self.assertEqual(path.read_bytes(), initial)
+            subprocess.run(command, check=True, capture_output=True, timeout=5)
+            self.assertFalse(journal.exists())
+            self.assertEqual(path.stat().st_ino, original.st_ino)
+            self.assertEqual(path.stat().st_mode, original.st_mode)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                self.assertEqual(db.execute("SELECT units FROM jobs WHERE id=0").fetchone(), (1,))
 
     def test_savepoint_then_late_failure_keeps_previous_commits(self):
         self.compare("""

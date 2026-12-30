@@ -11,7 +11,7 @@ priv fn narrow_batch(tables: [Relation]) -> bool {
     let count: u64 = 0
     for t in tables {
         count += t.rows.len()
-        if count > 128 || (!t.indexes.is_empty() && t.rows.len() > 16) { return false }
+        if count > 128 { return false }
     }
     true
 }
@@ -26,9 +26,10 @@ priv fn sparse_commit(data: [u8], catalog: Catalog) -> Option<SparseCommit> from
     if !narrow_batch(catalog.tables) { return .None }
     let .Some(changes) = storage.PageChanges.start(data, catalog.format) else { return .None }
     let .Some(plans) = storage_plans(catalog, false) else { return .None }
-    // Scattered copy-on-write extents cost more than a sequential rewrite
-    // once enough of the file changes. Bound both pending and retained pages.
-    let budget = std.num.min(32u64, 2 + data.len() / 524288)
+    // Bound scattered I/O and the number of shadow pages retained across commits.
+    let budget = if catalog.format.page_size < JOURNAL_HEADER {
+        std.num.min(32u64, 2 + data.len() / 524288)
+    } else { std.num.min(48u64, 6 + data.len() / 262144) }
     .Some(SparseCommit { changes, plans, before: row_snapshot(catalog.tables), budget })
 }
 
@@ -52,30 +53,48 @@ priv fn applied_pages(mut sparse: SparseCommit, mut catalog: Catalog) {
     sparse.changes.mark_published()
 }
 
+priv fn next_change(mut db: Database, mut todo: Vec<Prepared>, flags: Options, mut output: Vec<u8>)
+    -> bool fails { SqlError } {
+    while todo.try_pop() is .Some(stmt) {
+        let rows = execute_once(mut db, move stmt)?
+        append_rows(mut output, rows, flags)
+        if db.dirty && db.savepoints.is_empty() { return true }
+    }
+    false
+}
+
 priv fn run_edits(
     move db: Database, move statements: Vec<Prepared>, base: [storage.Backing],
     data: [u8], path: str, initial: std.sys.Stat, flags: Options, mut output: Vec<u8>,
-) needs { std.sys.Fs, std.os.Libc } fails { SqlError, std.sys.IoError } {
+) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { SqlError, std.sys.IoError } {
+    statements.reverse()
     let previous = Option<std.sys.Stat>.Some(initial)
-    let sparse: Option<SparseCommit> = if flags.fsync && std.os.target() is .MacOs && initial.mode & 0o200 != 0 && data.len() >= 1048576 {
+    let stride = db.catalog.format.page_size
+    let journal = stride >= JOURNAL_HEADER && data.len() >= 98304 && std.os.target() is .MacOs | .Linux
+    let clone = stride < JOURNAL_HEADER && data.len() >= 1048576 && std.os.target() is .MacOs
+    let session: Option<SparseCommit> = if flags.fsync && initial.mode & 0o7000 == 0 &&
+        initial.mode & 0o200 != 0 && initial.file_id().is_some() && (journal || clone) {
         sparse_commit(data, db.catalog)
     } else { .None }
-    for prepared in move statements {
-        let rows = execute_once(mut db, move prepared)?
-        if db.dirty && db.savepoints.is_empty() {
-            let published = false
-            if previous.clone() is .Some(info) && move sparse is .Some(candidate) {
-                if prepare_pages(mut candidate, data, db.catalog)? &&
-                    publish_pages(path, info, db.catalog.format.page_size, candidate.changes.pages())? {
-                    previous = inspect_file(path)?
-                    applied_pages(mut candidate, mut db.catalog)
-                    db.dirty = false
-                    published = true
-                    sparse = .Some(move candidate)
-                } else { sparse = .None }
-            } else { sparse = .None }
-            if !published { persist_changes(mut db, path, mut previous, base)? }
+    if !next_change(mut db, mut statements, flags, mut output)? { return }
+    if move session is .Some(sparse) && prepare_pages(mut sparse, data, db.catalog)? {
+        if journal {
+            let last = provide { PosixFlush(0) } {
+                journal_commits(path, initial, data, mut sparse, mut db, mut statements, flags, mut output)?
+            }
+            previous = .Some(last)
+        } else {
+            while previous is .Some(info) && publish_pages(path, info, stride, sparse.changes.pages())? {
+                previous = inspect_file(path)?
+                applied_pages(mut sparse, mut db.catalog)
+                db.dirty = false
+                if !next_change(mut db, mut statements, flags, mut output)? { return }
+                if !prepare_pages(mut sparse, data, db.catalog)? { break }
+            }
         }
-        append_rows(mut output, rows, flags)
+    }
+    loop {
+        persist_changes(mut db, path, mut previous, base)?
+        if !next_change(mut db, mut statements, flags, mut output)? { return }
     }
 }

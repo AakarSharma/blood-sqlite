@@ -114,7 +114,7 @@ priv fn measure(mut db: Database, sql: str, flags: Options, mut output: Vec<u8>)
 }
 
 priv fn run_cli(flags: Options, sql: str, mut output: Vec<u8>)
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { SqlError, std.sys.IoError, std.Malformed } {
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.sys.Random } fails { SqlError, std.sys.IoError, std.Malformed } {
     if flags.wal is .Some(wal) {
         let db = open_wal_pair(flags.path, wal)?
         return execute_memory(mut db, sql, flags, mut output)?
@@ -151,7 +151,7 @@ priv fn read_batch_sql() -> str needs { std.sys.Stdio } fails { std.sys.IoError,
 }
 
 priv fn launch(flags: Options, mut out: Vec<u8>) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.Malformed, SqlError } {
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.sys.Random } fails { std.sys.IoError, std.Malformed, SqlError } {
     let terminal = flags.sql.is_none() && flags.setup.is_empty() && std.sys.Stdio.is_tty(0)
     let interactive = if flags.interactive is .Some(enabled) { enabled } else { terminal }
     if interactive { return run_shell(flags, terminal)? }
@@ -160,7 +160,7 @@ priv fn launch(flags: Options, mut out: Vec<u8>) -> u8
     0
 }
 
-priv fn cli() -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+priv fn cli() -> u8 needs { std.sys.Random, std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let args = std.os.args()
     if !args.is_empty() && (args[0] == "--help" || args[0] == "-h") {
         std.sys.Stdio.write_out(USAGE)?

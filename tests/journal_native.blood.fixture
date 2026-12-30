@@ -1,0 +1,171 @@
+namespace bloodsql
+
+@derive(Copy)
+priv enum JournalFault {
+    Short, ShortRead, Stalled, Locked, Mode, BodySync, DirSync, HeaderWrite, HeaderSync,
+    PageWrite, DbSync, ClearWrite, ClearSync, Replace, Sidecar, LateWal, Shrink, Truncate, FinalSync,
+}
+
+priv layer JournalFailure(path: str, fault: JournalFault): std.sys.Fs needs { std.sys.Fs } {
+    // Each commit syncs the body, active header, database, then inactive header.
+    let phase: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let failed: std.sync.Atomic<u32> = std.sync.Atomic.new(0u32)
+
+    fn lock(fd: std.os.Fd, how: std.os.FlockMode) fails { std.sys.IoError } {
+        assert how is .RangeExclusive { start, len } && start == 1073741824 && len == 512
+        if fault is .Locked { fail std.sys.io_of(std.os.EAGAIN, path) }
+        std.sys.Fs.lock(fd, how)?
+    }
+
+    fn open_mode_os(name: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        assert how is .CreateNew && mode == 0o600
+        std.sys.Fs.open_mode_os(name, how, if fault is .Mode { 0o400 } else { mode })?
+    }
+
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } {
+        if fault is .Truncate { fail std.sys.io_of(std.os.EIO, path) }
+        std.sys.Fs.truncate(fd, len)?
+    }
+
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes)
+        -> u64 fails { std.sys.IoError } {
+        std.sys.Fs.read_at(fd, at, if fault is .ShortRead { len - 1 } else { len }, mut into)?
+    }
+
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        assert failed.load(.Relaxed) == 0
+        let step = phase.load(.Relaxed)
+        if fault is .Stalled || (fault is .HeaderWrite && step == 1) || (fault is .PageWrite && step == 2) {
+            let partial: u64 = if step == 2 { 28 } else { 7 }
+            if at == 0 { return std.sys.Fs.write_at(fd, at, bytes[..partial])? }
+            failed.store(1, .Relaxed)
+            return 0
+        }
+        if fault is .ClearWrite && step == 3 {
+            failed.store(1, .Relaxed)
+            fail std.sys.io_of(std.os.EIO, path)
+        }
+        let n = if fault is .Short { std.num.min(43u64, bytes.len()) } else { bytes.len() }
+        std.sys.Fs.write_at(fd, at, bytes[..n])?
+    }
+
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        assert failed.load(.Relaxed) == 0
+        let step = phase.fetch_add(1, .Relaxed)
+        let name = "$path-journal"
+        let target = if step % 4 == 2 { path } else { name }
+        assert how is .Stable && std.sys.Fs.stat_fd(fd)?.file_id() == std.sys.Fs.lstat(target)?.file_id()
+        let log = std.sys.Fs.read(name)?
+        if step % 4 == 0 { assert log[..12] == [0u8; 12] }
+        else if step % 4 == 3 { assert log[..28] == [0u8; 28] }
+        else { assert std.bytes.load_u64_be(log, 0) == JOURNAL_MAGIC }
+        if (fault is .BodySync && step == 0) || (fault is .HeaderSync && step == 1) ||
+            (fault is .DbSync && step == 2) || (fault is .ClearSync && step == 3) ||
+            (fault is .Shrink && step == 5) {
+            failed.store(1, .Relaxed)
+            fail std.sys.io_of(std.os.EIO, path)
+        }
+        std.sys.Fs.sync(fd, how)?
+        if (step == 0 && fault is .Sidecar) || (step == 1 && fault is .LateWal) {
+            std.sys.Fs.write("$path-wal", b"late wal")?
+        }
+        if step == 2 && fault is .Replace { std.sys.Fs.write("$path-journal", b"replacement")? }
+    }
+
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        if (fault is .DirSync && phase.load(.Relaxed) == 1) || (fault is .FinalSync && phase.load(.Relaxed) == 12) {
+            failed.store(1, .Relaxed)
+            fail std.sys.io_of(std.os.EIO, path)
+        }
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    ..
+}
+
+priv fn check_journal_fault(path: str, fault: JournalFault)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, SqlError } {
+    let source = Database.new()
+    let _ = batch(mut source, "CREATE TABLE a(id INTEGER PRIMARY KEY,x);
+        CREATE TABLE b(id INTEGER PRIMARY KEY,x); CREATE TABLE c(id INTEGER PRIMARY KEY,x);
+        INSERT INTO a VALUES(1,1); INSERT INTO b VALUES(1,x'd9d505f920a163d7000000010102030400000004');
+        INSERT INTO c VALUES(1,3)")?
+    let data = source.to_image()?
+    std.sys.Fs.write(path, data)?
+    let before = std.sys.Fs.lstat(path)?
+    let sql = "BEGIN; UPDATE a SET x=11 WHERE id=1; UPDATE b SET x=12 WHERE id=1;
+        UPDATE c SET x=13 WHERE id=1; COMMIT; UPDATE a SET x=21 WHERE id=1; UPDATE a SET x=31 WHERE id=1"
+    let .Some(batch) = prepare_edits(data, sql)? else { fail error("expected edit batch") }
+    let .Some(sparse) = sparse_commit(data, batch.db.catalog) else { fail error("expected page patches") }
+    let out: Vec<u8> = []
+    batch.statements.reverse()
+    assert next_change(mut batch.db, mut batch.statements, Options {}, mut out)?
+    assert prepare_pages(mut sparse, data, batch.db.catalog)?
+    let active = fault is .HeaderSync | .DbSync | .PageWrite | .ClearWrite | .Shrink | .LateWal
+    let success = try {
+        let after = provide { std.sys.Random.Fixed, JournalFailure(path, fault) } {
+            journal_commits(path, before, data, mut sparse, mut batch.db, mut batch.statements, Options {}, mut out)?
+        }
+        assert after == std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        SqlError { message } => {
+            if fault is .Locked { assert message == "database is locked" }
+            if active || fault is .HeaderWrite | .ClearSync | .Replace { assert message.contains("SQLite") }
+            false
+        },
+        std.sys.IoError { .. } => {
+            assert !(active || fault is .HeaderWrite | .ClearSync | .Replace | .Locked)
+            false
+        },
+    }
+    assert success == (fault is .Short)
+    let remaining: u64 = if fault is .Short | .FinalSync { 0 } else if fault is .Shrink | .Truncate { 1 } else { 2 }
+    assert batch.statements.len() == remaining
+    let db = std.sys.Fs.read(path)?
+    let name = "$path-journal"
+    if fault is .Replace {
+        assert std.sys.Fs.read(name)? == b"replacement"
+    } else if active {
+        let log = std.sys.Fs.read(name)?
+        let pages: u64 = if fault is .Shrink { 2 } else { 4 }
+        assert log.len() == 4096 + 4104 * pages
+        assert std.bytes.load_u64_be(log, 0) == JOURNAL_MAGIC
+        assert std.bytes.load_u32_be(log, 8).to_u64() == pages
+        let prior = if fault is .Shrink { db } else { data }
+        for i in 0..pages {
+            let start = 4096 + 4104 * i
+            assert std.bytes.load_u32_be(log, start).to_u64() == i + 1
+            assert log[start + 4..start + 4100] == prior[i * 4096..(i + 1) * 4096]
+        }
+        // The old BLOB mimics a second header just beyond the shorter transaction.
+        if pages == 4 { assert std.bytes.load_u64_be(log, 16384) == JOURNAL_MAGIC }
+    } else if fault is .ClearSync {
+        let log = std.sys.Fs.read(name)?
+        assert log[..28] == [0u8; 28]
+    } else if fault is .HeaderWrite {
+        let log = std.sys.Fs.read(name)?
+        assert std.bytes.load_u64_be(log, 0) == JOURNAL_MAGIC & 0xffffffffffffff00
+    } else { assert file_stat(name)?.is_none() }
+    if fault is .Sidecar | .LateWal { assert std.sys.Fs.read("$path-wal")? == b"late wal" }
+    if fault is .PageWrite {
+        assert db[..24] == data[..24] && db[24..28] != data[24..28] && db[28..] == data[28..]
+    } else if remaining < 2 || fault is .DbSync | .ClearSync | .ClearWrite | .Replace {
+        let loaded = Database.from_image(db)?
+        let expected: i64 = if remaining == 0 { 31 } else { 11 }
+        assert loaded.catalog.tables[0].rows[0].values[1] == .Int(expected)
+        assert loaded.catalog.tables[1].rows[0].values[1] == .Int(12)
+        assert loaded.catalog.tables[2].rows[0].values[1] == .Int(13)
+    } else { assert db == data }
+}
+
+test "rollback journal handles partial I/O, preserves original pages and truncates stale records" {
+    provide { std.sys.Host, std.os.Libc } {
+        for fault in [JournalFault.Short, .ShortRead, .Stalled, .Locked, .Mode, .BodySync, .DirSync,
+            .HeaderWrite, .HeaderSync, .PageWrite, .DbSync, .ClearWrite, .ClearSync, .Replace,
+            .Sidecar, .LateWal, .Shrink, .Truncate, .FinalSync] {
+            let tmp = std.r#test.TempDir.with_prefix("journal")?
+            defer std.r#test.TempDir.close_quiet(move tmp)
+            check_journal_fault(std.path.join(std.r#test.TempDir.path(tmp), "live.db"), fault)?
+        }
+    }
+}

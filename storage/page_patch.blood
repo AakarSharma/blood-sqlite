@@ -280,6 +280,17 @@ priv fn patchable_rows(rows: [Row], fields: u64) -> bool {
     true
 }
 
+// The materialized rows cover the entire SQL batch. A long series of
+// individual edits can still be cheap even when the union is much larger.
+priv fn small_delta(before: [Row], after: [Row], limit: u64) -> bool {
+    let active = std.num.max(before.len(), after.len())
+    if active <= limit { return true }
+    for i in 0..std.num.min(before.len(), after.len()) {
+        if before[i].rowid == after[i].rowid && same_row(before[i], after[i]) { active -= 1 }
+    }
+    active <= limit
+}
+
 // Both row lists contain the entire materialized key range. Declining any
 // edit invalidates this candidate. No file has been touched at this point.
 pub fn PageChanges.table(
@@ -288,6 +299,7 @@ pub fn PageChanges.table(
     if !valid_plan(plan) || !patchable_rows(before, plan.fields) || !patchable_rows(after, plan.fields) {
         return false
     }
+    if !small_delta(before, after, if plan.index == 0 { 128 } else { 16 }) { return false }
     let i: u64 = 0
     let j: u64 = 0
     while i < before.len() || j < after.len() {

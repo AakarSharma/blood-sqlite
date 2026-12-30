@@ -1,0 +1,177 @@
+namespace bloodsql
+
+// SQLite rollback journals reserve one sector for the activation header.
+// Keep page writes at least this large so adjacent records do not share it.
+priv const JOURNAL_HEADER: u64 = 4096
+priv const JOURNAL_MAGIC: u64 = 0xd9d505f920a163d7
+
+// Read the live before-images. An earlier transaction in this batch may
+// already have replaced a leaf or appended new pages.
+priv fn rollback_record(fd: std.os.Fd, size: u64, stride: u64, pages: [storage.PagePatch])
+    -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let random = std.sys.Random.bytes(4) catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, ""),
+    }
+    let nonce = std.bytes.load_u32_be(random, 0)
+    let out = std.bytes.Bytes.with_capacity(JOURNAL_HEADER + (stride + 8) * pages.len())
+    out.resize(JOURNAL_HEADER, 0)
+    out.put_u32_be(12, nonce)
+    out.put_u32_be(16, (size / stride).to_u32())
+    out.put_u32_be(20, JOURNAL_HEADER.to_u32())
+    out.put_u32_be(24, stride.to_u32())
+    for page in pages {
+        if !page.dirty || page.number > size / stride { continue }
+        out.push_u32_be(page.number.to_u32())
+        let start = out.len()
+        if std.sys.Fs.read_at(fd, (page.number - 1) * stride, stride, mut out)? != stride {
+            fail std.sys.io_of(std.os.EIO, "")
+        }
+        let sum = nonce
+        let i = stride
+        while i >= 200 {
+            i -= 200
+            sum = sum.wrapping_add(out.view_of()[start + i].to_u32())
+        }
+        out.push_u32_be(sum)
+    }
+    move out
+}
+
+priv fn write_block(fd: std.os.Fd, at: u64, bytes: [u8])
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 0
+    while n < bytes.len() {
+        let wrote = std.sys.Fs.write_at(fd, at + n, bytes[n..])?
+        if wrote == 0 || wrote > bytes.len() - n { fail std.sys.io_of(std.os.EIO, "") }
+        n += wrote
+    }
+}
+
+priv struct JournalFiles {
+    priv db: view std.os.Fd,
+    priv log: view std.os.Fd,
+    priv target: str,
+    priv name: str,
+    priv directory: std.path.OsPath,
+}
+
+priv struct CommitState {
+    priv previous: std.sys.Stat,
+    priv identity: std.sys.Stat,
+    priv hot: bool = false,
+    priv created: bool = true,
+}
+
+priv fn journal_info(files: JournalFiles, state: CommitState) -> std.sys.Stat from {}
+    needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
+    let stat = std.sys.Fs.stat_fd(files.log)?
+    if stat.file_id().is_none() || stat.kind != .File || stat.nlink != 1 || stat.file_id() != state.identity.file_id() ||
+        std.sys.Fs.lstat(files.name)? != stat { fail error("rollback journal changed") }
+    stat
+}
+
+priv fn verified_target(files: JournalFiles) -> std.sys.Stat from {}
+    needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
+    let path = files.target
+    let now = std.sys.Fs.stat_fd(files.db)?
+    if now.nlink != 1 || now != std.sys.Fs.lstat(path)? || file_stat("$path-wal")?.is_some() ||
+        file_stat("$path-shm")?.is_some() { fail error("database changed during journal commit") }
+    now
+}
+
+priv fn sync_change(files: JournalFiles, mut state: CommitState, stride: u64, pages: [storage.PagePatch])
+    needs { std.sys.Fs, std.sys.Random } fails { SqlError, std.sys.IoError } {
+    if journal_info(files, state)? != state.identity || state.identity.mode & 0o777 != 0o600 ||
+        verified_target(files)? != state.previous {
+        fail error("database or journal changed between commits")
+    }
+    let extent = patch_extent(state.previous.len, stride, pages)?
+    let log = rollback_record(files.db, state.previous.len, stride, pages)?
+    // Sync a complete, inactive journal before publishing its magic. A smaller
+    // transaction must not leave stale sector-aligned records for recovery.
+    write_block(files.log, 0, log.view_of())?
+    if state.identity.len > log.len() { std.sys.Fs.truncate(files.log, log.len())? }
+    std.sys.Fs.sync(files.log, .Stable)?
+    if state.created {
+        std.sys.Fs.sync_dir_os(files.directory)?
+        state.created = false
+    }
+    if verified_target(files)? != state.previous || journal_info(files, state)?.len != log.len() {
+        fail error("database changed before commit")
+    }
+    log.put_u64_be(0, JOURNAL_MAGIC)
+    log.put_u32_be(8, ((log.len() - JOURNAL_HEADER) / (stride + 8)).to_u32())
+    state.hot = true
+    write_block(files.log, 0, log.view_range(0, 12))?
+    std.sys.Fs.sync(files.log, .Stable)?
+    let saved = journal_info(files, state)?
+    if saved.len != log.len() || verified_target(files)? != state.previous {
+        fail error("database changed during journal activation")
+    }
+    for page in pages {
+        if page.dirty { write_block(files.db, (page.number - 1) * stride, page.bytes.view_of())? }
+    }
+    std.sys.Fs.sync(files.db, .Stable)?
+    let now = verified_target(files)?
+    if now.len != extent || journal_info(files, state)? != saved {
+        fail error("database or journal changed during write")
+    }
+    // Clearing the header commits this transaction even if the next SQL fails.
+    write_block(files.log, 0, [0u8; 28])?
+    std.sys.Fs.sync(files.log, .Stable)?
+    state.hot = false
+    state.previous = now
+    state.identity = journal_info(files, state)?
+}
+
+priv fn clear_journal(files: JournalFiles, state: CommitState)
+    needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
+    let _ = journal_info(files, state)?
+    std.sys.Fs.remove(files.name)?
+    std.sys.Fs.sync_dir_os(files.directory)?
+}
+
+priv fn journal_commits(
+    path: str, initial: std.sys.Stat, data: [u8], mut sparse: SparseCommit,
+    mut db: Database, mut todo: Vec<Prepared>, flags: Options, mut output: Vec<u8>,
+) -> std.sys.Stat from {} needs { std.sys.Fs, std.sys.Random } fails { SqlError, std.sys.IoError } {
+    if inspect_file(path)? != .Some(initial) { fail error("database changed before journal") }
+    let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    // Cover SQLite's pending, reserved and shared lock bytes until cleanup.
+    std.sys.Fs.lock(fd, .RangeExclusive { start: 1073741824, len: 512 }) catch {
+        std.sys.IoError { kind: .WouldBlock | .Denied, .. } => fail error("database is locked"),
+        std.sys.IoError { kind: .Other { code }, .. } if code == std.os.EAGAIN => fail error("database is locked"),
+        _ => ?,
+    }
+    if std.sys.Fs.stat_fd(fd)? != initial || inspect_file(path)? != .Some(initial) {
+        fail error("database changed on open")
+    }
+    let name = "$path-journal"
+    let directory = std.path.OsPath.from_str(std.path.parent(path) ?? ".")
+    let journal = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(name), .CreateNew, 0o600)?
+    defer std.sys.Fs.close_quiet(move journal)
+    let files = JournalFiles { db: fd, log: journal, target: path.clone(), name, directory }
+    let state = CommitState { previous: initial, identity: std.sys.Fs.stat_fd(journal)? }
+    try {
+        loop {
+            sync_change(files, mut state, db.catalog.format.page_size, sparse.changes.pages())?
+            applied_pages(mut sparse, mut db.catalog)
+            db.dirty = false
+            if !next_change(mut db, mut todo, flags, mut output)? || !prepare_pages(mut sparse, data, db.catalog)? { break }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } if state.hot => {
+            fail error("commit interrupted ($kind). Preserve the files and verify the database and journal match before SQLite recovery")
+        },
+        SqlError { message } if state.hot => {
+            fail error("$message. Preserve the files and verify the database and journal match before SQLite recovery")
+        },
+        e => {
+            clear_journal(files, state)?
+            fail move e
+        }
+    }
+    clear_journal(files, state)?
+    state.previous
+}
