@@ -11,6 +11,30 @@ from verify import read_report, verify_report
 
 
 class PublishedReportTests(unittest.TestCase):
+    def test_public_counts_agree_with_medians(self):
+        root = Path(__file__).with_name("results")
+        readme = (root.parents[1] / "README.md").read_text(encoding="utf-8")
+        summary = (root / "README.md").read_text(encoding="utf-8")
+        versions = ("upstream", "apple", "homebrew")
+        reports = [read_report(root / f"{tag}-m4-pro.json") for tag in versions]
+
+        def faster(cases):
+            return sum(case["reference_over_candidate"] > 1 for case in cases)
+
+        for tag, report in zip(versions, reports):
+            cli, memory = (faster(s["cases"]) for s in report["sections"])
+            line = next(row for row in readme.splitlines() if f"(bench/results/{tag}-m4-pro.md)" in row)
+            self.assertIn(f"| {memory}/72 | {cli}/85 | {cli + memory}/157 |", line)
+
+        for rows in reports[0]["config"]["row_counts"]:
+            totals = []
+            for scope in ("cli", "steady-state"):
+                for report in reports:
+                    section = next(s for s in report["sections"] if s["scope"] == scope)
+                    cases = [c for c in section["cases"] if c["rows"] == rows]
+                    totals.append(f"{faster(cases)} of {len(cases)}")
+            self.assertIn(f"| {rows:,} | " + " | ".join(totals) + " |", summary)
+
     def test_m4_reports_use_identical_candidates_and_logical_inputs(self):
         root = Path(__file__).with_name("results")
         builds = {"upstream": "3.55.0", "apple": "3.51.0", "homebrew": "3.53.4"}

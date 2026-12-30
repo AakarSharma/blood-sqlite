@@ -114,9 +114,12 @@ The published [revision comparison](results/progress.md) uses the upstream SQLit
 git show 36a05a22bebf65d389f21db69df99c2aec6f3b29:bench/results/upstream-m4-pro.json > build/v02.json
 python3 bench/compare.py build/v02.json bench/results/upstream-m4-pro.json > build/progress.md
 diff -u bench/results/progress.md build/progress.md
+git show c345393cc80eb8aed0829006d4041df0d9bc0d4b:bench/results/upstream-m4-pro.json > build/v030.json
+python3 bench/compare.py build/v030.json bench/results/upstream-m4-pro.json > build/from-v030.md
+diff -u bench/results/progress-from-v030.md build/from-v030.md
 ```
 
-The script verifies both reports and requires clean Git revisions, matching Blood compiler metadata, SQLite binaries, environment, fixtures, SQL and checked results. Old and new runs were performed separately. The table includes both SQLite medians and the number of measured pairs favoring Blood in the new run.
+The script verifies both reports and requires clean Git revisions, matching Blood compiler metadata, SQLite binaries, environment, fixtures, SQL and checked results. Old and new runs were performed separately. The table includes both SQLite medians and the number of measured pairs favoring Blood in the new run. To compare the installed SQLite builds, substitute `apple` or `homebrew` for `upstream` in the first two commands. Their tables are [Apple](results/progress-apple.md) and [Homebrew](results/progress-homebrew.md).
 
 ## Separate macOS measurements
 

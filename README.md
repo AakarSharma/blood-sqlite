@@ -12,9 +12,9 @@ GitHub's language chart currently omits `.blood` files. The [CLI](main.blood), [
 
 ## Benchmarks against native SQLite
 
-On an Apple M4 Pro, **Blood SQLite 0.3.0 had a lower median in 137 of 157 cases** against upstream SQLite 3.55.0, up from [**56 of 157** in 0.2.0](https://github.com/AakarSharma/blood-sqlite/tree/36a05a22bebf65d389f21db69df99c2aec6f3b29/bench/results). The largest remaining gap was small commits to disk.
+On an Apple M4 Pro, **Blood SQLite 0.3.1 had a lower median in 137 of 157 cases** against upstream SQLite 3.55.0, up from [**56 of 157** in 0.2.0](https://github.com/AakarSharma/blood-sqlite/tree/36a05a22bebf65d389f21db69df99c2aec6f3b29/bench/results). Blood led on every in-memory case and all 56 file reads against each SQLite build. SQLite led on 19 of 20 batches that committed changes to disk and on the 100,000-row rollback.
 
-Each count below shows how often Blood had the lower median. In-memory times cover SQL parsing, execution and result formatting after data loading. CLI times also include process startup, opening the database, output and exit. Each case used ten alternating pairs after two warm-up pairs.
+Each count below shows how often Blood had the lower median. A small lead can fall within ordinary timing variation. In-memory times cover SQL parsing, execution and result formatting after data loading. CLI times also include process startup, opening the database, output and exit. Each case used ten alternating pairs after two warm-up pairs.
 
 | Native SQLite build | In memory | CLI | Total | All measurements |
 | --- | ---: | ---: | ---: | --- |
@@ -26,27 +26,30 @@ Each count below shows how often Blood had the lower median. In-memory times cov
 
 ### Where time went
 
-For 100,000 events, these are median **milliseconds per batch**. The [full comparison](bench/results/progress.md) includes both SQLite runs, all dataset sizes and how many of the ten pairs favored Blood. Each version used the same compiler, SQL, fixtures and SQLite binaries.
+These are median **milliseconds per batch** at 100,000 events. The [full comparison](bench/results/progress.md) includes both SQLite runs, all dataset sizes and how many of the ten pairs favored Blood. Each version used the same compiler, SQL, fixtures and SQLite binaries.
 
-| Workload | Blood 0.2 | SQLite 3.55.0 | Blood 0.3 |
+| Workload | Blood 0.2 | SQLite 3.55.0 | Blood 0.3.1 |
 | --- | ---: | ---: | ---: |
-| 12 numeric filters in memory | 51.244 | 24.927 | 6.312 |
-| Top three per team in memory | 119.915 | 41.966 | 3.391 |
-| 400 primary key probes in memory | 0.503 | 0.375 | 0.360 |
-| Four small transactions in memory | 0.904 | 0.063 | 0.045 |
-| Eight grouped sums and counts from a file | 58.593 | 101.296 | 10.306 |
-| Create, populate and index a file | 91.734 | 58.672 | 45.378 |
-| Append 256 rows to a file | 36.901 | 7.136 | 17.398 |
-| Four small transactions on disk | 77.062 | 5.082 | 46.372 |
-| Update, delete and roll back on disk | 24.055 | 4.185 | 7.308 |
+| 12 numeric filters in memory | 51.244 | 24.968 | 5.765 |
+| Top three per team in memory | 119.915 | 42.358 | 3.239 |
+| 400 primary key probes in memory | 0.503 | 0.365 | 0.316 |
+| Four small transactions in memory | 0.904 | 0.064 | 0.050 |
+| 32 secondary index lookups from a file | 13.526 | 16.797 | 5.208 |
+| Eight grouped sums and counts from a file | 58.593 | 100.614 | 9.139 |
+| Create, populate and index a file | 91.734 | 58.115 | 43.613 |
+| Append 256 rows to a file | 36.901 | 6.898 | 15.925 |
+| Four small transactions on disk | 77.062 | 4.551 | 40.425 |
+| Update, delete and roll back on disk | 24.055 | 3.623 | 5.400 |
 
 The [query engine](docs/architecture.md#reducing-work-per-row) now combines filters and aggregates in a single scan, keeps only the best rows for supported ranked queries and packs integer and text columns. The [file reader](docs/file-format.md) can fetch selected pages and the writer can reuse unchanged records. Every dirty commit still rebuilds the file.
 
-**SQLite and Blood offer different locking and recovery guarantees.** The [file-write experiments](bench/results/README.md#commit-cost) change one flush setting at a time while the primary comparison uses each engine's defaults. Blood also used less [peak CLI memory](bench/results/README.md#peak-memory) than its previous release in 21 of 22 cases and less than SQLite in 11.
+**SQLite and Blood offer different locking and recovery guarantees.** With SQLite's [fullfsync setting enabled](bench/results/diagnostics/fullsync-m4-pro.md), Blood had a lower median in all 20 committing batches. That separate experiment includes the SQLite startup command. The [flush comparison](bench/results/README.md#commit-cost) explains how the defaults differ.
 
-The harness verifies every measured result. It reopens written files in native SQLite, runs `PRAGMA integrity_check` and compares the ordered rows. These synthetic tests cover part of SQLite's behavior. The [window](docs/windows.md#a-difference-in-sqlite-3550) and [SQL](docs/grammar.md) references document known differences.
+Blood used less [peak CLI memory](bench/results/README.md#peak-memory) than version 0.2 in 21 of 22 cases and less than SQLite in 15.
 
-[Results by dataset size](bench/results/README.md) · [Reproduce the measurements](bench/results/README.md#reproduce-or-audit) · [Measured code](https://github.com/AakarSharma/blood-sqlite/commit/d6acbda205e1489e8417c089d5a8c1301fb5a38f)
+The harness verifies every measured result. It reopens written files in native SQLite, runs `PRAGMA integrity_check` and compares the ordered rows. These synthetic tests cover part of SQLite's behavior. There are known differences in [window functions](docs/windows.md#a-difference-in-sqlite-3550), [real-number formatting and headers on empty results](docs/grammar.md).
+
+[Results by dataset size](bench/results/README.md) · [Reproduce the measurements](bench/results/README.md#reproduce-or-audit) · [Measured code](https://github.com/AakarSharma/blood-sqlite/commit/fe9dd531e307a5f5037c07a9616a318600ce4358)
 
 ## Build and run
 

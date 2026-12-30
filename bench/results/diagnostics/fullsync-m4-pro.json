@@ -1,8 +1,8 @@
 {
   "kind": "macos-fullfsync-file-writes",
-  "started_at_utc": "2026-12-30T13:59:26+00:00",
+  "started_at_utc": "2026-12-30T14:22:22+00:00",
   "source": {
-    "git_revision": "d6acbda205e1489e8417c089d5a8c1301fb5a38f",
+    "git_revision": "fe9dd531e307a5f5037c07a9616a318600ce4358",
     "working_tree_dirty": false
   },
   "architecture": "arm64",
@@ -41,7 +41,7 @@
     },
     {
       "label": "blood-sqlite",
-      "executable_sha256": "4eb6c418d800483682d5c5bf40efcec1f9613f44ab84f8ee82e7ead6b62d863d"
+      "executable_sha256": "f4669a401c9ae312846e7501f470b03494e97e8ada57141ea12c25f3168779a7"
     }
   ],
   "fixtures": [
@@ -136,8 +136,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15916584,
-            "blood-sqlite": 10525208
+            "sqlite3-fullfsync": 16321667,
+            "blood-sqlite": 12630375
           }
         },
         {
@@ -148,8 +148,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11120083,
-            "sqlite3-fullfsync": 15131625
+            "blood-sqlite": 10851333,
+            "sqlite3-fullfsync": 15691666
           }
         },
         {
@@ -160,8 +160,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17507209,
-            "blood-sqlite": 11404500
+            "sqlite3-fullfsync": 14170125,
+            "blood-sqlite": 11309917
           }
         },
         {
@@ -172,8 +172,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11866583,
-            "sqlite3-fullfsync": 17494875
+            "blood-sqlite": 10531125,
+            "sqlite3-fullfsync": 15690875
           }
         },
         {
@@ -184,8 +184,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16942875,
-            "blood-sqlite": 12202542
+            "sqlite3-fullfsync": 14370916,
+            "blood-sqlite": 11357875
           }
         },
         {
@@ -196,8 +196,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11718500,
-            "sqlite3-fullfsync": 17116667
+            "blood-sqlite": 17814500,
+            "sqlite3-fullfsync": 14856875
           }
         },
         {
@@ -208,8 +208,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16755209,
-            "blood-sqlite": 11980750
+            "sqlite3-fullfsync": 14127500,
+            "blood-sqlite": 10149333
           }
         },
         {
@@ -220,8 +220,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11177250,
-            "sqlite3-fullfsync": 17558541
+            "blood-sqlite": 11242584,
+            "sqlite3-fullfsync": 15331209
           }
         },
         {
@@ -232,8 +232,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16414791,
-            "blood-sqlite": 11598750
+            "sqlite3-fullfsync": 14313583,
+            "blood-sqlite": 11166042
           }
         },
         {
@@ -244,8 +244,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11744459,
-            "sqlite3-fullfsync": 17001125
+            "blood-sqlite": 10025334,
+            "sqlite3-fullfsync": 14448292
           }
         },
         {
@@ -256,8 +256,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17237375,
-            "blood-sqlite": 11748959
+            "sqlite3-fullfsync": 14177875,
+            "blood-sqlite": 10204125
           }
         },
         {
@@ -268,26 +268,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10852917,
-            "sqlite3-fullfsync": 15922625
+            "blood-sqlite": 10414375,
+            "sqlite3-fullfsync": 15182541
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 17058896.0,
-          "mad_ns": 369833.0,
-          "min_ns": 15922625,
-          "max_ns": 17558541
+          "median_ns": 14409604.0,
+          "mad_ns": 260791.5,
+          "min_ns": 14127500,
+          "max_ns": 15690875
         },
         "blood-sqlite": {
-          "median_ns": 11731479.5,
-          "mad_ns": 192187.0,
-          "min_ns": 10852917,
-          "max_ns": 12202542
+          "median_ns": 10848583.5,
+          "mad_ns": 485312.5,
+          "min_ns": 10025334,
+          "max_ns": 17814500
         }
       },
-      "reference_over_candidate": 1.4541129275297289
+      "reference_over_candidate": 1.328247508073289
     },
     {
       "name": "File bulk append",
@@ -321,8 +321,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11234208,
-            "sqlite3-fullfsync": 15985416
+            "blood-sqlite": 11091166,
+            "sqlite3-fullfsync": 15155541
           }
         },
         {
@@ -333,8 +333,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15576417,
-            "blood-sqlite": 11247208
+            "sqlite3-fullfsync": 13980250,
+            "blood-sqlite": 10751459
           }
         },
         {
@@ -345,8 +345,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11169042,
-            "sqlite3-fullfsync": 14797625
+            "blood-sqlite": 10735375,
+            "sqlite3-fullfsync": 14002625
           }
         },
         {
@@ -357,8 +357,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15335041,
-            "blood-sqlite": 12021500
+            "sqlite3-fullfsync": 14861625,
+            "blood-sqlite": 10741042
           }
         },
         {
@@ -369,8 +369,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10603417,
-            "sqlite3-fullfsync": 14804041
+            "blood-sqlite": 10945125,
+            "sqlite3-fullfsync": 14180083
           }
         },
         {
@@ -381,8 +381,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 14974500,
-            "blood-sqlite": 11977042
+            "sqlite3-fullfsync": 14214667,
+            "blood-sqlite": 10918750
           }
         },
         {
@@ -393,8 +393,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11527625,
-            "sqlite3-fullfsync": 15107917
+            "blood-sqlite": 9816083,
+            "sqlite3-fullfsync": 13956792
           }
         },
         {
@@ -405,8 +405,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15703625,
-            "blood-sqlite": 10797875
+            "sqlite3-fullfsync": 15100000,
+            "blood-sqlite": 10923625
           }
         },
         {
@@ -417,8 +417,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10767417,
-            "sqlite3-fullfsync": 15850334
+            "blood-sqlite": 10879625,
+            "sqlite3-fullfsync": 13304000
           }
         },
         {
@@ -429,8 +429,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15771958,
-            "blood-sqlite": 10862416
+            "sqlite3-fullfsync": 13925708,
+            "blood-sqlite": 9961791
           }
         },
         {
@@ -441,8 +441,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10541625,
-            "sqlite3-fullfsync": 15192750
+            "blood-sqlite": 11117459,
+            "sqlite3-fullfsync": 13238959
           }
         },
         {
@@ -453,26 +453,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15646625,
-            "blood-sqlite": 10967750
+            "sqlite3-fullfsync": 14931833,
+            "blood-sqlite": 10011209
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 15263895.5,
-          "mad_ns": 411229.5,
-          "min_ns": 14797625,
-          "max_ns": 15850334
+          "median_ns": 14091354.0,
+          "mad_ns": 467958.5,
+          "min_ns": 13238959,
+          "max_ns": 15100000
         },
         "blood-sqlite": {
-          "median_ns": 10915083.0,
-          "mad_ns": 282812.5,
-          "min_ns": 10541625,
-          "max_ns": 12021500
+          "median_ns": 10810333.5,
+          "mad_ns": 124041.5,
+          "min_ns": 9816083,
+          "max_ns": 11117459
         }
       },
-      "reference_over_candidate": 1.39842230242317
+      "reference_over_candidate": 1.3035077964986002
     },
     {
       "name": "File small commits",
@@ -508,8 +508,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 50850458,
-            "blood-sqlite": 37204625
+            "sqlite3-fullfsync": 49525041,
+            "blood-sqlite": 33357667
           }
         },
         {
@@ -520,8 +520,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 42040292,
-            "sqlite3-fullfsync": 52986375
+            "blood-sqlite": 34767666,
+            "sqlite3-fullfsync": 48699084
           }
         },
         {
@@ -532,8 +532,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 53431958,
-            "blood-sqlite": 45495375
+            "sqlite3-fullfsync": 48286000,
+            "blood-sqlite": 32320833
           }
         },
         {
@@ -544,8 +544,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 42076584,
-            "sqlite3-fullfsync": 55211458
+            "blood-sqlite": 32812166,
+            "sqlite3-fullfsync": 50955458
           }
         },
         {
@@ -556,8 +556,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 65943667,
-            "blood-sqlite": 36772458
+            "sqlite3-fullfsync": 45331292,
+            "blood-sqlite": 33759209
           }
         },
         {
@@ -568,8 +568,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 40549542,
-            "sqlite3-fullfsync": 51536542
+            "blood-sqlite": 32390750,
+            "sqlite3-fullfsync": 49129917
           }
         },
         {
@@ -580,8 +580,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 53063250,
-            "blood-sqlite": 35043084
+            "sqlite3-fullfsync": 45219333,
+            "blood-sqlite": 33163875
           }
         },
         {
@@ -592,8 +592,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 36055792,
-            "sqlite3-fullfsync": 51527458
+            "blood-sqlite": 34375959,
+            "sqlite3-fullfsync": 49289459
           }
         },
         {
@@ -604,8 +604,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 62391000,
-            "blood-sqlite": 36116917
+            "sqlite3-fullfsync": 48291334,
+            "blood-sqlite": 33486792
           }
         },
         {
@@ -616,8 +616,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 35152208,
-            "sqlite3-fullfsync": 51702875
+            "blood-sqlite": 35168416,
+            "sqlite3-fullfsync": 45433792
           }
         },
         {
@@ -628,8 +628,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 52055167,
-            "blood-sqlite": 36567875
+            "sqlite3-fullfsync": 46862584,
+            "blood-sqlite": 33965750
           }
         },
         {
@@ -640,26 +640,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 35762834,
-            "sqlite3-fullfsync": 54190708
+            "blood-sqlite": 35420333,
+            "sqlite3-fullfsync": 49395750
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 53247604.0,
-          "mad_ns": 1627895.5,
-          "min_ns": 51527458,
-          "max_ns": 65943667
+          "median_ns": 48288667.0,
+          "mad_ns": 1266583.0,
+          "min_ns": 45219333,
+          "max_ns": 50955458
         },
         "blood-sqlite": {
-          "median_ns": 36342396.0,
-          "mad_ns": 884875.0,
-          "min_ns": 35043084,
-          "max_ns": 45495375
+          "median_ns": 33623000.5,
+          "mad_ns": 781896.5,
+          "min_ns": 32320833,
+          "max_ns": 35420333
         }
       },
-      "reference_over_candidate": 1.4651649274857936
+      "reference_over_candidate": 1.4361795878389854
     },
     {
       "name": "File indexed update commit",
@@ -693,8 +693,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11929208,
-            "sqlite3-fullfsync": 15951666
+            "blood-sqlite": 11776083,
+            "sqlite3-fullfsync": 15637667
           }
         },
         {
@@ -705,8 +705,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15436916,
-            "blood-sqlite": 11300375
+            "sqlite3-fullfsync": 15195208,
+            "blood-sqlite": 11316541
           }
         },
         {
@@ -717,8 +717,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11302292,
-            "sqlite3-fullfsync": 15664208
+            "blood-sqlite": 11443000,
+            "sqlite3-fullfsync": 12549000
           }
         },
         {
@@ -729,8 +729,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15833916,
-            "blood-sqlite": 11381083
+            "sqlite3-fullfsync": 13915709,
+            "blood-sqlite": 9692167
           }
         },
         {
@@ -741,8 +741,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10446458,
-            "sqlite3-fullfsync": 14917167
+            "blood-sqlite": 10911708,
+            "sqlite3-fullfsync": 14093250
           }
         },
         {
@@ -753,8 +753,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15059417,
-            "blood-sqlite": 10645833
+            "sqlite3-fullfsync": 15161166,
+            "blood-sqlite": 10991375
           }
         },
         {
@@ -765,8 +765,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10852791,
-            "sqlite3-fullfsync": 15249833
+            "blood-sqlite": 10135375,
+            "sqlite3-fullfsync": 14270458
           }
         },
         {
@@ -777,8 +777,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15027750,
-            "blood-sqlite": 10923458
+            "sqlite3-fullfsync": 14069959,
+            "blood-sqlite": 9864291
           }
         },
         {
@@ -789,8 +789,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10820750,
-            "sqlite3-fullfsync": 15047875
+            "blood-sqlite": 10141042,
+            "sqlite3-fullfsync": 13229958
           }
         },
         {
@@ -801,8 +801,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15299416,
-            "blood-sqlite": 10940791
+            "sqlite3-fullfsync": 14064083,
+            "blood-sqlite": 10811042
           }
         },
         {
@@ -813,8 +813,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11162875,
-            "sqlite3-fullfsync": 14818083
+            "blood-sqlite": 9407959,
+            "sqlite3-fullfsync": 15126250
           }
         },
         {
@@ -825,26 +825,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15140250,
-            "blood-sqlite": 10951750
+            "sqlite3-fullfsync": 13776459,
+            "blood-sqlite": 9709334
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 15099833.5,
-          "mad_ns": 166333.0,
-          "min_ns": 14818083,
-          "max_ns": 15833916
+          "median_ns": 14067021.0,
+          "mad_ns": 246999.5,
+          "min_ns": 12549000,
+          "max_ns": 15161166
         },
         "blood-sqlite": {
-          "median_ns": 10932124.5,
-          "mad_ns": 171062.5,
-          "min_ns": 10446458,
-          "max_ns": 11381083
+          "median_ns": 10138208.5,
+          "mad_ns": 559437.5,
+          "min_ns": 9407959,
+          "max_ns": 11443000
         }
       },
-      "reference_over_candidate": 1.381235047222523
+      "reference_over_candidate": 1.3875253206717932
     },
     {
       "name": "File range delete commit",
@@ -878,8 +878,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15009500,
-            "blood-sqlite": 11247167
+            "sqlite3-fullfsync": 15303125,
+            "blood-sqlite": 10145041
           }
         },
         {
@@ -890,8 +890,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10913291,
-            "sqlite3-fullfsync": 14524917
+            "blood-sqlite": 9503292,
+            "sqlite3-fullfsync": 14401750
           }
         },
         {
@@ -902,8 +902,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15243667,
-            "blood-sqlite": 10922417
+            "sqlite3-fullfsync": 13356583,
+            "blood-sqlite": 10055917
           }
         },
         {
@@ -914,8 +914,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10219541,
-            "sqlite3-fullfsync": 14466417
+            "blood-sqlite": 10268625,
+            "sqlite3-fullfsync": 14343750
           }
         },
         {
@@ -926,8 +926,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15336208,
-            "blood-sqlite": 11088791
+            "sqlite3-fullfsync": 14025167,
+            "blood-sqlite": 10908417
           }
         },
         {
@@ -938,8 +938,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10211208,
-            "sqlite3-fullfsync": 17307041
+            "blood-sqlite": 10090917,
+            "sqlite3-fullfsync": 13516834
           }
         },
         {
@@ -950,8 +950,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15082584,
-            "blood-sqlite": 11013750
+            "sqlite3-fullfsync": 13111250,
+            "blood-sqlite": 11005959
           }
         },
         {
@@ -962,8 +962,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11004625,
-            "sqlite3-fullfsync": 15160000
+            "blood-sqlite": 8424042,
+            "sqlite3-fullfsync": 15352084
           }
         },
         {
@@ -974,8 +974,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15027166,
-            "blood-sqlite": 11199250
+            "sqlite3-fullfsync": 13220875,
+            "blood-sqlite": 11117375
           }
         },
         {
@@ -986,8 +986,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10499875,
-            "sqlite3-fullfsync": 14950166
+            "blood-sqlite": 9526542,
+            "sqlite3-fullfsync": 15339458
           }
         },
         {
@@ -998,8 +998,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 20918542,
-            "blood-sqlite": 10682750
+            "sqlite3-fullfsync": 14385041,
+            "blood-sqlite": 10900084
           }
         },
         {
@@ -1010,26 +1010,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11167791,
-            "sqlite3-fullfsync": 15253416
+            "blood-sqlite": 9725875,
+            "sqlite3-fullfsync": 14013666
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 15201833.5,
-          "mad_ns": 154521.0,
-          "min_ns": 14466417,
-          "max_ns": 20918542
+          "median_ns": 14019416.5,
+          "mad_ns": 582708.0,
+          "min_ns": 13111250,
+          "max_ns": 15352084
         },
         "blood-sqlite": {
-          "median_ns": 10963521.0,
-          "mad_ns": 219999.5,
-          "min_ns": 10211208,
-          "max_ns": 11199250
+          "median_ns": 10179771.0,
+          "mad_ns": 686771.0,
+          "min_ns": 8424042,
+          "max_ns": 11117375
         }
       },
-      "reference_over_candidate": 1.3865831515258646
+      "reference_over_candidate": 1.3771838777119838
     },
     {
       "name": "File update and delete rollback",
@@ -1064,8 +1064,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2669084,
-            "sqlite3-fullfsync": 3006167
+            "blood-sqlite": 2755667,
+            "sqlite3-fullfsync": 2901583
           }
         },
         {
@@ -1076,8 +1076,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2886000,
-            "blood-sqlite": 2480208
+            "sqlite3-fullfsync": 2838792,
+            "blood-sqlite": 2470333
           }
         },
         {
@@ -1088,8 +1088,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2375958,
-            "sqlite3-fullfsync": 2670292
+            "blood-sqlite": 2195542,
+            "sqlite3-fullfsync": 2752833
           }
         },
         {
@@ -1100,8 +1100,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2534667,
-            "blood-sqlite": 2401125
+            "sqlite3-fullfsync": 2477083,
+            "blood-sqlite": 2181792
           }
         },
         {
@@ -1112,8 +1112,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2212042,
-            "sqlite3-fullfsync": 2503709
+            "blood-sqlite": 2177292,
+            "sqlite3-fullfsync": 2554750
           }
         },
         {
@@ -1124,8 +1124,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2476250,
-            "blood-sqlite": 2416833
+            "sqlite3-fullfsync": 2673375,
+            "blood-sqlite": 2420959
           }
         },
         {
@@ -1136,8 +1136,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2253541,
-            "sqlite3-fullfsync": 2666292
+            "blood-sqlite": 2127791,
+            "sqlite3-fullfsync": 2571042
           }
         },
         {
@@ -1148,8 +1148,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2818125,
-            "blood-sqlite": 2419541
+            "sqlite3-fullfsync": 2588834,
+            "blood-sqlite": 2781041
           }
         },
         {
@@ -1160,8 +1160,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2268292,
-            "sqlite3-fullfsync": 2701625
+            "blood-sqlite": 2282584,
+            "sqlite3-fullfsync": 2772625
           }
         },
         {
@@ -1172,8 +1172,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2660209,
-            "blood-sqlite": 2389167
+            "sqlite3-fullfsync": 2745709,
+            "blood-sqlite": 2370625
           }
         },
         {
@@ -1184,8 +1184,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2414333,
-            "sqlite3-fullfsync": 2836166
+            "blood-sqlite": 2209042,
+            "sqlite3-fullfsync": 2659916
           }
         },
         {
@@ -1196,26 +1196,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2779667,
-            "blood-sqlite": 2324000
+            "sqlite3-fullfsync": 2653500,
+            "blood-sqlite": 2205792
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 2668292.0,
-          "mad_ns": 122500.0,
-          "min_ns": 2476250,
-          "max_ns": 2836166
+          "median_ns": 2656708.0,
+          "mad_ns": 87333.5,
+          "min_ns": 2477083,
+          "max_ns": 2772625
         },
         "blood-sqlite": {
-          "median_ns": 2382562.5,
-          "mad_ns": 35624.5,
-          "min_ns": 2212042,
-          "max_ns": 2419541
+          "median_ns": 2207417.0,
+          "mad_ns": 52646.0,
+          "min_ns": 2127791,
+          "max_ns": 2781041
         }
       },
-      "reference_over_candidate": 1.1199252905222843
+      "reference_over_candidate": 1.2035369846295467
     },
     {
       "name": "File bulk create",
@@ -1250,8 +1250,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 18888375,
-            "blood-sqlite": 12642916
+            "sqlite3-fullfsync": 16765708,
+            "blood-sqlite": 11062791
           }
         },
         {
@@ -1262,8 +1262,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11956167,
-            "sqlite3-fullfsync": 25262375
+            "blood-sqlite": 11291042,
+            "sqlite3-fullfsync": 16547250
           }
         },
         {
@@ -1274,8 +1274,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17456625,
-            "blood-sqlite": 12252459
+            "sqlite3-fullfsync": 15744959,
+            "blood-sqlite": 9668333
           }
         },
         {
@@ -1286,8 +1286,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11861500,
-            "sqlite3-fullfsync": 16913917
+            "blood-sqlite": 11164333,
+            "sqlite3-fullfsync": 17388500
           }
         },
         {
@@ -1298,8 +1298,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17626875,
-            "blood-sqlite": 12264375
+            "sqlite3-fullfsync": 17574583,
+            "blood-sqlite": 10529666
           }
         },
         {
@@ -1310,8 +1310,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11875459,
-            "sqlite3-fullfsync": 16859458
+            "blood-sqlite": 11878709,
+            "sqlite3-fullfsync": 16109792
           }
         },
         {
@@ -1322,8 +1322,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17529958,
-            "blood-sqlite": 12338459
+            "sqlite3-fullfsync": 16471292,
+            "blood-sqlite": 11541375
           }
         },
         {
@@ -1334,8 +1334,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12620666,
-            "sqlite3-fullfsync": 18883625
+            "blood-sqlite": 11950708,
+            "sqlite3-fullfsync": 16062666
           }
         },
         {
@@ -1346,8 +1346,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17326292,
-            "blood-sqlite": 12311292
+            "sqlite3-fullfsync": 16637125,
+            "blood-sqlite": 11216583
           }
         },
         {
@@ -1358,8 +1358,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11889958,
-            "sqlite3-fullfsync": 17004292
+            "blood-sqlite": 12304375,
+            "sqlite3-fullfsync": 16048875
           }
         },
         {
@@ -1370,8 +1370,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17426084,
-            "blood-sqlite": 12117917
+            "sqlite3-fullfsync": 16662250,
+            "blood-sqlite": 11621958
           }
         },
         {
@@ -1382,26 +1382,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11664125,
-            "sqlite3-fullfsync": 16939459
+            "blood-sqlite": 11937375,
+            "sqlite3-fullfsync": 17228166
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 17376188.0,
-          "mad_ns": 311291.5,
-          "min_ns": 16859458,
-          "max_ns": 18883625
+          "median_ns": 16554208.5,
+          "mad_ns": 498438.0,
+          "min_ns": 15744959,
+          "max_ns": 17574583
         },
         "blood-sqlite": {
-          "median_ns": 12185188.0,
-          "mad_ns": 224250.5,
-          "min_ns": 11664125,
-          "max_ns": 12620666
+          "median_ns": 11581666.5,
+          "mad_ns": 367062.5,
+          "min_ns": 9668333,
+          "max_ns": 12304375
         }
       },
-      "reference_over_candidate": 1.4260090201316549
+      "reference_over_candidate": 1.429345984017067
     },
     {
       "name": "File bulk append",
@@ -1435,8 +1435,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10880917,
-            "sqlite3-fullfsync": 15637917
+            "blood-sqlite": 10979166,
+            "sqlite3-fullfsync": 14876500
           }
         },
         {
@@ -1447,8 +1447,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16037417,
-            "blood-sqlite": 11618625
+            "sqlite3-fullfsync": 14070916,
+            "blood-sqlite": 9501375
           }
         },
         {
@@ -1459,8 +1459,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10999000,
-            "sqlite3-fullfsync": 15567500
+            "blood-sqlite": 8496917,
+            "sqlite3-fullfsync": 14737084
           }
         },
         {
@@ -1471,8 +1471,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15869000,
-            "blood-sqlite": 11598250
+            "sqlite3-fullfsync": 14328708,
+            "blood-sqlite": 10755083
           }
         },
         {
@@ -1483,8 +1483,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11516625,
-            "sqlite3-fullfsync": 16715292
+            "blood-sqlite": 11263500,
+            "sqlite3-fullfsync": 16432958
           }
         },
         {
@@ -1495,8 +1495,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16358208,
-            "blood-sqlite": 11064541
+            "sqlite3-fullfsync": 14570541,
+            "blood-sqlite": 10844958
           }
         },
         {
@@ -1507,8 +1507,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11611000,
-            "sqlite3-fullfsync": 15675333
+            "blood-sqlite": 10054542,
+            "sqlite3-fullfsync": 15760000
           }
         },
         {
@@ -1519,8 +1519,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16395459,
-            "blood-sqlite": 11143417
+            "sqlite3-fullfsync": 12977458,
+            "blood-sqlite": 10786458
           }
         },
         {
@@ -1531,8 +1531,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10734709,
-            "sqlite3-fullfsync": 16069916
+            "blood-sqlite": 9766250,
+            "sqlite3-fullfsync": 15379834
           }
         },
         {
@@ -1543,8 +1543,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15507291,
-            "blood-sqlite": 11156750
+            "sqlite3-fullfsync": 14990584,
+            "blood-sqlite": 10533417
           }
         },
         {
@@ -1555,8 +1555,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11959000,
-            "sqlite3-fullfsync": 15489625
+            "blood-sqlite": 9263458,
+            "sqlite3-fullfsync": 14762792
           }
         },
         {
@@ -1567,26 +1567,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15289958,
-            "blood-sqlite": 11009459
+            "sqlite3-fullfsync": 14101333,
+            "blood-sqlite": 9706041
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 15772166.5,
-          "mad_ns": 290145.5,
-          "min_ns": 15289958,
-          "max_ns": 16715292
+          "median_ns": 14749938.0,
+          "mad_ns": 525563.0,
+          "min_ns": 12977458,
+          "max_ns": 16432958
         },
         "blood-sqlite": {
-          "median_ns": 11150083.5,
-          "mad_ns": 258812.5,
-          "min_ns": 10734709,
-          "max_ns": 11959000
+          "median_ns": 10293979.5,
+          "mad_ns": 539354.0,
+          "min_ns": 8496917,
+          "max_ns": 11263500
         }
       },
-      "reference_over_candidate": 1.4145334875743307
+      "reference_over_candidate": 1.4328703491200852
     },
     {
       "name": "File small commits",
@@ -1622,8 +1622,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 50789083,
-            "blood-sqlite": 35560125
+            "sqlite3-fullfsync": 47552583,
+            "blood-sqlite": 33233000
           }
         },
         {
@@ -1634,8 +1634,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 35552917,
-            "sqlite3-fullfsync": 51889542
+            "blood-sqlite": 34625125,
+            "sqlite3-fullfsync": 47815042
           }
         },
         {
@@ -1646,8 +1646,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 54167333,
-            "blood-sqlite": 36737084
+            "sqlite3-fullfsync": 54838958,
+            "blood-sqlite": 33422000
           }
         },
         {
@@ -1658,8 +1658,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 34631042,
-            "sqlite3-fullfsync": 52694750
+            "blood-sqlite": 33353375,
+            "sqlite3-fullfsync": 48379666
           }
         },
         {
@@ -1670,8 +1670,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 51261542,
-            "blood-sqlite": 34743291
+            "sqlite3-fullfsync": 65613208,
+            "blood-sqlite": 34780666
           }
         },
         {
@@ -1682,8 +1682,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 35621166,
-            "sqlite3-fullfsync": 50886542
+            "blood-sqlite": 33758000,
+            "sqlite3-fullfsync": 60827375
           }
         },
         {
@@ -1694,8 +1694,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 51780292,
-            "blood-sqlite": 36245167
+            "sqlite3-fullfsync": 48712708,
+            "blood-sqlite": 34691292
           }
         },
         {
@@ -1706,8 +1706,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 35822625,
-            "sqlite3-fullfsync": 51174000
+            "blood-sqlite": 32288166,
+            "sqlite3-fullfsync": 48120667
           }
         },
         {
@@ -1718,8 +1718,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 51734375,
-            "blood-sqlite": 36014416
+            "sqlite3-fullfsync": 50438458,
+            "blood-sqlite": 31467875
           }
         },
         {
@@ -1730,8 +1730,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 37759167,
-            "sqlite3-fullfsync": 51854792
+            "blood-sqlite": 28775250,
+            "sqlite3-fullfsync": 46050083
           }
         },
         {
@@ -1742,8 +1742,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 56414375,
-            "blood-sqlite": 42760250
+            "sqlite3-fullfsync": 49408584,
+            "blood-sqlite": 33682416
           }
         },
         {
@@ -1754,26 +1754,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 36064792,
-            "sqlite3-fullfsync": 54806709
+            "blood-sqlite": 32198334,
+            "sqlite3-fullfsync": 47954167
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 51817542.0,
-          "mad_ns": 760375.0,
-          "min_ns": 50886542,
-          "max_ns": 56414375
+          "median_ns": 49060646.0,
+          "mad_ns": 1242145.5,
+          "min_ns": 46050083,
+          "max_ns": 65613208
         },
         "blood-sqlite": {
-          "median_ns": 36039604.0,
-          "mad_ns": 557959.0,
-          "min_ns": 34631042,
-          "max_ns": 42760250
+          "median_ns": 33387687.5,
+          "mad_ns": 1144437.5,
+          "min_ns": 28775250,
+          "max_ns": 34780666
         }
       },
-      "reference_over_candidate": 1.4377944330353907
+      "reference_over_candidate": 1.4694233016287817
     },
     {
       "name": "File indexed update commit",
@@ -1807,8 +1807,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12059791,
-            "sqlite3-fullfsync": 16185083
+            "blood-sqlite": 10168459,
+            "sqlite3-fullfsync": 13161333
           }
         },
         {
@@ -1819,8 +1819,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16180375,
-            "blood-sqlite": 12356250
+            "sqlite3-fullfsync": 14773875,
+            "blood-sqlite": 11438833
           }
         },
         {
@@ -1831,8 +1831,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12019708,
-            "sqlite3-fullfsync": 16650750
+            "blood-sqlite": 10890291,
+            "sqlite3-fullfsync": 15240375
           }
         },
         {
@@ -1843,8 +1843,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15877167,
-            "blood-sqlite": 12094792
+            "sqlite3-fullfsync": 15131375,
+            "blood-sqlite": 9927292
           }
         },
         {
@@ -1855,8 +1855,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11043666,
-            "sqlite3-fullfsync": 15382541
+            "blood-sqlite": 11165417,
+            "sqlite3-fullfsync": 14453417
           }
         },
         {
@@ -1867,8 +1867,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15854250,
-            "blood-sqlite": 12449709
+            "sqlite3-fullfsync": 13191000,
+            "blood-sqlite": 10674167
           }
         },
         {
@@ -1879,8 +1879,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11894292,
-            "sqlite3-fullfsync": 18198500
+            "blood-sqlite": 9415125,
+            "sqlite3-fullfsync": 13426292
           }
         },
         {
@@ -1891,8 +1891,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16680083,
-            "blood-sqlite": 11749125
+            "sqlite3-fullfsync": 15315292,
+            "blood-sqlite": 10115208
           }
         },
         {
@@ -1903,8 +1903,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10531500,
-            "sqlite3-fullfsync": 14593125
+            "blood-sqlite": 10564167,
+            "sqlite3-fullfsync": 13582375
           }
         },
         {
@@ -1915,8 +1915,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 19636042,
-            "blood-sqlite": 12168417
+            "sqlite3-fullfsync": 14326833,
+            "blood-sqlite": 11119416
           }
         },
         {
@@ -1927,8 +1927,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11703708,
-            "sqlite3-fullfsync": 17650458
+            "blood-sqlite": 10026375,
+            "sqlite3-fullfsync": 15582834
           }
         },
         {
@@ -1939,26 +1939,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16680333,
-            "blood-sqlite": 13608375
+            "sqlite3-fullfsync": 14242334,
+            "blood-sqlite": 10935666
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 16665416.5,
-          "mad_ns": 898104.0,
-          "min_ns": 14593125,
-          "max_ns": 19636042
+          "median_ns": 14390125.0,
+          "mad_ns": 829000.0,
+          "min_ns": 13191000,
+          "max_ns": 15582834
         },
         "blood-sqlite": {
-          "median_ns": 11957000.0,
-          "mad_ns": 232354.5,
-          "min_ns": 10531500,
-          "max_ns": 13608375
+          "median_ns": 10619167.0,
+          "mad_ns": 502104.0,
+          "min_ns": 9415125,
+          "max_ns": 11165417
         }
       },
-      "reference_over_candidate": 1.3937790833821193
+      "reference_over_candidate": 1.3551086445857758
     },
     {
       "name": "File range delete commit",
@@ -1992,8 +1992,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15488584,
-            "blood-sqlite": 12505500
+            "sqlite3-fullfsync": 14242708,
+            "blood-sqlite": 9948334
           }
         },
         {
@@ -2004,8 +2004,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12523500,
-            "sqlite3-fullfsync": 15458167
+            "blood-sqlite": 10486917,
+            "sqlite3-fullfsync": 14633375
           }
         },
         {
@@ -2016,8 +2016,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 14957375,
-            "blood-sqlite": 11130833
+            "sqlite3-fullfsync": 14586708,
+            "blood-sqlite": 11027750
           }
         },
         {
@@ -2028,8 +2028,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11950458,
-            "sqlite3-fullfsync": 14910291
+            "blood-sqlite": 10230333,
+            "sqlite3-fullfsync": 14739584
           }
         },
         {
@@ -2040,8 +2040,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15337042,
-            "blood-sqlite": 11254333
+            "sqlite3-fullfsync": 14309042,
+            "blood-sqlite": 11103833
           }
         },
         {
@@ -2052,8 +2052,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10561458,
-            "sqlite3-fullfsync": 14857750
+            "blood-sqlite": 10514959,
+            "sqlite3-fullfsync": 14621625
           }
         },
         {
@@ -2064,8 +2064,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15220167,
-            "blood-sqlite": 11675833
+            "sqlite3-fullfsync": 14447792,
+            "blood-sqlite": 10139542
           }
         },
         {
@@ -2076,8 +2076,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11294375,
-            "sqlite3-fullfsync": 15671459
+            "blood-sqlite": 11220959,
+            "sqlite3-fullfsync": 15169333
           }
         },
         {
@@ -2088,8 +2088,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 14877000,
-            "blood-sqlite": 11320000
+            "sqlite3-fullfsync": 13723959,
+            "blood-sqlite": 10228542
           }
         },
         {
@@ -2100,8 +2100,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 10597750,
-            "sqlite3-fullfsync": 14594791
+            "blood-sqlite": 10789125,
+            "sqlite3-fullfsync": 13350125
           }
         },
         {
@@ -2112,8 +2112,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16700417,
-            "blood-sqlite": 14790000
+            "sqlite3-fullfsync": 13875875,
+            "blood-sqlite": 11175875
           }
         },
         {
@@ -2124,26 +2124,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 13074916,
-            "sqlite3-fullfsync": 15511125
+            "blood-sqlite": 9687083,
+            "sqlite3-fullfsync": 13984541
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 15088771.0,
-          "mad_ns": 239646.0,
-          "min_ns": 14594791,
-          "max_ns": 16700417
+          "median_ns": 14378417.0,
+          "mad_ns": 377521.5,
+          "min_ns": 13350125,
+          "max_ns": 15169333
         },
         "blood-sqlite": {
-          "median_ns": 11307187.5,
-          "mad_ns": 505958.0,
-          "min_ns": 10561458,
-          "max_ns": 14790000
+          "median_ns": 10652042.0,
+          "mad_ns": 437645.5,
+          "min_ns": 9687083,
+          "max_ns": 11220959
         }
       },
-      "reference_over_candidate": 1.3344406820882735
+      "reference_over_candidate": 1.34982729133062
     },
     {
       "name": "File update and delete rollback",
@@ -2178,8 +2178,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 3353958,
-            "sqlite3-fullfsync": 3664250
+            "blood-sqlite": 2635334,
+            "sqlite3-fullfsync": 2915833
           }
         },
         {
@@ -2190,8 +2190,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3367625,
-            "blood-sqlite": 3088792
+            "sqlite3-fullfsync": 2775500,
+            "blood-sqlite": 2425666
           }
         },
         {
@@ -2202,8 +2202,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2815500,
-            "sqlite3-fullfsync": 3142542
+            "blood-sqlite": 2299333,
+            "sqlite3-fullfsync": 2769292
           }
         },
         {
@@ -2214,8 +2214,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3203708,
-            "blood-sqlite": 2956542
+            "sqlite3-fullfsync": 2727250,
+            "blood-sqlite": 2405666
           }
         },
         {
@@ -2226,8 +2226,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2884333,
-            "sqlite3-fullfsync": 3000750
+            "blood-sqlite": 2395666,
+            "sqlite3-fullfsync": 2662333
           }
         },
         {
@@ -2238,8 +2238,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2993292,
-            "blood-sqlite": 2945292
+            "sqlite3-fullfsync": 2578833,
+            "blood-sqlite": 2374583
           }
         },
         {
@@ -2250,8 +2250,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2913458,
-            "sqlite3-fullfsync": 3171584
+            "blood-sqlite": 2362583,
+            "sqlite3-fullfsync": 2637250
           }
         },
         {
@@ -2262,8 +2262,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3086708,
-            "blood-sqlite": 2851959
+            "sqlite3-fullfsync": 2620000,
+            "blood-sqlite": 2357000
           }
         },
         {
@@ -2274,8 +2274,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2940916,
-            "sqlite3-fullfsync": 3169667
+            "blood-sqlite": 2373625,
+            "sqlite3-fullfsync": 2574958
           }
         },
         {
@@ -2286,8 +2286,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3264583,
-            "blood-sqlite": 2868625
+            "sqlite3-fullfsync": 3089792,
+            "blood-sqlite": 2446500
           }
         },
         {
@@ -2298,8 +2298,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2757500,
-            "sqlite3-fullfsync": 3171500
+            "blood-sqlite": 2392542,
+            "sqlite3-fullfsync": 2574292
           }
         },
         {
@@ -2310,26 +2310,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 5031542,
-            "blood-sqlite": 4412750
+            "sqlite3-fullfsync": 2704792,
+            "blood-sqlite": 2376834
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 3170583.5,
-          "mad_ns": 58500.0,
-          "min_ns": 2993292,
-          "max_ns": 5031542
+          "median_ns": 2649791.5,
+          "mad_ns": 72896.0,
+          "min_ns": 2574292,
+          "max_ns": 3089792
         },
         "blood-sqlite": {
-          "median_ns": 2898895.5,
-          "mad_ns": 46666.5,
-          "min_ns": 2757500,
-          "max_ns": 4412750
+          "median_ns": 2375708.5,
+          "mad_ns": 17771.0,
+          "min_ns": 2299333,
+          "max_ns": 2446500
         }
       },
-      "reference_over_candidate": 1.0937212120961242
+      "reference_over_candidate": 1.1153689520410437
     },
     {
       "name": "File bulk create",
@@ -2364,8 +2364,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 25092708,
-            "blood-sqlite": 17753958
+            "sqlite3-fullfsync": 22743834,
+            "blood-sqlite": 15042833
           }
         },
         {
@@ -2376,8 +2376,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 17277500,
-            "sqlite3-fullfsync": 27312083
+            "blood-sqlite": 16704583,
+            "sqlite3-fullfsync": 22925583
           }
         },
         {
@@ -2388,8 +2388,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 28076792,
-            "blood-sqlite": 19416083
+            "sqlite3-fullfsync": 21774542,
+            "blood-sqlite": 18018958
           }
         },
         {
@@ -2400,8 +2400,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 19457333,
-            "sqlite3-fullfsync": 26610750
+            "blood-sqlite": 16364166,
+            "sqlite3-fullfsync": 22903583
           }
         },
         {
@@ -2412,8 +2412,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 28131666,
-            "blood-sqlite": 18952875
+            "sqlite3-fullfsync": 21857625,
+            "blood-sqlite": 16076208
           }
         },
         {
@@ -2424,8 +2424,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 19666541,
-            "sqlite3-fullfsync": 27025584
+            "blood-sqlite": 16758250,
+            "sqlite3-fullfsync": 24205083
           }
         },
         {
@@ -2436,8 +2436,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 26485667,
-            "blood-sqlite": 19690500
+            "sqlite3-fullfsync": 22389042,
+            "blood-sqlite": 14039667
           }
         },
         {
@@ -2448,8 +2448,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 18104166,
-            "sqlite3-fullfsync": 25757916
+            "blood-sqlite": 16118208,
+            "sqlite3-fullfsync": 24370250
           }
         },
         {
@@ -2460,8 +2460,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 26033875,
-            "blood-sqlite": 17127250
+            "sqlite3-fullfsync": 20899375,
+            "blood-sqlite": 16067791
           }
         },
         {
@@ -2472,8 +2472,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 19071375,
-            "sqlite3-fullfsync": 25605250
+            "blood-sqlite": 16103291,
+            "sqlite3-fullfsync": 24138667
           }
         },
         {
@@ -2484,8 +2484,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 26283875,
-            "blood-sqlite": 18684750
+            "sqlite3-fullfsync": 23897792,
+            "blood-sqlite": 15941166
           }
         },
         {
@@ -2496,26 +2496,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 19211833,
-            "sqlite3-fullfsync": 26823334
+            "blood-sqlite": 16757666,
+            "sqlite3-fullfsync": 22282875
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 26548208.5,
-          "mad_ns": 495854.5,
-          "min_ns": 25605250,
-          "max_ns": 28131666
+          "median_ns": 22646312.5,
+          "mad_ns": 1061625.0,
+          "min_ns": 20899375,
+          "max_ns": 24370250
         },
         "blood-sqlite": {
-          "median_ns": 19141604.0,
-          "mad_ns": 386291.5,
-          "min_ns": 17127250,
-          "max_ns": 19690500
+          "median_ns": 16110749.5,
+          "mad_ns": 211500.0,
+          "min_ns": 14039667,
+          "max_ns": 18018958
         }
       },
-      "reference_over_candidate": 1.3869375053417676
+      "reference_over_candidate": 1.4056647395578958
     },
     {
       "name": "File bulk append",
@@ -2549,8 +2549,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 13863500,
-            "sqlite3-fullfsync": 17432250
+            "blood-sqlite": 10690875,
+            "sqlite3-fullfsync": 14891041
           }
         },
         {
@@ -2561,8 +2561,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17031875,
-            "blood-sqlite": 13769000
+            "sqlite3-fullfsync": 14961542,
+            "blood-sqlite": 11469083
           }
         },
         {
@@ -2573,8 +2573,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 13158958,
-            "sqlite3-fullfsync": 28556917
+            "blood-sqlite": 12364667,
+            "sqlite3-fullfsync": 15251500
           }
         },
         {
@@ -2585,8 +2585,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16552291,
-            "blood-sqlite": 12800375
+            "sqlite3-fullfsync": 14154333,
+            "blood-sqlite": 14250208
           }
         },
         {
@@ -2597,8 +2597,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 13308250,
-            "sqlite3-fullfsync": 21502625
+            "blood-sqlite": 11683916,
+            "sqlite3-fullfsync": 15457583
           }
         },
         {
@@ -2609,8 +2609,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17401125,
-            "blood-sqlite": 12966500
+            "sqlite3-fullfsync": 15190166,
+            "blood-sqlite": 10429709
           }
         },
         {
@@ -2621,8 +2621,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11777041,
-            "sqlite3-fullfsync": 16674625
+            "blood-sqlite": 11904916,
+            "sqlite3-fullfsync": 15376417
           }
         },
         {
@@ -2633,8 +2633,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16480375,
-            "blood-sqlite": 13315750
+            "sqlite3-fullfsync": 16209709,
+            "blood-sqlite": 9990583
           }
         },
         {
@@ -2645,8 +2645,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 13044459,
-            "sqlite3-fullfsync": 16488000
+            "blood-sqlite": 11252875,
+            "sqlite3-fullfsync": 15472459
           }
         },
         {
@@ -2657,8 +2657,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16413833,
-            "blood-sqlite": 13424250
+            "sqlite3-fullfsync": 16006625,
+            "blood-sqlite": 10465542
           }
         },
         {
@@ -2669,8 +2669,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12893125,
-            "sqlite3-fullfsync": 16168792
+            "blood-sqlite": 10998875,
+            "sqlite3-fullfsync": 15030250
           }
         },
         {
@@ -2681,26 +2681,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15641042,
-            "blood-sqlite": 13257916
+            "sqlite3-fullfsync": 17340834,
+            "blood-sqlite": 11327792
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 16520145.5,
-          "mad_ns": 252916.5,
-          "min_ns": 15641042,
-          "max_ns": 28556917
+          "median_ns": 15417000.0,
+          "mad_ns": 306792.0,
+          "min_ns": 14154333,
+          "max_ns": 17340834
         },
         "blood-sqlite": {
-          "median_ns": 13101708.5,
-          "mad_ns": 207562.5,
-          "min_ns": 11777041,
-          "max_ns": 13424250
+          "median_ns": 11290333.5,
+          "mad_ns": 719687.0,
+          "min_ns": 9990583,
+          "max_ns": 14250208
         }
       },
-      "reference_over_candidate": 1.2609153607714596
+      "reference_over_candidate": 1.3655043936478937
     },
     {
       "name": "File small commits",
@@ -2736,8 +2736,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 50832625,
-            "blood-sqlite": 36865041
+            "sqlite3-fullfsync": 47394792,
+            "blood-sqlite": 32124667
           }
         },
         {
@@ -2748,8 +2748,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 36696417,
-            "sqlite3-fullfsync": 51696500
+            "blood-sqlite": 34325750,
+            "sqlite3-fullfsync": 48113417
           }
         },
         {
@@ -2760,8 +2760,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 51685250,
-            "blood-sqlite": 39038708
+            "sqlite3-fullfsync": 50296250,
+            "blood-sqlite": 39998250
           }
         },
         {
@@ -2772,8 +2772,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 36891750,
-            "sqlite3-fullfsync": 51638333
+            "blood-sqlite": 31804500,
+            "sqlite3-fullfsync": 45350791
           }
         },
         {
@@ -2784,8 +2784,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 52352834,
-            "blood-sqlite": 39341000
+            "sqlite3-fullfsync": 49442708,
+            "blood-sqlite": 36704083
           }
         },
         {
@@ -2796,8 +2796,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 36193166,
-            "sqlite3-fullfsync": 51377584
+            "blood-sqlite": 34741875,
+            "sqlite3-fullfsync": 46413000
           }
         },
         {
@@ -2808,8 +2808,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 52782375,
-            "blood-sqlite": 36864875
+            "sqlite3-fullfsync": 48256375,
+            "blood-sqlite": 34423833
           }
         },
         {
@@ -2820,8 +2820,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 36398583,
-            "sqlite3-fullfsync": 52740833
+            "blood-sqlite": 31678167,
+            "sqlite3-fullfsync": 49032708
           }
         },
         {
@@ -2832,8 +2832,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 58145166,
-            "blood-sqlite": 38136750
+            "sqlite3-fullfsync": 47900500,
+            "blood-sqlite": 34150875
           }
         },
         {
@@ -2844,8 +2844,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 36838292,
-            "sqlite3-fullfsync": 60445083
+            "blood-sqlite": 32605750,
+            "sqlite3-fullfsync": 48868083
           }
         },
         {
@@ -2856,8 +2856,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 52513583,
-            "blood-sqlite": 38424916
+            "sqlite3-fullfsync": 47929042,
+            "blood-sqlite": 36372208
           }
         },
         {
@@ -2868,26 +2868,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 38301708,
-            "sqlite3-fullfsync": 51469625
+            "blood-sqlite": 34537834,
+            "sqlite3-fullfsync": 48590625
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 52433208.5,
-          "mad_ns": 771417.0,
-          "min_ns": 51377584,
-          "max_ns": 60445083
+          "median_ns": 48423500.0,
+          "mad_ns": 566104.0,
+          "min_ns": 45350791,
+          "max_ns": 50296250
         },
         "blood-sqlite": {
-          "median_ns": 37514250.0,
-          "mad_ns": 849062.0,
-          "min_ns": 36193166,
-          "max_ns": 39341000
+          "median_ns": 34480833.5,
+          "mad_ns": 1883229.0,
+          "min_ns": 31678167,
+          "max_ns": 39998250
         }
       },
-      "reference_over_candidate": 1.397687771979981
+      "reference_over_candidate": 1.4043599033068617
     },
     {
       "name": "File indexed update commit",
@@ -2921,8 +2921,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12972334,
-            "sqlite3-fullfsync": 15432958
+            "blood-sqlite": 11355042,
+            "sqlite3-fullfsync": 14578666
           }
         },
         {
@@ -2933,8 +2933,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15062708,
-            "blood-sqlite": 12194958
+            "sqlite3-fullfsync": 13150083,
+            "blood-sqlite": 10329334
           }
         },
         {
@@ -2945,8 +2945,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12413417,
-            "sqlite3-fullfsync": 15614542
+            "blood-sqlite": 11454625,
+            "sqlite3-fullfsync": 14981333
           }
         },
         {
@@ -2957,8 +2957,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15999541,
-            "blood-sqlite": 12684500
+            "sqlite3-fullfsync": 14975625,
+            "blood-sqlite": 11213042
           }
         },
         {
@@ -2969,8 +2969,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12336250,
-            "sqlite3-fullfsync": 15048083
+            "blood-sqlite": 10958667,
+            "sqlite3-fullfsync": 13751209
           }
         },
         {
@@ -2981,8 +2981,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 14932375,
-            "blood-sqlite": 12866750
+            "sqlite3-fullfsync": 13930250,
+            "blood-sqlite": 10883084
           }
         },
         {
@@ -2993,8 +2993,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12663209,
-            "sqlite3-fullfsync": 14868125
+            "blood-sqlite": 10373458,
+            "sqlite3-fullfsync": 14792708
           }
         },
         {
@@ -3005,8 +3005,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16405333,
-            "blood-sqlite": 11953459
+            "sqlite3-fullfsync": 14730916,
+            "blood-sqlite": 11885208
           }
         },
         {
@@ -3017,8 +3017,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12171750,
-            "sqlite3-fullfsync": 19964292
+            "blood-sqlite": 10851250,
+            "sqlite3-fullfsync": 15337291
           }
         },
         {
@@ -3029,8 +3029,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15539000,
-            "blood-sqlite": 12322834
+            "sqlite3-fullfsync": 14044042,
+            "blood-sqlite": 11897208
           }
         },
         {
@@ -3041,8 +3041,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12249750,
-            "sqlite3-fullfsync": 15393125
+            "blood-sqlite": 11875083,
+            "sqlite3-fullfsync": 15204916
           }
         },
         {
@@ -3053,26 +3053,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 14959417,
-            "blood-sqlite": 13033500
+            "sqlite3-fullfsync": 13991166,
+            "blood-sqlite": 10955917
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 15466062.5,
-          "mad_ns": 520062.0,
-          "min_ns": 14868125,
-          "max_ns": 19964292
+          "median_ns": 14761812.0,
+          "mad_ns": 509291.5,
+          "min_ns": 13751209,
+          "max_ns": 15337291
         },
         "blood-sqlite": {
-          "median_ns": 12374833.5,
-          "mad_ns": 245729.5,
-          "min_ns": 11953459,
-          "max_ns": 13033500
+          "median_ns": 11085854.5,
+          "mad_ns": 301687.5,
+          "min_ns": 10373458,
+          "max_ns": 11897208
         }
       },
-      "reference_over_candidate": 1.2497996437689445
+      "reference_over_candidate": 1.3315899103673063
     },
     {
       "name": "File range delete commit",
@@ -3106,8 +3106,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 14925417,
-            "blood-sqlite": 13205709
+            "sqlite3-fullfsync": 13600583,
+            "blood-sqlite": 11229584
           }
         },
         {
@@ -3118,8 +3118,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11332791,
-            "sqlite3-fullfsync": 15228000
+            "blood-sqlite": 9001834,
+            "sqlite3-fullfsync": 13769791
           }
         },
         {
@@ -3130,8 +3130,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15172709,
-            "blood-sqlite": 11970750
+            "sqlite3-fullfsync": 14441500,
+            "blood-sqlite": 11337541
           }
         },
         {
@@ -3142,8 +3142,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11577042,
-            "sqlite3-fullfsync": 15267458
+            "blood-sqlite": 11774375,
+            "sqlite3-fullfsync": 14475042
           }
         },
         {
@@ -3154,8 +3154,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15184583,
-            "blood-sqlite": 12551500
+            "sqlite3-fullfsync": 15431167,
+            "blood-sqlite": 11773334
           }
         },
         {
@@ -3166,8 +3166,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12485042,
-            "sqlite3-fullfsync": 15588375
+            "blood-sqlite": 10615833,
+            "sqlite3-fullfsync": 15441334
           }
         },
         {
@@ -3178,8 +3178,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15105000,
-            "blood-sqlite": 12106083
+            "sqlite3-fullfsync": 15303042,
+            "blood-sqlite": 11076208
           }
         },
         {
@@ -3190,8 +3190,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12084042,
-            "sqlite3-fullfsync": 15526208
+            "blood-sqlite": 10975250,
+            "sqlite3-fullfsync": 15543500
           }
         },
         {
@@ -3202,8 +3202,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15090708,
-            "blood-sqlite": 12281416
+            "sqlite3-fullfsync": 15254666,
+            "blood-sqlite": 10343375
           }
         },
         {
@@ -3214,8 +3214,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 11044250,
-            "sqlite3-fullfsync": 14610333
+            "blood-sqlite": 10001625,
+            "sqlite3-fullfsync": 14486000
           }
         },
         {
@@ -3226,8 +3226,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 15276375,
-            "blood-sqlite": 12197166
+            "sqlite3-fullfsync": 14407375,
+            "blood-sqlite": 10310417
           }
         },
         {
@@ -3238,26 +3238,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 12643250,
-            "sqlite3-fullfsync": 16097833
+            "blood-sqlite": 9967250,
+            "sqlite3-fullfsync": 12773417
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 15226020.5,
-          "mad_ns": 128166.5,
-          "min_ns": 14610333,
-          "max_ns": 16097833
+          "median_ns": 14870333.0,
+          "mad_ns": 447833.5,
+          "min_ns": 12773417,
+          "max_ns": 15543500
         },
         "blood-sqlite": {
-          "median_ns": 12151624.5,
-          "mad_ns": 257146.0,
-          "min_ns": 11044250,
-          "max_ns": 12643250
+          "median_ns": 10795541.5,
+          "mad_ns": 513562.0,
+          "min_ns": 9967250,
+          "max_ns": 11774375
         }
       },
-      "reference_over_candidate": 1.2530028803967732
+      "reference_over_candidate": 1.3774513302551799
     },
     {
       "name": "File update and delete rollback",
@@ -3292,8 +3292,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 3337916,
-            "sqlite3-fullfsync": 2984666
+            "blood-sqlite": 2856125,
+            "sqlite3-fullfsync": 2806208
           }
         },
         {
@@ -3304,8 +3304,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2907542,
-            "blood-sqlite": 2979791
+            "sqlite3-fullfsync": 2719375,
+            "blood-sqlite": 2830375
           }
         },
         {
@@ -3316,8 +3316,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 3014583,
-            "sqlite3-fullfsync": 3837292
+            "blood-sqlite": 2696375,
+            "sqlite3-fullfsync": 2784375
           }
         },
         {
@@ -3328,8 +3328,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3314750,
-            "blood-sqlite": 3179875
+            "sqlite3-fullfsync": 2914250,
+            "blood-sqlite": 2875417
           }
         },
         {
@@ -3340,8 +3340,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 3092625,
-            "sqlite3-fullfsync": 2909959
+            "blood-sqlite": 2751792,
+            "sqlite3-fullfsync": 2847959
           }
         },
         {
@@ -3352,8 +3352,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2798333,
-            "blood-sqlite": 3169750
+            "sqlite3-fullfsync": 2867041,
+            "blood-sqlite": 2893959
           }
         },
         {
@@ -3364,8 +3364,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 3092875,
-            "sqlite3-fullfsync": 3910459
+            "blood-sqlite": 2837333,
+            "sqlite3-fullfsync": 2812958
           }
         },
         {
@@ -3376,8 +3376,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3223500,
-            "blood-sqlite": 3191708
+            "sqlite3-fullfsync": 2800583,
+            "blood-sqlite": 2882125
           }
         },
         {
@@ -3388,8 +3388,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2990459,
-            "sqlite3-fullfsync": 3094125
+            "blood-sqlite": 2896333,
+            "sqlite3-fullfsync": 2863125
           }
         },
         {
@@ -3400,8 +3400,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 2908834,
-            "blood-sqlite": 3061542
+            "sqlite3-fullfsync": 2911834,
+            "blood-sqlite": 2968166
           }
         },
         {
@@ -3412,8 +3412,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 2982292,
-            "sqlite3-fullfsync": 3205792
+            "blood-sqlite": 2914459,
+            "sqlite3-fullfsync": 2817916
           }
         },
         {
@@ -3424,26 +3424,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3706500,
-            "blood-sqlite": 3258792
+            "sqlite3-fullfsync": 2795583,
+            "blood-sqlite": 2839541
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 3214646.0,
-          "mad_ns": 305249.5,
-          "min_ns": 2798333,
-          "max_ns": 3910459
+          "median_ns": 2832937.5,
+          "mad_ns": 33229.0,
+          "min_ns": 2784375,
+          "max_ns": 2914250
         },
         "blood-sqlite": {
-          "median_ns": 3092750.0,
-          "mad_ns": 82646.0,
-          "min_ns": 2982292,
-          "max_ns": 3258792
+          "median_ns": 2878771.0,
+          "mad_ns": 37459.0,
+          "min_ns": 2696375,
+          "max_ns": 2968166
         }
       },
-      "reference_over_candidate": 1.0394134669792257
+      "reference_over_candidate": 0.984078796125152
     },
     {
       "name": "File bulk create",
@@ -3478,8 +3478,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 80596292,
-            "blood-sqlite": 52383666
+            "sqlite3-fullfsync": 80190042,
+            "blood-sqlite": 42785041
           }
         },
         {
@@ -3490,8 +3490,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 48975292,
-            "sqlite3-fullfsync": 82107541
+            "blood-sqlite": 41998375,
+            "sqlite3-fullfsync": 81317458
           }
         },
         {
@@ -3502,8 +3502,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 82650500,
-            "blood-sqlite": 46996042
+            "sqlite3-fullfsync": 74816167,
+            "blood-sqlite": 44264208
           }
         },
         {
@@ -3514,8 +3514,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 47218708,
-            "sqlite3-fullfsync": 79437834
+            "blood-sqlite": 41987125,
+            "sqlite3-fullfsync": 75783750
           }
         },
         {
@@ -3526,8 +3526,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 77939083,
-            "blood-sqlite": 50153750
+            "sqlite3-fullfsync": 75370292,
+            "blood-sqlite": 41651875
           }
         },
         {
@@ -3538,8 +3538,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 54596583,
-            "sqlite3-fullfsync": 79826041
+            "blood-sqlite": 43328791,
+            "sqlite3-fullfsync": 77850792
           }
         },
         {
@@ -3550,8 +3550,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 80302750,
-            "blood-sqlite": 48024584
+            "sqlite3-fullfsync": 75041000,
+            "blood-sqlite": 43641417
           }
         },
         {
@@ -3562,8 +3562,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 45742250,
-            "sqlite3-fullfsync": 80477583
+            "blood-sqlite": 42680875,
+            "sqlite3-fullfsync": 75746000
           }
         },
         {
@@ -3574,8 +3574,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 78336625,
-            "blood-sqlite": 48455250
+            "sqlite3-fullfsync": 74511958,
+            "blood-sqlite": 43237250
           }
         },
         {
@@ -3586,8 +3586,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 46417958,
-            "sqlite3-fullfsync": 80250709
+            "blood-sqlite": 42738209,
+            "sqlite3-fullfsync": 76329000
           }
         },
         {
@@ -3598,8 +3598,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 79017334,
-            "blood-sqlite": 47327083
+            "sqlite3-fullfsync": 73330791,
+            "blood-sqlite": 43212791
           }
         },
         {
@@ -3610,26 +3610,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 48173333,
-            "sqlite3-fullfsync": 79917125
+            "blood-sqlite": 43260292,
+            "sqlite3-fullfsync": 79109458
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 79871583.0,
-          "mad_ns": 519874.5,
-          "min_ns": 77939083,
-          "max_ns": 82650500
+          "median_ns": 75558146.0,
+          "mad_ns": 756416.5,
+          "min_ns": 73330791,
+          "max_ns": 79109458
         },
         "blood-sqlite": {
-          "median_ns": 47675833.5,
-          "mad_ns": 729604.0,
-          "min_ns": 45742250,
-          "max_ns": 54596583
+          "median_ns": 43225020.5,
+          "mad_ns": 451604.0,
+          "min_ns": 41651875,
+          "max_ns": 44264208
         }
       },
-      "reference_over_candidate": 1.6753054354047108
+      "reference_over_candidate": 1.7480187429870624
     },
     {
       "name": "File bulk append",
@@ -3663,8 +3663,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 22701375,
-            "sqlite3-fullfsync": 20933084
+            "blood-sqlite": 14694791,
+            "sqlite3-fullfsync": 17409708
           }
         },
         {
@@ -3675,8 +3675,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 20520208,
-            "blood-sqlite": 20138083
+            "sqlite3-fullfsync": 17039291,
+            "blood-sqlite": 14625125
           }
         },
         {
@@ -3687,8 +3687,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 21084875,
-            "sqlite3-fullfsync": 20556958
+            "blood-sqlite": 15170375,
+            "sqlite3-fullfsync": 19940334
           }
         },
         {
@@ -3699,8 +3699,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 18932333,
-            "blood-sqlite": 21791333
+            "sqlite3-fullfsync": 17922500,
+            "blood-sqlite": 13442250
           }
         },
         {
@@ -3711,8 +3711,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 21116208,
-            "sqlite3-fullfsync": 25829958
+            "blood-sqlite": 13564792,
+            "sqlite3-fullfsync": 18323208
           }
         },
         {
@@ -3723,8 +3723,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 20882375,
-            "blood-sqlite": 20356209
+            "sqlite3-fullfsync": 18293708,
+            "blood-sqlite": 12888041
           }
         },
         {
@@ -3735,8 +3735,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 20574000,
-            "sqlite3-fullfsync": 21440833
+            "blood-sqlite": 15113292,
+            "sqlite3-fullfsync": 19717250
           }
         },
         {
@@ -3747,8 +3747,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 19790709,
-            "blood-sqlite": 21721792
+            "sqlite3-fullfsync": 17567833,
+            "blood-sqlite": 15330333
           }
         },
         {
@@ -3759,8 +3759,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 20202167,
-            "sqlite3-fullfsync": 18940208
+            "blood-sqlite": 14027417,
+            "sqlite3-fullfsync": 19464542
           }
         },
         {
@@ -3771,8 +3771,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 19678875,
-            "blood-sqlite": 20357875
+            "sqlite3-fullfsync": 18400584,
+            "blood-sqlite": 12732666
           }
         },
         {
@@ -3783,8 +3783,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 19607584,
-            "sqlite3-fullfsync": 19434458
+            "blood-sqlite": 13759250,
+            "sqlite3-fullfsync": 21947250
           }
         },
         {
@@ -3795,26 +3795,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 21829125,
-            "blood-sqlite": 22060542
+            "sqlite3-fullfsync": 19062625,
+            "blood-sqlite": 15789166
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 20173833.5,
-          "mad_ns": 986500.5,
-          "min_ns": 18932333,
-          "max_ns": 25829958
+          "median_ns": 18731604.5,
+          "mad_ns": 771021.0,
+          "min_ns": 17567833,
+          "max_ns": 21947250
         },
         "blood-sqlite": {
-          "median_ns": 20829437.5,
-          "mad_ns": 550249.5,
-          "min_ns": 19607584,
-          "max_ns": 22060542
+          "median_ns": 13893333.5,
+          "mad_ns": 1082980.0,
+          "min_ns": 12732666,
+          "max_ns": 15789166
         }
       },
-      "reference_over_candidate": 0.968525122197851
+      "reference_over_candidate": 1.3482440697187612
     },
     {
       "name": "File small commits",
@@ -3850,8 +3850,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 57570333,
-            "blood-sqlite": 58349500
+            "sqlite3-fullfsync": 55406875,
+            "blood-sqlite": 47202042
           }
         },
         {
@@ -3862,8 +3862,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 57653459,
-            "sqlite3-fullfsync": 53070625
+            "blood-sqlite": 39564500,
+            "sqlite3-fullfsync": 49456250
           }
         },
         {
@@ -3874,8 +3874,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 52483916,
-            "blood-sqlite": 56766250
+            "sqlite3-fullfsync": 44462125,
+            "blood-sqlite": 43151625
           }
         },
         {
@@ -3886,8 +3886,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 63487167,
-            "sqlite3-fullfsync": 54956458
+            "blood-sqlite": 37630875,
+            "sqlite3-fullfsync": 47557583
           }
         },
         {
@@ -3898,8 +3898,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 57764125,
-            "blood-sqlite": 57532542
+            "sqlite3-fullfsync": 45595459,
+            "blood-sqlite": 40974042
           }
         },
         {
@@ -3910,8 +3910,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 58925959,
-            "sqlite3-fullfsync": 54510625
+            "blood-sqlite": 39108458,
+            "sqlite3-fullfsync": 45962791
           }
         },
         {
@@ -3922,8 +3922,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 54808667,
-            "blood-sqlite": 56708750
+            "sqlite3-fullfsync": 48302166,
+            "blood-sqlite": 38688000
           }
         },
         {
@@ -3934,8 +3934,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 56192125,
-            "sqlite3-fullfsync": 52241667
+            "blood-sqlite": 38676709,
+            "sqlite3-fullfsync": 47490834
           }
         },
         {
@@ -3946,8 +3946,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 52108542,
-            "blood-sqlite": 56942333
+            "sqlite3-fullfsync": 48524334,
+            "blood-sqlite": 41243583
           }
         },
         {
@@ -3958,8 +3958,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 57311375,
-            "sqlite3-fullfsync": 53379292
+            "blood-sqlite": 38940958,
+            "sqlite3-fullfsync": 49845750
           }
         },
         {
@@ -3970,8 +3970,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 51899000,
-            "blood-sqlite": 54430792
+            "sqlite3-fullfsync": 48395291,
+            "blood-sqlite": 40255958
           }
         },
         {
@@ -3982,26 +3982,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 57976250,
-            "sqlite3-fullfsync": 57777792
+            "blood-sqlite": 38267041,
+            "sqlite3-fullfsync": 45743625
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 53944958.5,
-          "mad_ns": 1582167.0,
-          "min_ns": 51899000,
-          "max_ns": 57777792
+          "median_ns": 47524208.5,
+          "mad_ns": 1280771.5,
+          "min_ns": 44462125,
+          "max_ns": 49845750
         },
         "blood-sqlite": {
-          "median_ns": 57126854.0,
-          "mad_ns": 633750.0,
-          "min_ns": 54430792,
-          "max_ns": 63487167
+          "median_ns": 39024708.0,
+          "mad_ns": 994458.5,
+          "min_ns": 37630875,
+          "max_ns": 43151625
         }
       },
-      "reference_over_candidate": 0.9443012300309763
+      "reference_over_candidate": 1.2177979268928802
     },
     {
       "name": "File indexed update commit",
@@ -4035,8 +4035,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 22503042,
-            "sqlite3-fullfsync": 16442667
+            "blood-sqlite": 14611500,
+            "sqlite3-fullfsync": 16581083
           }
         },
         {
@@ -4047,8 +4047,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17415167,
-            "blood-sqlite": 21703167
+            "sqlite3-fullfsync": 15932792,
+            "blood-sqlite": 15326708
           }
         },
         {
@@ -4059,8 +4059,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 20678750,
-            "sqlite3-fullfsync": 16644583
+            "blood-sqlite": 14745917,
+            "sqlite3-fullfsync": 15986958
           }
         },
         {
@@ -4071,8 +4071,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16385792,
-            "blood-sqlite": 19483375
+            "sqlite3-fullfsync": 16017000,
+            "blood-sqlite": 13881375
           }
         },
         {
@@ -4083,8 +4083,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 22033834,
-            "sqlite3-fullfsync": 16593792
+            "blood-sqlite": 14084375,
+            "sqlite3-fullfsync": 16705541
           }
         },
         {
@@ -4095,8 +4095,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16618167,
-            "blood-sqlite": 21480541
+            "sqlite3-fullfsync": 15359375,
+            "blood-sqlite": 15911667
           }
         },
         {
@@ -4107,8 +4107,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 21017291,
-            "sqlite3-fullfsync": 16801000
+            "blood-sqlite": 15336208,
+            "sqlite3-fullfsync": 15397709
           }
         },
         {
@@ -4119,8 +4119,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 18566917,
-            "blood-sqlite": 21106333
+            "sqlite3-fullfsync": 15284708,
+            "blood-sqlite": 13776792
           }
         },
         {
@@ -4131,8 +4131,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 31681625,
-            "sqlite3-fullfsync": 16031583
+            "blood-sqlite": 13047875,
+            "sqlite3-fullfsync": 15849833
           }
         },
         {
@@ -4143,8 +4143,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 21895959,
-            "blood-sqlite": 19262292
+            "sqlite3-fullfsync": 15739417,
+            "blood-sqlite": 15010208
           }
         },
         {
@@ -4155,8 +4155,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 19740375,
-            "sqlite3-fullfsync": 16260834
+            "blood-sqlite": 14335334,
+            "sqlite3-fullfsync": 14889000
           }
         },
         {
@@ -4167,26 +4167,26 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16117125,
-            "blood-sqlite": 19501042
+            "sqlite3-fullfsync": 16388250,
+            "blood-sqlite": 14205250
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 16605979.5,
-          "mad_ns": 282666.5,
-          "min_ns": 16031583,
-          "max_ns": 21895959
+          "median_ns": 15794625.0,
+          "mad_ns": 416083.0,
+          "min_ns": 14889000,
+          "max_ns": 16705541
         },
         "blood-sqlite": {
-          "median_ns": 20848020.5,
-          "mad_ns": 1146729.5,
-          "min_ns": 19262292,
-          "max_ns": 31681625
+          "median_ns": 14270292.0,
+          "mad_ns": 484562.5,
+          "min_ns": 13047875,
+          "max_ns": 15911667
         }
       },
-      "reference_over_candidate": 0.7965254782822186
+      "reference_over_candidate": 1.1068186271170906
     },
     {
       "name": "File range delete commit",
@@ -4220,8 +4220,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16093792,
-            "blood-sqlite": 19703459
+            "sqlite3-fullfsync": 15745875,
+            "blood-sqlite": 14952125
           }
         },
         {
@@ -4232,8 +4232,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 21188958,
-            "sqlite3-fullfsync": 19873417
+            "blood-sqlite": 17532292,
+            "sqlite3-fullfsync": 14296417
           }
         },
         {
@@ -4244,8 +4244,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 17446916,
-            "blood-sqlite": 19052542
+            "sqlite3-fullfsync": 15835959,
+            "blood-sqlite": 13193416
           }
         },
         {
@@ -4256,8 +4256,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 21838291,
-            "sqlite3-fullfsync": 16085125
+            "blood-sqlite": 15853625,
+            "sqlite3-fullfsync": 15927500
           }
         },
         {
@@ -4268,8 +4268,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 18145250,
-            "blood-sqlite": 19867166
+            "sqlite3-fullfsync": 16955333,
+            "blood-sqlite": 14162042
           }
         },
         {
@@ -4280,8 +4280,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 25531125,
-            "sqlite3-fullfsync": 16538167
+            "blood-sqlite": 14045500,
+            "sqlite3-fullfsync": 15157875
           }
         },
         {
@@ -4292,8 +4292,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16291167,
-            "blood-sqlite": 19656334
+            "sqlite3-fullfsync": 15336291,
+            "blood-sqlite": 14263958
           }
         },
         {
@@ -4304,8 +4304,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 19927292,
-            "sqlite3-fullfsync": 17789292
+            "blood-sqlite": 13812500,
+            "sqlite3-fullfsync": 20531292
           }
         },
         {
@@ -4316,8 +4316,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16613834,
-            "blood-sqlite": 19076583
+            "sqlite3-fullfsync": 16352500,
+            "blood-sqlite": 15193625
           }
         },
         {
@@ -4328,8 +4328,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 20576917,
-            "sqlite3-fullfsync": 17619666
+            "blood-sqlite": 14297834,
+            "sqlite3-fullfsync": 16845041
           }
         },
         {
@@ -4340,8 +4340,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 16689375,
-            "blood-sqlite": 19691416
+            "sqlite3-fullfsync": 16272292,
+            "blood-sqlite": 14433917
           }
         },
         {
@@ -4352,26 +4352,26 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 19224750,
-            "sqlite3-fullfsync": 15931792
+            "blood-sqlite": 14646541,
+            "sqlite3-fullfsync": 16026041
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 16651604.5,
-          "mad_ns": 643146.0,
-          "min_ns": 15931792,
-          "max_ns": 18145250
+          "median_ns": 16149166.5,
+          "mad_ns": 504541.0,
+          "min_ns": 15157875,
+          "max_ns": 20531292
         },
         "blood-sqlite": {
-          "median_ns": 19779291.0,
-          "mad_ns": 628624.5,
-          "min_ns": 19052542,
-          "max_ns": 25531125
+          "median_ns": 14280896.0,
+          "mad_ns": 300520.5,
+          "min_ns": 13193416,
+          "max_ns": 15853625
         }
       },
-      "reference_over_candidate": 0.8418706464250918
+      "reference_over_candidate": 1.13082305900134
     },
     {
       "name": "File update and delete rollback",
@@ -4406,8 +4406,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 6491167,
-            "sqlite3-fullfsync": 3625625
+            "blood-sqlite": 5363250,
+            "sqlite3-fullfsync": 3627208
           }
         },
         {
@@ -4418,8 +4418,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3572333,
-            "blood-sqlite": 6316625
+            "sqlite3-fullfsync": 3464000,
+            "blood-sqlite": 5246125
           }
         },
         {
@@ -4430,8 +4430,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 6637917,
-            "sqlite3-fullfsync": 3873541
+            "blood-sqlite": 5369792,
+            "sqlite3-fullfsync": 3645750
           }
         },
         {
@@ -4442,8 +4442,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 4137750,
-            "blood-sqlite": 7246125
+            "sqlite3-fullfsync": 3358500,
+            "blood-sqlite": 5093542
           }
         },
         {
@@ -4454,8 +4454,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 7192334,
-            "sqlite3-fullfsync": 3997958
+            "blood-sqlite": 5310542,
+            "sqlite3-fullfsync": 3567417
           }
         },
         {
@@ -4466,8 +4466,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 4001875,
-            "blood-sqlite": 6620750
+            "sqlite3-fullfsync": 3622709,
+            "blood-sqlite": 5301875
           }
         },
         {
@@ -4478,8 +4478,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 6857459,
-            "sqlite3-fullfsync": 3808750
+            "blood-sqlite": 5366625,
+            "sqlite3-fullfsync": 3593417
           }
         },
         {
@@ -4490,8 +4490,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3515167,
-            "blood-sqlite": 6521125
+            "sqlite3-fullfsync": 3678834,
+            "blood-sqlite": 5299500
           }
         },
         {
@@ -4502,8 +4502,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 6528750,
-            "sqlite3-fullfsync": 3570625
+            "blood-sqlite": 5456542,
+            "sqlite3-fullfsync": 3674041
           }
         },
         {
@@ -4514,8 +4514,8 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3349333,
-            "blood-sqlite": 6336958
+            "sqlite3-fullfsync": 3244875,
+            "blood-sqlite": 5106750
           }
         },
         {
@@ -4526,8 +4526,8 @@
             "sqlite3-fullfsync"
           ],
           "ns": {
-            "blood-sqlite": 6654084,
-            "sqlite3-fullfsync": 3602584
+            "blood-sqlite": 5284292,
+            "sqlite3-fullfsync": 3647292
           }
         },
         {
@@ -4538,27 +4538,27 @@
             "blood-sqlite"
           ],
           "ns": {
-            "sqlite3-fullfsync": 3423792,
-            "blood-sqlite": 6829750
+            "sqlite3-fullfsync": 3796042,
+            "blood-sqlite": 5373708
           }
         }
       ],
       "timings": {
         "sqlite3-fullfsync": {
-          "median_ns": 3705667.0,
-          "mad_ns": 236187.5,
-          "min_ns": 3349333,
-          "max_ns": 4137750
+          "median_ns": 3634229.5,
+          "mad_ns": 42708.5,
+          "min_ns": 3244875,
+          "max_ns": 3796042
         },
         "blood-sqlite": {
-          "median_ns": 6646000.5,
-          "mad_ns": 154312.5,
-          "min_ns": 6336958,
-          "max_ns": 7246125
+          "median_ns": 5306208.5,
+          "mad_ns": 62000.0,
+          "min_ns": 5093542,
+          "max_ns": 5456542
         }
       },
-      "reference_over_candidate": 0.5575785015363751
+      "reference_over_candidate": 0.6849013754359634
     }
   ],
-  "payload_sha256": "bf88fcea4b84499397b8509202fd0af220ae209c0b78588478ea260211e71bbf"
+  "payload_sha256": "dcdfc12e1cd381426f28aafe8b5d1f413f4ddead97e8b591732badf601637785"
 }

@@ -1,6 +1,6 @@
 # Benchmarks on the Apple M4 Pro
 
-One Blood SQLite 0.3.0 binary ran **157 cases against each of three native SQLite builds**. All three comparisons used identical SQL, input rows and parameters. The checked query outputs and final database contents matched across builds. Each run has its own timings for both engines.
+One Blood SQLite 0.3.1 binary ran **157 cases against each of three native SQLite builds**. All three comparisons used identical SQL, input rows and parameters. The checked query outputs and final database contents matched across builds. Each run has its own timings for both engines.
 
 | SQLite reference | All 157 cases | Paired samples | 100,000-event in-memory chart |
 | --- | --- | --- | --- |
@@ -8,7 +8,7 @@ One Blood SQLite 0.3.0 binary ran **157 cases against each of three native SQLit
 | Apple 3.51.0 | [Table](apple-m4-pro.md) | [JSON](apple-m4-pro.json) | [Chart](apple-m4-pro.svg) |
 | Homebrew 3.53.4 | [Table](homebrew-m4-pro.md) | [JSON](homebrew-m4-pro.json) | [Chart](homebrew-m4-pro.svg) |
 
-[Workload definitions](../README.md) · [Harness](../run.py) · [Verifier](../verify.py) · [Measured code](https://github.com/AakarSharma/blood-sqlite/tree/d6acbda205e1489e8417c089d5a8c1301fb5a38f)
+[Workload definitions](../README.md) · [Harness](../run.py) · [Verifier](../verify.py) · [Measured code](https://github.com/AakarSharma/blood-sqlite/tree/fe9dd531e307a5f5037c07a9616a318600ce4358)
 
 ## How results changed with size
 
@@ -29,17 +29,23 @@ Each cell counts cases where **Blood had a lower median**. Workloads contain dif
 | File transactions rolled back | 3 of 4 | 3 of 4 | 3 of 4 |
 | In-memory SQL after setup | 72 of 72 | 72 of 72 | 72 of 72 |
 
+Against upstream SQLite 3.55.0, Blood finished first in **720 of 720** individual in-memory pairs. Across all three SQLite builds it finished first in **2,153 of 2,160** such pairs. Some CLI cases were close. For example, the 20,000-row rollback batch took 2.882 ms in Blood and 2.888 ms in SQLite. Blood finished first in seven of ten pairs, and the median difference was smaller than either median absolute deviation. Treat this result as a near tie.
+
 ### Compared with version 0.2
 
-The first column of numbers compares each Blood build with the SQLite build timed alongside it. The next two count where Blood itself got faster. The last two require Blood 0.3 to be faster in at least eight of the ten measured pairs. This is a consistency check. It does not establish statistical significance.
+The first column of numbers compares each Blood build with the SQLite build timed alongside it. The next two count where Blood itself got faster. The last two require Blood 0.3.1 to be faster in at least eight of the ten measured pairs. This is a consistency check. It does not establish statistical significance.
 
-| SQLite build | Lower medians vs SQLite, 0.2 → 0.3 | Faster than 0.2 in memory | Faster than 0.2 in CLI | ≥8 pairs in memory | ≥8 pairs in CLI |
+| SQLite build | Lower medians vs SQLite, 0.2 → 0.3.1 | Faster than 0.2 in memory | Faster than 0.2 in CLI | ≥8 pairs in memory | ≥8 pairs in CLI |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [Upstream 3.55.0](progress.md) | 56 → 137 | 72/72 | 65/85 | 72/72 | 59/85 |
-| [Apple 3.51.0](progress-apple.md) | 68 → 137 | 72/72 | 79/85 | 71/72 | 64/85 |
-| [Homebrew 3.53.4](progress-homebrew.md) | 70 → 137 | 72/72 | 76/85 | 72/72 | 65/85 |
+| [Upstream 3.55.0](progress.md) | 56 → 137 | 72/72 | 73/85 | 72/72 | 64/85 |
+| [Apple 3.51.0](progress-apple.md) | 68 → 137 | 71/72 | 81/85 | 72/72 | 65/85 |
+| [Homebrew 3.53.4](progress-homebrew.md) | 70 → 137 | 72/72 | 78/85 | 72/72 | 65/85 |
 
 All [earlier reports](https://github.com/AakarSharma/blood-sqlite/tree/36a05a22bebf65d389f21db69df99c2aec6f3b29/bench/results) remain available. Runs took place separately. System load, build options and database layout can affect the timings. Check the median absolute deviations for close results. The revision comparisons show the SQLite median from both runs alongside the two Blood medians.
+
+### Changes since version 0.3.0
+
+The [first optimization run](https://github.com/AakarSharma/blood-sqlite/tree/c345393cc80eb8aed0829006d4041df0d9bc0d4b/bench/results) and the [0.3.0 to 0.3.1 comparison](progress-from-v030.md) use the same upstream SQLite binaries. Version 0.3.1 packs selected rows into columns for index lookups and joins. It also checks adjacent index entries together and reuses record layouts when writing. Separate runs can show differences in system load, particularly on short CLI batches and commits. The main comparison above starts at 0.2.
 
 ## Commit cost
 
@@ -47,9 +53,9 @@ The primary runs used each program's defaults. On this Mac, Blood requests a har
 
 | Flush settings | Blood lower median | SQLite, four commits (ms) | Blood, four commits (ms) |
 | --- | ---: | ---: | ---: |
-| [Both defaults](upstream-m4-pro.md) | 1/20 | 5.082 | 46.372 |
-| [SQLite fullfsync enabled](diagnostics/fullsync-m4-pro.md) | 16/20 | 53.945 | 57.127 |
-| [Blood using ordinary fsync](diagnostics/fsync-m4-pro.md) | 12/20 | 4.518 | 14.668 |
+| [Both defaults](upstream-m4-pro.md) | 1/20 | 4.551 | 40.425 |
+| [SQLite fullfsync enabled](diagnostics/fullsync-m4-pro.md) | 20/20 | 47.524 | 39.025 |
+| [Blood using ordinary fsync](diagnostics/fsync-m4-pro.md) | 14/20 | 4.571 | 11.316 |
 
 The example times are for 100,000 events. Blood still validates the file and replaces the complete database image on each dirty commit. SQLite can update a subset of pages. [Similar flush requests do not imply equal crash safety](../../docs/file-format.md#flush-policy). The experiments measure normal completion. They do not simulate power loss.
 
@@ -57,21 +63,23 @@ The example times are for 100,000 events. Blood still validates the file and rep
 
 ## Peak memory
 
-At 100,000 events Blood 0.3 used less peak memory than 0.2 in **21 of 22** CLI workloads and less than upstream SQLite in **11 of 22**. Values are median peak resident memory in MiB for a fresh process, including the runtime and input and output buffers. Six repetitions covered all six execution orders. The earlier executable's hash matched the earlier latency report.
+At 100,000 events Blood 0.3.1 used less peak memory than 0.2 in **21 of 22** CLI workloads and less than upstream SQLite in **15 of 22**. Values are median peak resident memory in MiB for a fresh process, including the runtime and input and output buffers. Six repetitions covered all six execution orders. The earlier executable's hash matched the earlier latency report.
 
-| CLI workload | Blood 0.2 | SQLite 3.55.0 | Blood 0.3 |
+| CLI workload | Blood 0.2 | SQLite 3.55.0 | Blood 0.3.1 |
 | --- | ---: | ---: | ---: |
-| File bulk create | 53.89 | 7.50 | 17.33 |
-| File small commits | 47.55 | 2.91 | 10.99 |
-| File numeric filter | 44.11 | 5.18 | 3.56 |
-| File text filter | 44.12 | 5.19 | 4.75 |
-| File top 3 per team | 135.94 | 7.34 | 3.52 |
+| File bulk create | 53.89 | 7.48 | 14.30 |
+| File small commits | 47.55 | 2.91 | 11.06 |
+| File secondary index | 15.53 | 5.17 | 4.83 |
+| File numeric filter | 44.11 | 5.17 | 3.55 |
+| File text filter | 44.12 | 5.19 | 4.73 |
+| File inner join | 6.61 | 2.95 | 2.77 |
+| File top 3 per team | 135.92 | 7.36 | 3.55 |
 
 [All 22 measurements](diagnostics/footprint-m4-pro.md) · [Raw resident bytes and execution order](diagnostics/footprint-m4-pro.json)
 
 ## What was measured
 
-The [measured revision](https://github.com/AakarSharma/blood-sqlite/commit/d6acbda205e1489e8417c089d5a8c1301fb5a38f) was built from a clean checkout on December 30, 2026. The data is synthetic. The results describe this machine, these builds and these SQL batches.
+The [measured revision](https://github.com/AakarSharma/blood-sqlite/commit/fe9dd531e307a5f5037c07a9616a318600ce4358) was built from a clean checkout on December 30, 2026. The data is synthetic. The results describe this machine, these builds and these SQL batches.
 
 | Component | Configuration |
 | --- | --- |
@@ -91,6 +99,18 @@ Each size has 21 CLI workloads and 18 in-memory workloads. Four sizes plus one s
 **CLI wall time** includes startup, opening a file or in-memory database, SQL input, execution, output and process exit. File fixtures are copied for each run and use the operating system's normal cache. This is a warm-cache-friendly setup. Reopening a small database can be dominated by startup.
 
 **In-memory SQL time** starts after both processes have separately loaded the same data. It includes parsing, query execution and formatting the result, with stdout flushing and database destruction outside the timing interval. Write batches include small validation queries. Each engine runs a new process for the next sample. See [the complete measurement protocol](../README.md).
+
+## Correctness checks
+
+All 259 Blood tests passed in release mode, in the VM and under both AddressSanitizer and UndefinedBehaviorSanitizer. The extended differential suite matched 73,804 SQL statements per SQLite build. Run the same 64 seeds from the repository root after building both executables. The benchmark preflight and per-sample comparisons run independently of this suite.
+
+```sh
+(
+  set --
+  for seed in $(seq 10 73); do set -- "$@" --seed "$seed"; done
+  python3 tests/differential.py --rounds 40 --sqlite build/sqlite-3.55.0/sqlite3 "$@"
+)
+```
 
 ## Interpreting the results
 
