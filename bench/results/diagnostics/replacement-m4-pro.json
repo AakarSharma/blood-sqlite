@@ -1,0 +1,1258 @@
+{
+  "kind": "macos-file-replacement",
+  "started_at_utc": "2026-12-30T15:04:22+00:00",
+  "source": {
+    "git_revision": "49f9c0569bf4b184d389f5e83a0578b9bdef0886",
+    "working_tree_dirty": false
+  },
+  "macos": "26.5.2",
+  "architecture": "arm64",
+  "python": "3.8.18",
+  "warmups": 4,
+  "runs": 24,
+  "cases": [
+    {
+      "bytes": 4096,
+      "pairs": [
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 46000,
+              "file_sync": 39125,
+              "rename": 102042,
+              "directory_sync": 16708,
+              "total": 203875
+            },
+            "F_FULLFSYNC": {
+              "write": 50208,
+              "file_sync": 6526458,
+              "rename": 144292,
+              "directory_sync": 3865042,
+              "total": 10586000
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 47083,
+              "file_sync": 2992375,
+              "rename": 143292,
+              "directory_sync": 4759375,
+              "total": 7942125
+            },
+            "fsync": {
+              "write": 151500,
+              "file_sync": 66000,
+              "rename": 134084,
+              "directory_sync": 19708,
+              "total": 371292
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 71833,
+              "file_sync": 48750,
+              "rename": 114083,
+              "directory_sync": 16084,
+              "total": 250750
+            },
+            "F_FULLFSYNC": {
+              "write": 55625,
+              "file_sync": 4191333,
+              "rename": 141042,
+              "directory_sync": 5908833,
+              "total": 10296833
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 72334,
+              "file_sync": 2891000,
+              "rename": 436875,
+              "directory_sync": 3525416,
+              "total": 6925625
+            },
+            "fsync": {
+              "write": 63791,
+              "file_sync": 72250,
+              "rename": 106250,
+              "directory_sync": 21250,
+              "total": 263541
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 58459,
+              "file_sync": 38708,
+              "rename": 94208,
+              "directory_sync": 20500,
+              "total": 211875
+            },
+            "F_FULLFSYNC": {
+              "write": 57709,
+              "file_sync": 4274541,
+              "rename": 123584,
+              "directory_sync": 3901333,
+              "total": 8357167
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 52042,
+              "file_sync": 3831291,
+              "rename": 123542,
+              "directory_sync": 3962042,
+              "total": 7968917
+            },
+            "fsync": {
+              "write": 136542,
+              "file_sync": 47416,
+              "rename": 86084,
+              "directory_sync": 17541,
+              "total": 287583
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 56041,
+              "file_sync": 41042,
+              "rename": 92542,
+              "directory_sync": 15708,
+              "total": 205333
+            },
+            "F_FULLFSYNC": {
+              "write": 49250,
+              "file_sync": 4271375,
+              "rename": 190041,
+              "directory_sync": 3829667,
+              "total": 8340333
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 66916,
+              "file_sync": 3833959,
+              "rename": 229500,
+              "directory_sync": 2852083,
+              "total": 6982458
+            },
+            "fsync": {
+              "write": 69917,
+              "file_sync": 62375,
+              "rename": 113375,
+              "directory_sync": 14666,
+              "total": 260333
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 55667,
+              "file_sync": 38125,
+              "rename": 94166,
+              "directory_sync": 15792,
+              "total": 203750
+            },
+            "F_FULLFSYNC": {
+              "write": 53625,
+              "file_sync": 4246250,
+              "rename": 184000,
+              "directory_sync": 3847541,
+              "total": 8331416
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 67125,
+              "file_sync": 2913625,
+              "rename": 198084,
+              "directory_sync": 3787625,
+              "total": 6966459
+            },
+            "fsync": {
+              "write": 184542,
+              "file_sync": 78916,
+              "rename": 98292,
+              "directory_sync": 15042,
+              "total": 376792
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 57791,
+              "file_sync": 39667,
+              "rename": 87875,
+              "directory_sync": 14167,
+              "total": 199500
+            },
+            "F_FULLFSYNC": {
+              "write": 53292,
+              "file_sync": 4158042,
+              "rename": 176916,
+              "directory_sync": 3901125,
+              "total": 8289375
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 155042,
+              "file_sync": 3755000,
+              "rename": 261917,
+              "directory_sync": 3673541,
+              "total": 7845500
+            },
+            "fsync": {
+              "write": 176417,
+              "file_sync": 70958,
+              "rename": 130125,
+              "directory_sync": 23459,
+              "total": 400959
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 75958,
+              "file_sync": 49334,
+              "rename": 112041,
+              "directory_sync": 18750,
+              "total": 256083
+            },
+            "F_FULLFSYNC": {
+              "write": 67584,
+              "file_sync": 3266958,
+              "rename": 265167,
+              "directory_sync": 2737375,
+              "total": 6337084
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 161084,
+              "file_sync": 3675000,
+              "rename": 268708,
+              "directory_sync": 3715458,
+              "total": 7820250
+            },
+            "fsync": {
+              "write": 165750,
+              "file_sync": 107250,
+              "rename": 115667,
+              "directory_sync": 19333,
+              "total": 408000
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 67916,
+              "file_sync": 50959,
+              "rename": 107291,
+              "directory_sync": 17417,
+              "total": 243583
+            },
+            "F_FULLFSYNC": {
+              "write": 64416,
+              "file_sync": 4163250,
+              "rename": 344959,
+              "directory_sync": 2721125,
+              "total": 7293750
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 139000,
+              "file_sync": 3715875,
+              "rename": 332583,
+              "directory_sync": 3692917,
+              "total": 7880375
+            },
+            "fsync": {
+              "write": 218917,
+              "file_sync": 114875,
+              "rename": 253042,
+              "directory_sync": 24708,
+              "total": 611542
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 98250,
+              "file_sync": 59291,
+              "rename": 126625,
+              "directory_sync": 19875,
+              "total": 304041
+            },
+            "F_FULLFSYNC": {
+              "write": 104959,
+              "file_sync": 2884250,
+              "rename": 373791,
+              "directory_sync": 2625584,
+              "total": 5988584
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 180916,
+              "file_sync": 3682459,
+              "rename": 421333,
+              "directory_sync": 3518875,
+              "total": 7803583
+            },
+            "fsync": {
+              "write": 181916,
+              "file_sync": 73625,
+              "rename": 139834,
+              "directory_sync": 20375,
+              "total": 415750
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 90625,
+              "file_sync": 83833,
+              "rename": 118208,
+              "directory_sync": 19625,
+              "total": 312291
+            },
+            "F_FULLFSYNC": {
+              "write": 77167,
+              "file_sync": 3141083,
+              "rename": 323208,
+              "directory_sync": 3601292,
+              "total": 7142750
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 185334,
+              "file_sync": 3789166,
+              "rename": 157084,
+              "directory_sync": 3817625,
+              "total": 7949209
+            },
+            "fsync": {
+              "write": 83959,
+              "file_sync": 144958,
+              "rename": 114750,
+              "directory_sync": 19500,
+              "total": 363167
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 70167,
+              "file_sync": 56125,
+              "rename": 127292,
+              "directory_sync": 20625,
+              "total": 274209
+            },
+            "F_FULLFSYNC": {
+              "write": 82458,
+              "file_sync": 4102875,
+              "rename": 238375,
+              "directory_sync": 3736583,
+              "total": 8160291
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 200500,
+              "file_sync": 3739834,
+              "rename": 327083,
+              "directory_sync": 3808000,
+              "total": 8075417
+            },
+            "fsync": {
+              "write": 114791,
+              "file_sync": 160375,
+              "rename": 173417,
+              "directory_sync": 30125,
+              "total": 478708
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 98750,
+              "file_sync": 93167,
+              "rename": 135375,
+              "directory_sync": 22917,
+              "total": 350209
+            },
+            "F_FULLFSYNC": {
+              "write": 84958,
+              "file_sync": 3829708,
+              "rename": 331292,
+              "directory_sync": 3695333,
+              "total": 7941291
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 211125,
+              "file_sync": 3610250,
+              "rename": 221500,
+              "directory_sync": 3828416,
+              "total": 7871291
+            },
+            "fsync": {
+              "write": 115208,
+              "file_sync": 119459,
+              "rename": 173750,
+              "directory_sync": 25750,
+              "total": 434167
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 96833,
+              "file_sync": 66250,
+              "rename": 151334,
+              "directory_sync": 25000,
+              "total": 339417
+            },
+            "F_FULLFSYNC": {
+              "write": 97167,
+              "file_sync": 3962250,
+              "rename": 221375,
+              "directory_sync": 3726833,
+              "total": 8007625
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 103500,
+              "file_sync": 2896084,
+              "rename": 219500,
+              "directory_sync": 3761666,
+              "total": 6980750
+            },
+            "fsync": {
+              "write": 105500,
+              "file_sync": 100166,
+              "rename": 155209,
+              "directory_sync": 24541,
+              "total": 385416
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 92083,
+              "file_sync": 65208,
+              "rename": 147292,
+              "directory_sync": 24792,
+              "total": 329375
+            },
+            "F_FULLFSYNC": {
+              "write": 93667,
+              "file_sync": 3942625,
+              "rename": 246333,
+              "directory_sync": 3741625,
+              "total": 8024250
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 122750,
+              "file_sync": 2894834,
+              "rename": 232333,
+              "directory_sync": 2725625,
+              "total": 5975542
+            },
+            "fsync": {
+              "write": 124292,
+              "file_sync": 194666,
+              "rename": 177625,
+              "directory_sync": 28584,
+              "total": 525167
+            }
+          }
+        }
+      ]
+    },
+    {
+      "bytes": 4194304,
+      "pairs": [
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 299083,
+              "file_sync": 595209,
+              "rename": 120875,
+              "directory_sync": 17416,
+              "total": 1032583
+            },
+            "F_FULLFSYNC": {
+              "write": 292875,
+              "file_sync": 3647000,
+              "rename": 176750,
+              "directory_sync": 3741459,
+              "total": 7858084
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 308500,
+              "file_sync": 3860250,
+              "rename": 180208,
+              "directory_sync": 3766667,
+              "total": 8115625
+            },
+            "fsync": {
+              "write": 279167,
+              "file_sync": 568500,
+              "rename": 110708,
+              "directory_sync": 14583,
+              "total": 972958
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 275375,
+              "file_sync": 569625,
+              "rename": 101458,
+              "directory_sync": 14375,
+              "total": 960833
+            },
+            "F_FULLFSYNC": {
+              "write": 280458,
+              "file_sync": 4917334,
+              "rename": 197416,
+              "directory_sync": 2968584,
+              "total": 8363792
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 276375,
+              "file_sync": 3921791,
+              "rename": 179125,
+              "directory_sync": 3750167,
+              "total": 8127458
+            },
+            "fsync": {
+              "write": 276417,
+              "file_sync": 529750,
+              "rename": 99833,
+              "directory_sync": 12792,
+              "total": 918792
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 263875,
+              "file_sync": 565333,
+              "rename": 109625,
+              "directory_sync": 16584,
+              "total": 955417
+            },
+            "F_FULLFSYNC": {
+              "write": 279667,
+              "file_sync": 4119500,
+              "rename": 171458,
+              "directory_sync": 2922959,
+              "total": 7493584
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 282917,
+              "file_sync": 4628750,
+              "rename": 159042,
+              "directory_sync": 2944125,
+              "total": 8014834
+            },
+            "fsync": {
+              "write": 270250,
+              "file_sync": 530041,
+              "rename": 98209,
+              "directory_sync": 13333,
+              "total": 911833
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 259500,
+              "file_sync": 550958,
+              "rename": 97167,
+              "directory_sync": 14667,
+              "total": 922292
+            },
+            "F_FULLFSYNC": {
+              "write": 265167,
+              "file_sync": 4380583,
+              "rename": 161667,
+              "directory_sync": 3815958,
+              "total": 8623375
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 258167,
+              "file_sync": 3969792,
+              "rename": 134958,
+              "directory_sync": 2947375,
+              "total": 7310292
+            },
+            "fsync": {
+              "write": 277375,
+              "file_sync": 532208,
+              "rename": 102084,
+              "directory_sync": 13541,
+              "total": 925208
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 248084,
+              "file_sync": 547375,
+              "rename": 89958,
+              "directory_sync": 12458,
+              "total": 897875
+            },
+            "F_FULLFSYNC": {
+              "write": 248125,
+              "file_sync": 3838416,
+              "rename": 162709,
+              "directory_sync": 2885625,
+              "total": 7134875
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 263084,
+              "file_sync": 4420166,
+              "rename": 161542,
+              "directory_sync": 3829625,
+              "total": 8674417
+            },
+            "fsync": {
+              "write": 264708,
+              "file_sync": 519834,
+              "rename": 91500,
+              "directory_sync": 11291,
+              "total": 887333
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 251792,
+              "file_sync": 548958,
+              "rename": 94208,
+              "directory_sync": 13459,
+              "total": 908417
+            },
+            "F_FULLFSYNC": {
+              "write": 261792,
+              "file_sync": 4390958,
+              "rename": 155750,
+              "directory_sync": 2883250,
+              "total": 7691750
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 281000,
+              "file_sync": 4640458,
+              "rename": 164167,
+              "directory_sync": 3785417,
+              "total": 8871042
+            },
+            "fsync": {
+              "write": 261834,
+              "file_sync": 522458,
+              "rename": 91375,
+              "directory_sync": 11292,
+              "total": 886959
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 251375,
+              "file_sync": 549417,
+              "rename": 94416,
+              "directory_sync": 13375,
+              "total": 908583
+            },
+            "F_FULLFSYNC": {
+              "write": 257083,
+              "file_sync": 4359584,
+              "rename": 156750,
+              "directory_sync": 3788291,
+              "total": 8561708
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 267042,
+              "file_sync": 4457875,
+              "rename": 165708,
+              "directory_sync": 2919000,
+              "total": 7809625
+            },
+            "fsync": {
+              "write": 261708,
+              "file_sync": 521125,
+              "rename": 91708,
+              "directory_sync": 11917,
+              "total": 886458
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 263458,
+              "file_sync": 555292,
+              "rename": 91500,
+              "directory_sync": 12833,
+              "total": 923083
+            },
+            "F_FULLFSYNC": {
+              "write": 252208,
+              "file_sync": 4308083,
+              "rename": 152209,
+              "directory_sync": 3806125,
+              "total": 8518625
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 260167,
+              "file_sync": 4419416,
+              "rename": 160917,
+              "directory_sync": 3887917,
+              "total": 8728417
+            },
+            "fsync": {
+              "write": 254208,
+              "file_sync": 559584,
+              "rename": 106041,
+              "directory_sync": 13125,
+              "total": 932958
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 303083,
+              "file_sync": 570375,
+              "rename": 136709,
+              "directory_sync": 14083,
+              "total": 1024250
+            },
+            "F_FULLFSYNC": {
+              "write": 266959,
+              "file_sync": 3380041,
+              "rename": 169000,
+              "directory_sync": 3820375,
+              "total": 7636375
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 345000,
+              "file_sync": 4230750,
+              "rename": 318166,
+              "directory_sync": 2758834,
+              "total": 7652750
+            },
+            "fsync": {
+              "write": 295250,
+              "file_sync": 537625,
+              "rename": 108208,
+              "directory_sync": 14208,
+              "total": 955291
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 269375,
+              "file_sync": 565167,
+              "rename": 112792,
+              "directory_sync": 16750,
+              "total": 964084
+            },
+            "F_FULLFSYNC": {
+              "write": 278250,
+              "file_sync": 4324875,
+              "rename": 164917,
+              "directory_sync": 3859916,
+              "total": 8627958
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 288167,
+              "file_sync": 3804708,
+              "rename": 181042,
+              "directory_sync": 3835250,
+              "total": 8109167
+            },
+            "fsync": {
+              "write": 268333,
+              "file_sync": 527625,
+              "rename": 107917,
+              "directory_sync": 13292,
+              "total": 917167
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 276834,
+              "file_sync": 562750,
+              "rename": 124000,
+              "directory_sync": 17625,
+              "total": 981209
+            },
+            "F_FULLFSYNC": {
+              "write": 266667,
+              "file_sync": 4422416,
+              "rename": 165834,
+              "directory_sync": 3836041,
+              "total": 8690958
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 272959,
+              "file_sync": 3778541,
+              "rename": 191584,
+              "directory_sync": 3744375,
+              "total": 7987459
+            },
+            "fsync": {
+              "write": 312458,
+              "file_sync": 549625,
+              "rename": 121500,
+              "directory_sync": 15375,
+              "total": 998958
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 309834,
+              "file_sync": 589750,
+              "rename": 160625,
+              "directory_sync": 15333,
+              "total": 1075542
+            },
+            "F_FULLFSYNC": {
+              "write": 306625,
+              "file_sync": 4656208,
+              "rename": 172042,
+              "directory_sync": 3761333,
+              "total": 8896208
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 329916,
+              "file_sync": 4526167,
+              "rename": 326042,
+              "directory_sync": 3634916,
+              "total": 8817041
+            },
+            "fsync": {
+              "write": 282750,
+              "file_sync": 526042,
+              "rename": 106791,
+              "directory_sync": 13834,
+              "total": 929417
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 266250,
+              "file_sync": 559167,
+              "rename": 112708,
+              "directory_sync": 14250,
+              "total": 952375
+            },
+            "F_FULLFSYNC": {
+              "write": 284042,
+              "file_sync": 4434208,
+              "rename": 190083,
+              "directory_sync": 3838084,
+              "total": 8746417
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 299541,
+              "file_sync": 4730667,
+              "rename": 196875,
+              "directory_sync": 2809917,
+              "total": 8037000
+            },
+            "fsync": {
+              "write": 336834,
+              "file_sync": 570125,
+              "rename": 151708,
+              "directory_sync": 17000,
+              "total": 1075667
+            }
+          }
+        },
+        {
+          "order": [
+            "fsync",
+            "F_FULLFSYNC"
+          ],
+          "ns": {
+            "fsync": {
+              "write": 321042,
+              "file_sync": 583166,
+              "rename": 149000,
+              "directory_sync": 17417,
+              "total": 1070625
+            },
+            "F_FULLFSYNC": {
+              "write": 286084,
+              "file_sync": 3994375,
+              "rename": 209333,
+              "directory_sync": 2823583,
+              "total": 7313375
+            }
+          }
+        },
+        {
+          "order": [
+            "F_FULLFSYNC",
+            "fsync"
+          ],
+          "ns": {
+            "F_FULLFSYNC": {
+              "write": 342250,
+              "file_sync": 4255083,
+              "rename": 288292,
+              "directory_sync": 3727708,
+              "total": 8613333
+            },
+            "fsync": {
+              "write": 302708,
+              "file_sync": 551792,
+              "rename": 132458,
+              "directory_sync": 15708,
+              "total": 1002666
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "payload_sha256": "c065a56e2a4046566cefd86fd6cc45f7fc47d6db0929bf3b642ff72c77376cef"
+}

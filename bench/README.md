@@ -139,6 +139,7 @@ for mode in fullfsync fsync; do
 done
 python3 bench/footprint.py --reference "$ref/sqlite3" --rows 100000 --runs 6 \
   --json build/footprint.json > build/footprint.md
+python3 bench/file_replace.py --json build/replacement.json > build/replacement.md
 ```
 
 Each flush experiment repeats the complete suite with fresh timings. The [full-flush experiment](results/diagnostics/fullsync-m4-pro.md) adds `-cmd 'PRAGMA fullfsync=ON;'` to each file-backed SQLite invocation, including reads. The CLI clock includes that startup work. The [ordinary fsync experiment](results/diagnostics/fsync-m4-pro.md) passes `--sync fsync` only to file-backed Blood invocations. The commands for in-memory databases stay unchanged. See [flush policy](../docs/file-format.md#flush-policy) for how the two commit protocols differ. Equal flush requests do not establish equal crash safety.
@@ -156,8 +157,10 @@ done
 
 For a shorter run of just the file modifications and rollback controls, omit `--suite`, `--sqlite-timer` and `--blood-compiler`. That mode uses the original file-only report format.
 
+The [file replacement control](results/diagnostics/replacement-m4-pro.md) times the filesystem steps without either database engine. It writes a 4 KiB or 4 MiB temporary sibling file, syncs it, replaces the target and syncs the directory. Each pair uses the same random bytes with `fsync` and `F_FULLFSYNC` in alternating order. It checks the full contents after each replacement and stops on any failed flush. The [raw samples](results/diagnostics/replacement-m4-pro.json) include all four warm-up pairs and 24 timed pairs per size. These operations occur in the system temporary directory. Use a local volume that supports both requests.
+
 The [memory experiment](results/diagnostics/footprint-m4-pro.md) measures peak resident bytes for each CLI process via macOS `/usr/bin/time -l`. It repeats all 22 CLI workloads at a single size, including startup. Only the original process is metered. Preflight and file verification run separately. These samples and both flush experiments stay out of the main timing counts.
 
 The published memory run included a third executable, the exact earlier Blood binary. The six repetitions use all six orders once per workload. To include that build, add `--previous PATH_TO_EARLIER_BINARY --previous-report build/v02.json` to the memory command above. The binary hash must match the verified earlier report. A local build on a different machine may produce a different hash. Without these options the script alternates just SQLite and the local Blood build.
 
-`bench/verify.py` handles the primary latency reports. The supplemental scripts reuse the same preflight and validation code. Run `python3 -m unittest discover -s bench` to verify the committed samples, recompute the tables and compare the workload and executable digests.
+`bench/verify.py` handles the primary latency reports. The supplemental SQL experiments reuse the same preflight and validation code. Run `python3 -m unittest discover -s bench` to verify the committed samples, recompute the tables and compare the workload and executable digests.

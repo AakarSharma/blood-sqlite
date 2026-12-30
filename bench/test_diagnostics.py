@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 
 import compare
+import file_replace
 import footprint
 import fullsync
 import run
@@ -63,6 +64,34 @@ class DiagnosticReports(unittest.TestCase):
         self.assertIn(
             f"({path}) | {wins[0]}/157 | {wins[1]}/20 | {times[0]:.3f} | {times[1]:.3f} |", summary
         )
+
+    def test_published_file_replacements(self):
+        report = self.read_diagnostic("replacement", file_replace.markdown)
+        self.assertEqual(report["kind"], "macos-file-replacement")
+        self.assertIs(report["source"]["working_tree_dirty"], False)
+        self.assertEqual((report["warmups"], report["runs"]), (4, 24))
+        self.assertEqual([case["bytes"] for case in report["cases"]], [4096, 4194304])
+        summary = (ROOT / "README.md").read_text(encoding="utf-8")
+        for case in report["cases"]:
+            self.assertEqual(len(case["pairs"]), report["warmups"] + report["runs"])
+            for i, pair in enumerate(case["pairs"]):
+                order = ["fsync", "F_FULLFSYNC"]
+                self.assertEqual(pair["order"], order if i % 2 == 0 else order[::-1])
+                self.assertEqual(list(pair["ns"]), pair["order"])
+                for sample in pair["ns"].values():
+                    self.assertEqual(set(sample), set(file_replace.PHASES))
+                    for value in sample.values():
+                        self.assertIs(type(value), int)
+                        self.assertGreater(value, 0)
+                    self.assertEqual(sum(sample[k] for k in file_replace.PHASES[:-1]), sample["total"])
+            pairs = case["pairs"][report["warmups"]:]
+            for policy in file_replace.POLICIES:
+                phases = ["total"]
+                if case["bytes"] == 4096 and policy == "F_FULLFSYNC":
+                    phases += ["file_sync", "directory_sync"]
+                for phase in phases:
+                    timing = run.summarize([p["ns"][policy][phase] for p in pairs])
+                    self.assertIn(f"{timing['median_ns']/1e6:.3f} ms", summary)
 
     def test_published_peak_rss(self):
         report = self.read_diagnostic("footprint", footprint.markdown)

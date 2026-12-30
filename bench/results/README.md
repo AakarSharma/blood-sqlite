@@ -63,6 +63,14 @@ The last two columns time a batch of four small commits at 100,000 events. With 
 
 Blood validates the file and replaces the complete database image on each dirty commit. SQLite can update a subset of pages. [Similar flush requests do not imply equal crash safety](../../docs/file-format.md#flush-policy). The experiments measure normal completion. They do not simulate power loss.
 
+### How much do the flushes cost?
+
+In a [separate file replacement experiment](diagnostics/replacement-m4-pro.md) with no SQL, replacing a **4 KiB** file took **7.876 ms** with `F_FULLFSYNC` and **0.334 ms** with `fsync`. The two hardware flush requests accounted for most of that time. The median file flush took 3.772 ms and the median directory flush took 3.732 ms. At **4 MiB**, the median total was 8.314 ms with hardware flushes and 0.931 ms with ordinary fsync.
+
+This helps explain why even a small commit can take several milliseconds on this Mac. The [control](../file_replace.py) uses Python and measures a different process from either SQL engine. Its times cannot be deducted from the SQL results. [Raw samples](diagnostics/replacement-m4-pro.json) include paired timings for each step.
+
+### By workload
+
 At 100,000 events, these ratios divide the SQLite median by the Blood median from the same run. Values above 1 favor Blood. The rollback is a control with no committed change.
 
 | File workload | Defaults | Both request full flushes | Both request ordinary fsync |
