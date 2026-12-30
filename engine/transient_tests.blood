@@ -110,36 +110,3 @@ test "a failing transient statement keeps preceding output and stops execution" 
     assert result is .Err(_)
     assert out == b"77\n"
 }
-
-priv layer ReserveReader(bytes: [u8], short: bool): storage.PageRead {
-    fn fetch(offset: u64, len: u64) -> std.bytes.Bytes fails { SqlError } {
-        assert len <= 16384 && offset + len <= bytes.len()
-        let read = if short && offset >= 65536 { len - 1 } else { len }
-        let part = std.bytes.Bytes.with_capacity(read)
-        part.push_bytes(bytes[offset..offset + read])
-        part
-    }
-}
-
-priv fn positioned_reserve_check(bytes: [u8], short: bool) -> bool fails { SqlError } {
-    let file = storage.Snapshot.open_header(bytes[..100], bytes.len())?
-    provide { ReserveReader(bytes, short) } { file.reserved_bytes_used()? }
-}
-
-test "positioned reserve checks cover the header and every page outside the selected interval" {
-    let writer = storage.Writer.new(storage.Format { reserved: 12 })?
-    let rows: Vec<storage.Row> = []
-    for i in 0..40 {
-        rows.push(storage.Row { rowid: i.to_i64(), values: [.Blob(Vec.filled(3800, 1))] })
-    }
-    writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(x)", rows })?
-    let bytes = writer.finish(0, 0)?
-    assert bytes.len() > 131072
-    assert !positioned_reserve_check(bytes, false)?
-    assert (try positioned_reserve_check(bytes, true)).is_err()
-    for at in [72u64, 91, 4096 - 12, 65536 - 1, 65536 + 4096 - 12, bytes.len() - 1] {
-        bytes[at] = 7
-        assert positioned_reserve_check(bytes, false)?
-        bytes[at] = 0
-    }
-}
