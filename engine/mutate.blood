@@ -3,6 +3,8 @@ namespace bloodsql
 priv enum Undo {
     Inserted(i64),
     Removed(storage.Row),
+    Replaced(u64, storage.Row),
+    Sequence(i64, i64),
 }
 
 priv fn insert_ordered<T>(mut rows: Vec<T>, at: u64, move value: T) {
@@ -44,6 +46,11 @@ priv fn reverse_edits(mut t: Relation, mut undo: Vec<Undo>) {
         match move change {
             .Inserted(key) => { let _ = take_row(mut t, key) },
             .Removed(row) => store_row(mut t, move row),
+            .Replaced(pos, row) => t.rows[pos] = move row,
+            .Sequence(value, id) => {
+                t.sequence = value
+                t.sequence_rowid = id
+            },
         }
     }
 }
@@ -131,7 +138,7 @@ priv fn insert_record(t: Relation, columns: [u64], move values: Vec<Value>, sequ
 }
 
 priv fn insert_batch(mut t: Relation, columns: [u64], move data: Vec<Vec<Value>>, policy: str,
-                     sequence_id: i64, mut stats: Counters) fails { SqlError } {
+                     sequence_id: i64, mut stats: Counters) -> Vec<Undo> fails { SqlError } {
     let undo: Vec<Undo> = []
     errdefer { reverse_edits(mut t, mut undo) }
     let changes: i64 = 0
@@ -148,12 +155,14 @@ priv fn insert_batch(mut t: Relation, columns: [u64], move data: Vec<Vec<Value>>
         }
     }
     if t.auto {
+        undo.push(.Sequence(t.sequence, t.sequence_rowid))
         t.sequence = sequence
         t.sequence_rowid = sequence_id
     }
     stats.changed = changes
     stats.total += changes
     stats.last_rowid = last
+    std.mem.take(mut undo)
 }
 
 priv fn insert_values(exprs: [Expr], params: [Value], stats: Counters, insert: Insert) -> Vec<Vec<Value>> fails { SqlError } {
@@ -167,7 +176,7 @@ priv fn insert_values(exprs: [Expr], params: [Value], stats: Counters, insert: I
     data
 }
 
-priv fn perform_insert(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters, insert: Insert) fails { SqlError } {
+priv fn perform_insert(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters, insert: Insert) -> Revision fails { SqlError } {
     let at = table_number(catalog.tables, insert.table)?
     let columns = column_numbers(catalog.tables[at], insert.columns, true)?
     let sequence_id = catalog.tables[at].sequence_rowid
@@ -181,7 +190,8 @@ priv fn perform_insert(mut catalog: Catalog, exprs: [Expr], params: [Value], mut
     } else {
         data = insert_values(exprs, params, stats, insert)?
     }
-    insert_batch(mut catalog.tables[at], columns, move data, insert.conflict, sequence_id, mut stats)?
+    let undo = insert_batch(mut catalog.tables[at], columns, move data, insert.conflict, sequence_id, mut stats)?
+    row_revision(at, move undo)
 }
 
 priv struct Patch {
@@ -227,7 +237,7 @@ priv fn patches(p: Program, update: Update, columns: [u64]) -> Vec<Patch> fails 
     changes
 }
 
-priv fn modify_keys(mut t: Relation, move changes: Vec<Patch>) fails { SqlError } {
+priv fn modify_keys(mut t: Relation, move changes: Vec<Patch>) -> Vec<Undo> fails { SqlError } {
     let keys: Vec<i64> = changes.map { c => t.rows[c.position].rowid }
     let undo: Vec<Undo> = []
     errdefer { reverse_edits(mut t, mut undo) }
@@ -237,9 +247,10 @@ priv fn modify_keys(mut t: Relation, move changes: Vec<Patch>) fails { SqlError 
         let _ = write_row(mut t, move patch.next, "abort", mut undo)?
         i += 1
     }
+    std.mem.take(mut undo)
 }
 
-priv fn perform_update(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters, update: Update) fails { SqlError } {
+priv fn perform_update(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters, update: Update) -> Revision fails { SqlError } {
     let p = write_program(catalog.tables, exprs, params, stats, update.table)?
     let at = p.sources[0]
     let t = catalog.tables[at]
@@ -252,33 +263,54 @@ priv fn perform_update(mut catalog: Catalog, exprs: [Expr], params: [Value], mut
             if columns.contains(col) { indexed = true }
         }
     }
+    let undo: Vec<Undo> = []
     if indexed {
-        modify_keys(mut catalog.tables[at], move changes)?
+        undo = modify_keys(mut catalog.tables[at], move changes)?
     } else {
-        for patch in move changes { catalog.tables[at].rows[patch.position] = move patch.next }
+        for patch in move changes {
+            let old = std.mem.replace(mut catalog.tables[at].rows[patch.position], move patch.next)
+            undo.push(.Replaced(patch.position, move old))
+        }
     }
     stats.changed = n
     stats.total += n
+    row_revision(at, move undo)
 }
 
-priv fn perform_delete(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters, delete: Delete) fails { SqlError } {
+priv fn delete_many(mut t: Relation, keys: Set<i64>) -> Vec<storage.Row> {
+    let previous = std.mem.take(mut t.rows)
+    if keys.len() == previous.len() {
+        for idx in mut t.indexes { idx.entries.clear() }
+        return previous
+    }
+    let removed: Vec<storage.Row> = Vec.with_capacity(keys.len())
+    t.rows.reserve(previous.len() - keys.len())
+    for row in move previous {
+        if keys.contains(row.rowid) { removed.push(move row) } else { t.rows.push(move row) }
+    }
+    for idx in mut t.indexes {
+        idx.entries.retain { entry => !keys.contains(record_rowid(entry)) }
+    }
+    removed
+}
+
+priv fn perform_delete(mut catalog: Catalog, exprs: [Expr], params: [Value], mut stats: Counters, delete: Delete) -> Revision fails { SqlError } {
     let p = write_program(catalog.tables, exprs, params, stats, delete.table)?
     let at = p.sources[0]
-    let keys = Set.new<i64>()
-    if delete.filter != NONE {
-        let selected = matching(p, delete.filter)?
-        for pos in selected { let _ = keys.insert(catalog.tables[at].rows[pos].rowid) }
-    }
-    let n = if delete.filter == NONE { catalog.tables[at].rows.len() } else { keys.len() }
-    if n == catalog.tables[at].rows.len() {
-        catalog.tables[at].rows.clear()
-        for idx in mut catalog.tables[at].indexes { idx.entries.clear() }
-    } else if n > 0 {
-        catalog.tables[at].rows.retain { row => !keys.contains(row.rowid) }
-        for idx in mut catalog.tables[at].indexes {
-            idx.entries.retain { entry => !keys.contains(record_rowid(entry)) }
-        }
-    }
-    stats.changed = n.to_i64()
+    let selected = matching(p, delete.filter)?
+    stats.changed = selected.len().to_i64()
     stats.total += stats.changed
+    if selected.len() < 16 {
+        let old: Vec<Undo> = []
+        let i = selected.len()
+        while i > 0 {
+            i -= 1
+            let key = catalog.tables[at].rows[selected[i]].rowid
+            old.push(.Removed(take_row(mut catalog.tables[at], key)))
+        }
+        return row_revision(at, move old)
+    }
+    let keys = Set.new<i64>()
+    for pos in selected { let _ = keys.insert(catalog.tables[at].rows[pos].rowid) }
+    .Deleted(at, delete_many(mut catalog.tables[at], keys))
 }

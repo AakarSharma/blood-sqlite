@@ -190,26 +190,27 @@ priv fn check_name(name: str) fails { SqlError } {
     }
 }
 
-priv fn drop_object(mut catalog: Catalog, kind: str, name: str, if_exists: bool) fails { SqlError } {
+priv fn drop_object(mut catalog: Catalog, kind: str, name: str, if_exists: bool) -> Revision fails { SqlError } {
     if kind == "table" {
         for i in 0..catalog.tables.len() {
             if same_name(catalog.tables[i].name, name) {
-                let _ = catalog.tables.remove(i) catch { NotFound => fail error("missing table") }
-                return
+                let table = catalog.tables.remove(i) catch { NotFound => fail error("missing table") }
+                return .DroppedTable(i, move table)
             }
         }
     } else {
-        for t in mut catalog.tables {
-            for i in 0..t.indexes.len() {
-                if same_name(t.indexes[i].name, name) {
-                    if t.indexes[i].sql.is_empty() { fail error("cannot drop a constraint index") }
-                    let _ = t.indexes.remove(i) catch { NotFound => fail error("missing index") }
-                    return
+        for at in 0..catalog.tables.len() {
+            for i in 0..catalog.tables[at].indexes.len() {
+                if same_name(catalog.tables[at].indexes[i].name, name) {
+                    if catalog.tables[at].indexes[i].sql.is_empty() { fail error("cannot drop a constraint index") }
+                    let idx = catalog.tables[at].indexes.remove(i) catch { NotFound => fail error("missing index") }
+                    return .DroppedIndex(at, i, move idx)
                 }
             }
         }
     }
     if !if_exists { fail error("no such $kind: $name") }
+    .Unchanged
 }
 
 priv fn new_table(def: TableDef, exprs: [Expr], sql: str) -> Relation fails { SqlError } {

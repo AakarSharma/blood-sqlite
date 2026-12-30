@@ -73,6 +73,15 @@ priv fn execute_memory(mut db: Database, sql: str, flags: Options, mut output: V
     }
 }
 
+// Borrow the live database across both clock reads. Owning it in this function
+// would let Blood drop the entire catalog after the last execute but before stop.
+priv fn measure(mut db: Database, sql: str, flags: Options, mut output: Vec<u8>) -> u64
+    needs { std.sys.Clock } fails { SqlError } {
+    let start = std.sys.Clock.now()
+    execute_memory(mut db, sql, flags, mut output)?
+    std.sys.Clock.now() - start
+}
+
 priv fn run_cli(flags: Options, sql: str, mut output: Vec<u8>)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { SqlError, std.sys.IoError, std.Malformed } {
     if flags.path != ":memory:" { return execute_file(flags.path, sql, flags, mut output)? }
@@ -82,9 +91,7 @@ priv fn run_cli(flags: Options, sql: str, mut output: Vec<u8>)
     let setup = std.sys.Fs.read_text(flags.setup)?
     execute_memory(mut db, setup, flags, mut output)?
     if !output.is_empty() { fail error("benchmark setup must not return rows") }
-    let start = std.sys.Clock.now()
-    execute_memory(mut db, sql, flags, mut output)?
-    let elapsed = std.sys.Clock.now() - start
+    let elapsed = measure(mut db, sql, flags, mut output)?
     std.sys.Stdio.eprintln("elapsed_ns=$elapsed")
 }
 

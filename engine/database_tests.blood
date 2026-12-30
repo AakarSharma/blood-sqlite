@@ -83,3 +83,11 @@ test "bulk modifications keep secondary index and primary key lookups consistent
     assert batch(mut db, "SELECT tag FROM t WHERE n>=7 ORDER BY tag")?.data == [[.Text("b")], [.Text("b_")], [.Text("z_")]]
     assert batch(mut db, "PRAGMA integrity_check")?.data == [[.Text("ok")]]
 }
+
+test "sum distinguishes integer overflow from sums with a later REAL input" {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE s(v); INSERT INTO s VALUES(9223372036854775807),(1)")?
+    assert (try batch(mut db, "SELECT sum(v) FROM s")).is_err()
+    let result = batch(mut db, "INSERT INTO s VALUES(0.0); SELECT typeof(sum(v)), sum('2') FROM s")?
+    assert result.data == [[.Text("real"), .Int(6)]]
+}

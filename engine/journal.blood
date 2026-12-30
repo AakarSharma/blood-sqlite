@@ -1,0 +1,60 @@
+namespace bloodsql
+
+// Every mutation contributes its inverse. Reversing in order restores table and
+// row positions before any older entry needs them.
+priv enum Revision {
+    Unchanged,
+    Rows(u64, Vec<Undo>),
+    Deleted(u64, Vec<storage.Row>),
+    CreatedTable(bool),
+    DroppedTable(u64, Relation),
+    CreatedIndex(u64),
+    DroppedIndex(u64, u64, Access),
+    Metadata(i64, i64),
+}
+
+priv fn row_revision(at: u64, move undo: Vec<Undo>) -> Revision {
+    if undo.is_empty() { return .Unchanged }
+    .Rows(at, move undo)
+}
+
+priv fn restore_deleted(mut t: Relation, move old: Vec<storage.Row>) {
+    for idx in mut t.indexes {
+        for row in old { idx.entries.push(index_record(idx.columns, row)) }
+        idx.entries.sort_unstable_by { a, b => compare_prefix(a, b) }
+    }
+    t.rows.append_move(move old)
+    t.rows.sort_unstable_by { a, b => a.rowid.cmp(b.rowid) }
+}
+
+priv fn revert(mut catalog: Catalog, move revision: Revision) {
+    match move revision {
+        .Unchanged => {},
+        .Rows(at, undo) => reverse_edits(mut catalog.tables[at], mut undo),
+        .Deleted(at, old) => restore_deleted(mut catalog.tables[at], move old),
+        .CreatedTable(sequence) => {
+            let _ = catalog.tables.try_pop()
+            catalog.has_sequence = sequence
+        },
+        .DroppedTable(at, table) => insert_ordered(mut catalog.tables, at, move table),
+        .CreatedIndex(at) => { let _ = catalog.tables[at].indexes.try_pop() },
+        .DroppedIndex(at, i, idx) => insert_ordered(mut catalog.tables[at].indexes, i, move idx),
+        .Metadata(user, app) => {
+            catalog.user_version = user
+            catalog.application_id = app
+        },
+    }
+}
+
+priv fn release_to(mut db: Database, index: u64, rollback: bool) {
+    if rollback {
+        let mark = db.savepoints[index].mark
+        while db.journal.len() > mark {
+            let .Some(entry) = db.journal.try_pop() else { break }
+            revert(mut db.catalog, move entry)
+        }
+        db.dirty = db.savepoints[index].dirty
+    }
+    db.savepoints.truncate(index)
+    if db.savepoints.is_empty() { db.journal.clear() }
+}

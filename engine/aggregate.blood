@@ -6,6 +6,7 @@ priv struct Accumulator {
     priv sum: f64 = 0.0,
     priv correction: f64 = 0.0,
     priv fractional: bool = false,
+    priv overflow: bool = false,
     priv extreme: Value = .Null,
     priv text: str = "",
     priv seen: Set<Value> = Set.new(),
@@ -45,19 +46,40 @@ priv fn add_real(mut a: Accumulator, x: f64) {
     a.sum = next
 }
 
-priv fn sum_step(mut a: Accumulator, value: Value, exact: bool) fails { SqlError } {
+priv fn sum_integer(v: Value) -> Option<i64> {
+    if v is .Int(i) { return .Some(i) }
+    if v is .Text(s) {
+        let t = s.trim()
+        if t.len() > 0 && numeric_end(t, true) == t.len() && parse_number(t) is .Int(i) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn compensated_int(mut a: Accumulator, i: i64) {
+    let remainder = i % 16384
+    add_real(mut a, (i - remainder).to_f64())
+    add_real(mut a, remainder.to_f64())
+}
+
+priv fn sum_step(mut a: Accumulator, value: Value) {
+    let n = sum_integer(value)
     if !a.fractional {
-        if value is .Int(n) {
-            if (try a.whole.checked_add(n)) is .Ok(total) {
+        if n is .Some(i) {
+            if (try a.whole.checked_add(i)) is .Ok(total) {
                 a.whole = total
                 return
             }
-            if exact { fail error("integer overflow") }
+            a.overflow = true
         }
         a.fractional = true
-        a.sum = a.whole.to_f64()
+        compensated_int(mut a, a.whole)
     }
-    add_real(mut a, to_real(value))
+    if n is .Some(i) {
+        compensated_int(mut a, i)
+    } else {
+        a.overflow = false
+        add_real(mut a, to_real(value))
+    }
 }
 
 priv fn step_aggregate(p: Program, frame: Frame, mut a: Accumulator, id: u64) -> bool fails { SqlError } {
@@ -72,7 +94,7 @@ priv fn step_aggregate(p: Program, frame: Frame, mut a: Accumulator, id: u64) ->
     a.count += 1
     match name {
         "count" => {},
-        "avg" | "sum" | "total" => sum_step(mut a, v, name == "sum")?,
+        "avg" | "sum" | "total" => sum_step(mut a, v),
         "min" | "max" => {
             let cmp = compare(v, a.extreme)
             if a.extreme is .Null || (name == "min" && cmp == .Less) || (name == "max" && cmp == .Greater) {
@@ -113,9 +135,10 @@ priv fn fold_row(p: Program, frame: Frame, groups: [u64], mut all: Groups) fails
     }
 }
 
-priv fn finish_aggregate(a: Accumulator, expr: Expr) -> Value {
+priv fn finish_aggregate(a: Accumulator, expr: Expr) -> Value fails { SqlError } {
     let .Call(name, _, _) = expr else { return .Null }
     if name == "count" { return .Int(a.count) }
+    if name == "sum" && a.overflow { fail error("integer overflow") }
     if a.count == 0 { return if name == "total" { .Real(0.0) } else { .Null } }
     let sum = if !a.fractional { a.whole.to_f64() } else if a.correction.is_finite() { a.sum + a.correction } else { a.sum }
     match name {

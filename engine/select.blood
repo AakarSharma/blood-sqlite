@@ -213,7 +213,7 @@ priv fn emit_groups(p: Program, q: Select, plan: Plan, mut state: Pipeline) fail
     for group in groups.items {
         let totals: Vec<Value> = Vec.with_capacity(p.aggregates.len())
         for i in 0..p.aggregates.len() {
-            totals.push(finish_aggregate(group.values[i], p.exprs[p.aggregates[i]]))
+            totals.push(finish_aggregate(group.values[i], p.exprs[p.aggregates[i]])?)
         }
         let frame = Frame { positions: group.first, totals }
         if passes(p, frame, q.having)? { emit_row(p, q, plan, frame, mut state)? }
