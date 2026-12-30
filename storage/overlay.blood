@@ -47,13 +47,12 @@ priv struct StoredLayout {
     priv header: u64 = 0,
     priv length: u16 = 0,
     priv key: u16 = 0,
-    priv tag: u8 = 0,
     priv text: u16 = 0,
     priv end: u16 = 0,
 }
 
 priv struct Gather {
-    priv layouts: [StoredLayout; 32] = [StoredLayout {}; 32],
+    priv layouts: [StoredLayout; 64] = [StoredLayout {}; 64],
     priv original: Postings = Postings {},
     priv cursors: Vec<PostingCursor> = [],
     priv plan: Option<EditPlan> = .None,
@@ -64,6 +63,34 @@ priv struct Gather {
 }
 
 pub const MAX_EDIT_ROWS: u64 = 4096
+
+// For short text, two overlapping masks locate every non-ASCII byte.
+// A single validated scalar can account for them all. Any remaining bytes
+// after that scalar use the ordinary UTF-8 validator.
+@inline(always)
+priv fn valid_text(bytes: [u8]) -> bool {
+    let n = bytes.len()
+    if n < 16 || n > 64 {
+        std.bytes.validate_utf8(bytes) catch { std.Malformed { .. } => return false }
+        return true
+    }
+    let bits = if n <= 32 {
+        let a = (std.simd.u8x16.load(bytes, 0) >= 128u8).bitmask()
+        let b = (std.simd.u8x16.load(bytes, n - 16) >= 128u8).bitmask()
+        a.to_u64() | (b.to_u64() << (n - 16))
+    } else {
+        let a = (std.simd.u8x32.load(bytes, 0) >= 128u8).bitmask()
+        let b = (std.simd.u8x32.load(bytes, n - 32) >= 128u8).bitmask()
+        a.to_u64() | (b.to_u64() << (n - 32))
+    }
+    if bits == 0 { return true }
+    let at = bits.trailing_zeros()
+    let width = std.bytes.utf8_step(bytes, at) catch { std.Malformed { .. } => return false }
+    if at + width < 64 - bits.leading_zeros() {
+        std.bytes.validate_utf8(bytes[at + width..]) catch { std.Malformed { .. } => return false }
+    }
+    true
+}
 
 // Return None for any shape the fast validator cannot prove safe. The complete
 // record reader is then responsible for rejecting malformed rows.
@@ -84,7 +111,6 @@ priv fn inspect_key(plan: EditPlan, payload: [u8], mut layout: StoredLayout) -> 
         if i == plan.column {
             if !integer_tag(tag) { return .None }
             key = read_integer(tag, payload[pos..next])
-            layout.tag = tag.to_u8()
             layout.key = pos.to_u16()
         }
         if tag >= 13 && tag % 2 == 1 {
@@ -108,10 +134,12 @@ priv fn stored_key(plan: EditPlan, payload: [u8]) -> Option<i64> {
 // this table. The hash selects a slot, never a match. Multiple text fields
 // clear the saved length so all UTF-8 ranges are revalidated independently.
 @inline
-priv fn checked_key(plan: EditPlan, payload: [u8], mut layouts: [StoredLayout; 32]) -> Option<i64> {
+priv fn checked_key(plan: EditPlan, payload: [u8], mut layouts: [StoredLayout; 64]) -> Option<i64> {
     if plan.fields >= 8 || payload.len() < 8 { return stored_key(plan, payload) }
     let header = std.bytes.load_u64_le(payload, 0) & (std.u64.MAX >> (8 * (7 - plan.fields)))
-    let slot = header.wrapping_mul(0x9e3779b97f4a7c15) >> 59
+    // Fold all one-byte serial types into the top byte before choosing a
+    // slot, so a variable length field can contribute from any position.
+    let slot = (header.wrapping_mul(0x0101010101010101) >> 56) & 63
     let prior = layouts[slot]
     if prior.header != header || prior.length.to_u64() != payload.len() {
         let layout = StoredLayout { header, length: payload.len().to_u16() }
@@ -120,10 +148,10 @@ priv fn checked_key(plan: EditPlan, payload: [u8], mut layouts: [StoredLayout; 3
         return .Some(key)
     }
     if prior.text != 0 {
-        std.bytes.validate_utf8(payload[prior.text.to_u64()..prior.end.to_u64()]) catch { std.Malformed { .. } => return .None }
+        if !valid_text(payload[prior.text.to_u64()..prior.end.to_u64()]) { return .None }
     }
-    if prior.tag == 0 { return .Some(0) }
-    .Some(read_integer(prior.tag.to_u64(), payload[prior.key.to_u64()..]))
+    if prior.key == 0 { return .Some(0) }
+    .Some(read_integer(payload[plan.column + 1].to_u64(), payload[prior.key.to_u64()..]))
 }
 
 @derive(Copy)
