@@ -34,6 +34,8 @@ The engine chooses execution paths from the bound expressions, table definitions
 - [File scans](../engine/column_file.blood) can decode just the referenced fields into typed columns after checking the complete image. The rowid and its integer primary key alias share storage. Consecutive rowids need only a starting value and count until the first gap.
 - The [literal VALUES parser](../syntax_literals.blood) collects rows directly and leaves the parser cursor unchanged if the statement needs expression parsing. A one-shot execution can transfer ownership of those rows. Reusable prepared statements retain their literals.
 
+[Typed columns](../storage/column_values.blood) keep an initial run of small signed integers in 16 bits. From the first value outside that range onward, the column stores signed 64-bit integers. Text uses a shared UTF-8 buffer and an end offset per value. Length reductions distinguish bytes from characters, including the different treatment of embedded NULs. For a small ordered limit, a known integer cutoff lets the engine skip worse leading keys. Ties and other storage classes use the full ordering rules.
+
 ### Bulk imports
 
 An [ordered import](../engine/bulk.blood) can build columns directly during an explicit transaction. The first insert must supply at least 64 literal rows to an empty table with an integer primary key, no indexes and compatible integer and text fields. The importer checks every value, requires increasing keys and records an undo boundary. It can build a nonunique integer index, answer supported scans and serialize the columns directly into ordinary SQLite pages.

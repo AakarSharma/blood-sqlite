@@ -165,6 +165,8 @@ Place a terminating condition in the recursive SELECT or a LIMIT inside the CTE.
 
 The tokenizer recognizes UTF-8 identifiers, single-quoted strings with doubled quotes, double-quoted and backtick identifiers with doubled delimiters, bracketed names, `--` line comments and `/* ... */` block comments. Keywords and function names use ASCII case folding. Values include NULL, TRUE, FALSE, decimal and hexadecimal integers, decimal reals with optional exponents, text and `X'00FF'` blobs.
 
+The [REAL formatter](../value.blood) uses up to 15 significant digits. Some recent SQLite builds print additional digits for fractions and averages. For example, `SELECT -1.0/3` printed `-0.333333333333333` in Blood and Apple SQLite 3.51.0, and `-0.33333333333333332` in the tested SQLite 3.53.4 and 3.55.0 shells. The embedding API returns the numeric value directly.
+
 From strongest to weakest, the precedence levels are unary `+ - ~`, concatenation `||` and JSON lookup `->` or `->>`, multiplication `* / %`, addition `+ -`, bit operations `<< >> & |`, comparisons `< <= > >=`, equality and predicates, unary `NOT`, `AND` and `OR`. Parentheses override precedence. Predicates include `= == != <>`, `IS [NOT]`, `IS [NOT] DISTINCT FROM`, `ISNULL`, `NOTNULL`, and optionally negated `IN` lists, `BETWEEN`, `LIKE` and `GLOB`. Both forms of `CASE` and `CAST(expression AS type)` are supported.
 
 | Function group | Names |

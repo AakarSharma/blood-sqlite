@@ -47,6 +47,8 @@ For secondary indexes over a narrow range of integer keys, the [decoder](../stor
 
 A batch of simple single-table queries without index bounds can use [typed columns](../storage/columns.blood). The binder identifies the fields needed by every query. The reader checks the complete image, including unused text fields and index entries, and gathers requested integer or text fields into vectors in rowid order. Unsupported records and query shapes use the ordinary evaluator. These vectors belong to one immutable input snapshot and contain no query results.
 
+For a supported file query the reader fetches pages on demand. When consecutive siblings occur on adjacent pages it reads ahead up to 32 KiB. The first leaf gives an estimate of column storage, with an initial allocation budget shared across tables and capped at 8 MiB. Columns can grow beyond this initial budget. The reader tracks page ownership and checks freelist trunks even when it reads the main file in pieces.
+
 ## Bounded file edits
 
 For a batch of writes, the [planner](../engine/overlay.blood) can determine every rowid the statements might touch before execution. Eligible operations include updates, deletes and reads bounded by integer primary key literals, inserts with explicit integer keys, and transaction controls. The planner combines the intervals across the entire batch. The engine executes against complete rows in that union and keeps the remaining cells in the immutable input bytes.
