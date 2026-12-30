@@ -92,7 +92,9 @@ pub fn Snapshot.decode_columns_from(file: Snapshot, move plans: Vec<EditPlan>) -
     if file.data.len() == file.file_len { return decode_columns(file.data, move plans)? }
     if !valid_plans(plans) { return .None }
     plans.reverse()
-    let .Some(loaded) = read_image_from(file.data, file.file_len, true, move plans, true)? else { return .None }
+    let .Some(loaded) = provide { SerialScan } {
+        read_image_from(file.data, file.file_len, true, move plans, true)?
+    } else { return .None }
     .Some(move loaded.columns)
 }
 

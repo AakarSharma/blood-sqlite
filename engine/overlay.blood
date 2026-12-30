@@ -124,7 +124,8 @@ priv fn storage_plans(catalog: Catalog, columnar: bool) -> Option<Vec<storage.Ed
     .Some(move plans)
 }
 
-priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes } fails { SqlError } {
+priv fn edit_script(bytes: [u8], sql: str) -> Option<(Vec<Prepared>, Vec<storage.EditPlan>)> from {}
+    fails { SqlError } {
     if bytes.is_empty() || sql.len() > bytes.len() { return .None }
     let snapshot = storage.Snapshot.open(bytes)?
     let catalog = restore_catalog(snapshot.schema()?)?
@@ -145,9 +146,26 @@ priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes }
     }
     // The union covers every initial match and explicit insert target.
     // Rows entering another filter after an edit stay in the live relation.
-    let .Some(loaded) = storage.decode_overlay(bytes, move plans)? else { return .None }
+    .Some((move statements, move plans))
+}
+
+priv fn edit_database(move statements: Vec<Prepared>, move overlay: Option<storage.Overlay>)
+    -> Option<EditBatch> from { overlay } fails { SqlError } {
+    let .Some(loaded) = move overlay else { return .None }
     let db = Database { catalog: restore_catalog(move loaded.image)? }
     .Some(EditBatch { statements: move statements, db: move db, base: move loaded.base })
+}
+
+priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes } fails { SqlError } {
+    let .Some((statements, plans)) = edit_script(bytes, sql)? else { return .None }
+    edit_database(move statements, storage.decode_overlay(bytes, move plans)?)?
+}
+
+priv fn prepare_file_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes }
+    needs { std.tasks.Tasks } fails { SqlError } {
+    if bytes.len() < 3 * 1024 * 1024 { return prepare_edits(bytes, sql)? }
+    let .Some((statements, plans)) = edit_script(bytes, sql)? else { return .None }
+    edit_database(move statements, storage.decode_parallel(bytes, move plans)?)?
 }
 
 // Simulate the same transaction boundaries as execution. Even a write that

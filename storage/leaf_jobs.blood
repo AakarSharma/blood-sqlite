@@ -1,0 +1,96 @@
+namespace bloodsql.storage
+
+@derive(Copy)
+priv struct LeafPage {
+    priv number: u64,
+    priv lower: Option<i64>,
+    priv upper: i64 = std.i64.MAX,
+}
+
+// Each consecutive group receives disjoint rowid intervals, including gaps
+// between leaves. Workers must consume the entire slice for every index key.
+priv fn posting_slice(keys: Postings, leaves: [LeafPage]) -> Postings fails { bloodsql.SqlError } {
+    let result = Postings { first: keys.first }
+    let upper = leaves[leaves.len() - 1].upper
+    for list in keys.lists {
+        let from = if leaves[0].lower is .Some(k) { std.slice.partition_point(list, { x => x <= k }) } else { 0 }
+        let to = std.slice.partition_point(list, { x => x <= upper })
+        if from > to { fail bloodsql.error("Invalid SQLite index order") }
+        result.lists.push(list[from..to].to_vec())
+    }
+    result
+}
+
+priv fn validate_range(file: Snapshot, leaves: [LeafPage], plan: EditPlan, keys: Postings)
+    -> Tree fails { bloodsql.SqlError } {
+    let tree = Tree { index: false }
+    let seen = std.BitSet.new()
+    tree.gather.plan = .Some(plan.clone())
+    tree.gather.original = posting_slice(keys, leaves)?
+    tree.gather.cursors = Vec.filled(keys.lists.len(), PostingCursor {})
+    provide { PageRead.Memory } {
+        for leaf in leaves {
+            tree.previous = leaf.lower
+            walk(file, mut seen, leaf.number, 1, mut tree)?
+            if !tree.gather.supported { return move tree }
+            if tree.previous is .Some(last) && last > leaf.upper { fail bloodsql.error("Invalid SQLite table separator") }
+        }
+    }
+    if seen.len() != leaves.len() { tree.gather.supported = false }
+    move tree
+}
+
+// Return only owned rows and offsets. All workers borrow one immutable snapshot.
+priv fn validate_jobs(file: Snapshot, leaves: [LeafPage], plan: EditPlan, keys: Postings)
+    -> Vec<Result<Tree,bloodsql.SqlError>> needs { std.tasks.Tasks } {
+    let step = std.num.max(1, (leaves.len() + 3) / 4)
+    std.tasks.for_n_bounded((leaves.len() + step - 1) / step, 4, { i =>
+        try validate_range(file, leaves[step*i..std.num.min((i + 1)*step, leaves.len())], plan, keys)
+    })
+}
+
+priv fn validate_leaves(file: Snapshot, mut tree: Tree)
+    -> bool needs { std.tasks.Tasks } fails { bloodsql.SqlError } {
+    let .Some(plan) = tree.gather.plan else { return false }
+    if tree.leaves.is_empty() { return false }
+    let jobs = validate_jobs(file, tree.leaves, plan, tree.gather.original)
+    // Results are ordered. Once a selected row opens a gap in a list, compact
+    // the remaining entries into their original allocation.
+    for result in move jobs {
+        let part = result?
+        if !part.gather.supported || part.rows.len() + tree.rows.len() > MAX_EDIT_ROWS { return false }
+        tree.rows.append_move(move part.rows)
+        tree.gather.cells.append_move(move part.gather.cells)
+        for i in 0..tree.gather.cursors.len() {
+            if part.gather.cursors[i].read != part.gather.original.lists[i].len() { return false }
+            let kept = part.gather.cursors[i].kept
+            if tree.gather.cursors[i].kept != tree.gather.cursors[i].read || !part.gather.cursors[i].selected.is_empty() {
+                for j in 0..kept {
+                    tree.gather.original.lists[i][tree.gather.cursors[i].kept + j] = part.gather.original.lists[i][j]
+                }
+                tree.gather.cursors[i].selected.append_copy(part.gather.cursors[i].selected)
+            }
+            tree.gather.cursors[i].read += part.gather.cursors[i].read
+            tree.gather.cursors[i].kept += kept
+        }
+    }
+    true
+}
+
+priv service EditScan {
+    fn gather(file: Snapshot, mut seen: std.BitSet, root: u64, mut tree: Tree) fails { bloodsql.SqlError };
+}
+
+priv layer SerialScan: EditScan {
+    fn gather(file: Snapshot, mut seen: std.BitSet, root: u64, mut tree: Tree) fails { bloodsql.SqlError } {
+        provide { PageRead.Memory } { walk(file, mut seen, root, 1, mut tree)? }
+    }
+}
+
+priv layer ParallelScan: EditScan needs { std.tasks.Tasks } {
+    fn gather(file: Snapshot, mut seen: std.BitSet, root: u64, mut tree: Tree) fails { bloodsql.SqlError } {
+        tree.defer_leaves = tree.gather.original.lists.len() <= 512 && std.tasks.Tasks.width() > 1
+        provide { PageRead.Memory } { walk(file, mut seen, root, 1, mut tree)? }
+        if tree.defer_leaves && !validate_leaves(file, mut tree)? { tree.gather.supported = false }
+    }
+}

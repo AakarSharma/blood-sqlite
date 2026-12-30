@@ -5,14 +5,14 @@ priv const POSITION_SELECT: str = "SELECT label FROM events WHERE id = 7;"
 priv const POSITION_JOIN: str = "SELECT e.label, t.label FROM events e JOIN teams t ON e.bucket = t.id WHERE e.id = 7;"
 priv const POSITION_MIXED: str = "SELECT label FROM events WHERE id = 7; SELECT label FROM events WHERE bucket = 2;"
 
-priv fn prepare_position_file() needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { SqlError, std.sys.IoError } {
+priv fn prepare_position_file() needs { std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks } fails { SqlError, std.sys.IoError } {
     let output: Vec<u8> = []
     run_file(POSITION_PATH,
         "CREATE TABLE events(id INTEGER PRIMARY KEY, bucket INT, label TEXT); CREATE INDEX buckets ON events(bucket); INSERT INTO events VALUES(7, 2, 'original'); CREATE TABLE teams(id INTEGER PRIMARY KEY, label TEXT); INSERT INTO teams VALUES(2, 'second');",
         Options {}, mut output)?
 }
 
-priv fn assert_position_failure(expected: str, sql: str = POSITION_SELECT, readonly: bool = true) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { SqlError, std.sys.IoError } {
+priv fn assert_position_failure(expected: str, sql: str = POSITION_SELECT, readonly: bool = true) needs { std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks } fails { SqlError, std.sys.IoError } {
     let output: Vec<u8> = []
     let rejected = try {
         run_file(POSITION_PATH, sql, Options { readonly }, mut output)?
@@ -52,7 +52,7 @@ priv layer PositionReplaced: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "positioned reads stage rows before verifying file state" {
-    provide { std.sys.MemFs, std.os.Libc, std.sys.Random.Live } {
+    provide { std.sys.MemFs, std.os.Libc, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         prepare_position_file()?
         let out: Vec<u8> = []
         let flags = Options { readonly: true }
@@ -83,7 +83,7 @@ priv layer PositionPagesOnly: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "positioned reads isolate rolled-back edits and preserve earlier commits" {
-    provide { std.sys.MemFs, std.os.Libc, std.sys.Random.Live } {
+    provide { std.sys.MemFs, std.os.Libc, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         prepare_position_file()?
         let original = std.sys.Fs.read(POSITION_PATH)?
         let sql = "BEGIN; UPDATE events SET label='temporary' WHERE id=7; $POSITION_SELECT ROLLBACK; $POSITION_SELECT"
@@ -193,7 +193,7 @@ priv layer FsyncFaults(fault: FsyncFault): std.sys.Fs needs { std.sys.Fs } {
 }
 
 priv fn check_fsync_fault(fault: FsyncFault, expected: Option<std.sys.IoKind>, published: bool)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
     std.sys.Fs.write(FSYNC_PATH, b"original")?
     let actual: Option<std.sys.IoKind> = try {
         provide { FsyncFaults(fault), FsyncWrites } {
@@ -210,7 +210,7 @@ priv fn check_fsync_fault(fault: FsyncFault, expected: Option<std.sys.IoKind>, p
 }
 
 test "fsync writes preserve the target until rename and keep it after directory sync failure" {
-    provide { std.sys.MemFs, std.os.Libc, std.sys.Random.Live } {
+    provide { std.sys.MemFs, std.os.Libc, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         std.sys.Fs.make_dir_all(FSYNC_DIR)?
         check_fsync_fault(.None, .None, true)?
         check_fsync_fault(.NoDirectoryOpen, .None, true)?
@@ -223,7 +223,7 @@ test "fsync writes preserve the target until rename and keep it after directory 
 }
 
 test "positioned reads discard completed scan output if the offline snapshot changed" {
-    provide { std.sys.MemFs, std.os.Libc, std.sys.Random.Live } {
+    provide { std.sys.MemFs, std.os.Libc, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         prepare_position_file()?
         let sql = "SELECT sum(bucket) FROM events; SELECT label FROM teams;"
         let out: Vec<u8> = []

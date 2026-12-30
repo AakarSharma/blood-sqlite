@@ -247,6 +247,16 @@ priv fn valid_plans(plans: [EditPlan]) -> bool {
 /// Gather complete rows in fixed rowid intervals and immutable cells for the rest.
 /// None means the caller must use ordinary full-image loading before executing SQL.
 pub fn decode_overlay(data: [u8], move plans: Vec<EditPlan>) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
+    provide { SerialScan } { checked_edits(data, move plans)? }
+}
+
+pub fn decode_parallel(data: [u8], move plans: Vec<EditPlan>) -> Option<Overlay> from { data }
+    needs { std.tasks.Tasks } fails { bloodsql.SqlError } {
+    provide { ParallelScan } { checked_edits(data, move plans)? }
+}
+
+priv fn checked_edits(data: [u8], move plans: Vec<EditPlan>) -> Option<Overlay> from { data }
+    needs { EditScan } fails { bloodsql.SqlError } {
     if data.len() > std.u32.MAX.to_u64() || !valid_plans(plans) {
         return .None
     }
@@ -255,5 +265,5 @@ pub fn decode_overlay(data: [u8], move plans: Vec<EditPlan>) -> Option<Overlay> 
         std.slice.sort_i64(mut plan.edit_keys)
     }
     plans.reverse()
-    read_image(data, true, move plans)?
+    provide { PageRead.Memory } { read_image_from(data, data.len(), true, move plans)? }
 }

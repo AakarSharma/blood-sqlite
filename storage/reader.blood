@@ -149,6 +149,8 @@ priv fn scan_page(file: Snapshot, mut seen: std.BitSet, number: u64, mut window:
 }
 
 priv struct Tree {
+    priv defer_leaves: bool = false,
+    priv leaves: Vec<LeafPage> = [],
     priv hint: u64 = 0,
     priv window: ScanWindow = ScanWindow {},
     priv last: Option<IntegerPair> = .None,
@@ -414,6 +416,12 @@ priv fn walk(
     if node.leaf {
         if tree.leaf_depth == 0 { tree.leaf_depth = depth }
         if tree.leaf_depth != depth { fail bloodsql.error("Unbalanced SQLite tree") }
+        // Claim ownership and verify depth here. A worker will check the
+        // complete leaf against both separator bounds before any SQL runs.
+        if tree.defer_leaves {
+            tree.leaves.push(LeafPage { number, lower: tree.previous })
+            return
+        }
     }
     let areas: Vec<Extent> = []
     let run = Extent { start: page.len(), end: page.len() }
@@ -445,6 +453,7 @@ priv fn walk(
             if tree.previous is .Some(lower) && lower > upper {
                 fail bloodsql.error("Invalid SQLite table separator")
             }
+            if tree.defer_leaves { tree.leaves[tree.leaves.len() - 1].upper = upper }
             tree.previous = .Some(upper)
         }
         let width = std.num.max(cell.pos(), 4)
@@ -566,12 +575,12 @@ priv fn decode_index(
 priv fn read_image(
     data: [u8], compact: bool, move plans: Vec<EditPlan>, columnar: bool = false,
 ) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
-    provide { PageRead.Memory } { read_image_from(data, data.len(), compact, move plans, columnar)? }
+    provide { PageRead.Memory, SerialScan } { read_image_from(data, data.len(), compact, move plans, columnar)? }
 }
 
 priv fn read_image_from(
     data: [u8], file_len: u64, compact: bool, move plans: Vec<EditPlan>, columnar: bool = false,
-) -> Option<Overlay> from { data } needs { PageRead } fails { bloodsql.SqlError } {
+) -> Option<Overlay> from { data } needs { PageRead, EditScan } fails { bloodsql.SqlError } {
     let file = Snapshot.open_header(data, file_len)?
     let complete = file_len == data.len()
     if !complete && !columnar { fail bloodsql.error("Incomplete SQLite image") }
@@ -608,7 +617,8 @@ priv fn read_image_from(
             }
             tree.gather.plan = .Some(move plan)
         }
-        walk(file, mut seen, table.rootpage, 1, mut tree)?
+        if editing { EditScan.gather(file, mut seen, table.rootpage, mut tree)? }
+        else { walk(file, mut seen, table.rootpage, 1, mut tree)? }
         hint = tree.hint
         table.rows = move tree.rows
         if project {
