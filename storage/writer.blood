@@ -266,6 +266,14 @@ priv struct Key {
     priv left: u64 = 0,
 }
 
+priv fn checked_rowid(ids: [i64], pos: u64) -> i64 fails { bloodsql.SqlError } {
+    let rowid = ids[pos]
+    if pos > 0 && ids[pos - 1] >= rowid {
+        fail bloodsql.error("Unordered SQLite index rowids")
+    }
+    rowid
+}
+
 priv fn next_key(keys: Keys, level: [Key], ordinal: u64, mut pos: Position) -> Key fails { bloodsql.SqlError } {
     if !level.is_empty() { return level[ordinal] }
     if keys.lists.is_empty() || (pos.edit < keys.ordinals.len() && keys.ordinals[pos.edit] == ordinal) {
@@ -278,10 +286,7 @@ priv fn next_key(keys: Keys, level: [Key], ordinal: u64, mut pos: Position) -> K
         pos.list += 1
         pos.record = 0
     }
-    let rowid = keys.lists[pos.list][pos.record]
-    if pos.record > 0 && keys.lists[pos.list][pos.record - 1] >= rowid {
-        fail bloodsql.error("Unordered SQLite index rowids")
-    }
+    let rowid = checked_rowid(keys.lists[pos.list], pos.record)?
     let value = keys.first + pos.list.to_i64()
     let tag = integer_type(value)
     let id = integer_type(rowid)
@@ -291,6 +296,7 @@ priv fn next_key(keys: Keys, level: [Key], ordinal: u64, mut pos: Position) -> K
     key
 }
 
+@inline(always)
 priv fn put_number(mut dst: std.bytes.Bytes, at: u64, n: i64, tag: u64) {
     match tag {
         1 => dst.set(at, n.to_u8()),
@@ -306,6 +312,7 @@ priv fn put_number(mut dst: std.bytes.Bytes, at: u64, n: i64, tag: u64) {
     }
 }
 
+@inline(always)
 priv fn append_integer_key(mut file: Pages, mut page: Page, key: Key, value: i64, rowid: i64) {
     // Two integer serial types fit a three-byte header and never spill to overflow.
     let child: u64 = if key.left != 0 { 4 } else { 0 }
@@ -317,6 +324,30 @@ priv fn append_integer_key(mut file: Pages, mut page: Page, key: Key, value: i64
     let tag = key.size.packed_types & 255
     put_number(mut file.bytes, at + 4, value, tag)
     put_number(mut file.bytes, at + 4 + field_size(tag), rowid, key.size.packed_types >> 8)
+}
+
+// Consecutive rowids in a posting list often share the same serial type.
+// Reuse the first leaf cell's layout while it fits and the type stays fixed.
+priv fn append_postings(
+    mut file: Pages, mut page: Page, key: Key, value: i64, ids: [i64], mut pos: u64, limit: u64,
+) -> u64 fails { bloodsql.SqlError } {
+    let rowid_type = key.size.packed_types >> 8
+    let capacity = available(page) / (3 + key.size.payload)
+    let start = pos
+    let end = start + std.num.min(limit, std.num.min(capacity, ids.len() - start))
+    if start == end { return 0 }
+    let last = ids[end - 1]
+    // On either side of zero, the interval between two integers of the
+    // same serial type shares that type. Never assume the input is sorted.
+    let first = ids[start - 1]
+    let upper = if (first < 0) == (last < 0) && integer_type(last) == rowid_type { last } else { first }
+    while pos < end {
+        let rowid = checked_rowid(ids, pos)?
+        if rowid > upper && integer_type(rowid) != rowid_type { break }
+        append_integer_key(mut file, mut page, key, value, rowid)
+        pos += 1
+    }
+    pos - start
 }
 
 priv fn index_cell_width(usable: u64, key: Key) -> u64 {
@@ -353,7 +384,10 @@ priv fn write_index(
         let pos = Position {}
         let parents: Vec<Key> = []
         let page = new_index_page(mut file, leaf)?
-        for i in 0..count {
+        // Keep the final three keys on the split lookahead path.
+        let run_end = if leaf { count.saturating_sub(3) } else { 0 }
+        let i: u64 = 0
+        while i < count {
             let key = next_key(keys, level, i, mut pos)?
             let width = index_cell_width(file.usable, key)
             if count - i == 3 {
@@ -362,13 +396,22 @@ priv fn write_index(
                 width += index_cell_width(file.usable, next_key(keys, level, i + 1, mut ahead)?)
                 width += index_cell_width(file.usable, next_key(keys, level, i + 2, mut ahead)?)
             }
+            i += 1
             if width > available(page) {
                 finish_page(mut file, page, key.left)
                 parents.push(Key { left: page.number, ..key })
                 page = new_index_page(mut file, leaf)?
             } else {
                 match key.source {
-                    .Integer(value, rowid) => append_integer_key(mut file, mut page, key, value, rowid),
+                    .Integer(value, rowid) => {
+                        append_integer_key(mut file, mut page, key, value, rowid)
+                        if i < run_end {
+                            let stop = run_end
+                            if pos.edit < keys.ordinals.len() { stop = std.num.min(stop, keys.ordinals[pos.edit]) }
+                            i += append_postings(mut file, mut page, key, value,
+                                keys.lists[pos.list], mut pos.record, stop - i)?
+                        }
+                    },
                     .Record(record) => {
                         pack_cell(mut cell, mut file, keys.records[record], key.size, .None, key.left)?
                         if cell.len() < 4 { cell.resize(4, 0) }
@@ -436,6 +479,38 @@ pub fn Writer.new(format: Format = Format {}, base: [Backing] = []) -> Writer fa
     Writer { file, format }
 }
 
+// A one-byte payload length always fits a table leaf without overflow.
+// Reserve the one-byte tags and fill them as we append the field contents.
+priv fn short_column_cell(mut cell: std.bytes.Bytes, data: Columns, pos: u64, key: i64) -> bool {
+    let width = data.integers.len()
+    if width >= 127 { return false }
+    cell.clear()
+    cell.push_byte(0)
+    push_varint(mut cell, key.to_u64())
+    let start = cell.len()
+    cell.resize(start + width + 1, 0)
+    cell.set(start, (width + 1).to_u8())
+    for col in 0..width {
+        if col == data.alias { continue }
+        let at = start + col + 1
+        if data.integers[col].is_empty() {
+            let text = data.texts[col].at(pos)
+            if text.len() > 57 { return false }
+            cell.set(at, (13 + 2 * text.len()).to_u8())
+            cell.push_str(text)
+        } else {
+            let value = data.integers[col].at(pos)
+            let tag = integer_type(value)
+            cell.set(at, tag.to_u8())
+            push_number(mut cell, value, tag)
+        }
+    }
+    let size = cell.len() - start
+    if size >= 128 { return false }
+    cell.set(0, size.to_u8())
+    true
+}
+
 priv fn write_columns(mut file: Pages, data: Columns, alias: u64) -> u64 fails { bloodsql.SqlError } {
     let width = data.integers.len()
     let n = data.len()
@@ -459,15 +534,25 @@ priv fn write_columns(mut file: Pages, data: Columns, alias: u64) -> u64 fails {
     for pos in 0..n {
         let key = data.rowid(pos)
         if pos != 0 && key <= previous { fail bloodsql.error("SQLite rowids must be strictly increasing") }
-        values.clear()
-        for col in 0..width {
-            if col == alias { values.push(.Null) }
-            else if data.integers[col].is_empty() {
-                values.push(.Text(data.texts[col].at(pos).to_owned()))
-            } else { values.push(.Int(data.integers[col].at(pos))) }
+        if !short_column_cell(mut cell, data, pos, key) {
+            values.clear()
+            for col in 0..width {
+                if col == alias { values.push(.Null) }
+                else if data.integers[col].is_empty() {
+                    values.push(.Text(data.texts[col].at(pos).to_owned()))
+                } else { values.push(.Int(data.integers[col].at(pos))) }
+            }
+            pack_cell(mut cell, mut file, values, measure(values, alias)?, .Some(key), 0, alias)?
         }
-        pack_cell(mut cell, mut file, values, measure(values, alias)?, .Some(key), 0, alias)?
-        if cell.len() + 2 > available(page) { next_leaf(mut file, mut page, mut children, previous)? }
+        if cell.len() + 2 > available(page) {
+            if children.is_empty() && page.count != 0 {
+                // Estimate output from the first leaf and allow headroom for wider keys and indexes.
+                let limit = 8388608u64.saturating_sub(file.bytes.len()) / file.stride
+                let pages = std.num.min(limit, (n - pos) / page.count + 1)
+                file.bytes.reserve(std.num.min(limit, pages + pages / 2) * file.stride)
+            }
+            next_leaf(mut file, mut page, mut children, previous)?
+        }
         append_cell(mut file, mut page, cell.view_of())
         previous = key
     }

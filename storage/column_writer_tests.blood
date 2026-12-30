@@ -1,0 +1,57 @@
+namespace bloodsql.storage
+
+priv fn equal_column_image(data: Columns, rows: [Row], format: Format, sql: str) fails { bloodsql.SqlError } {
+    let ordinary = Writer.new(format)?
+    ordinary.table(TableView { name: "t", sql: sql.clone(), rows, alias: data.alias })?
+    let packed = Writer.new(format)?
+    packed.table(TableView { name: "t", sql: sql.clone(), rows: [], alias: data.alias }, .None, .Some(data))?
+    let bytes = packed.finish(0, 0)?
+    assert bytes == ordinary.finish(0, 0)?
+    assert decode(bytes)?.tables[0].rows.len() == rows.len()
+}
+
+test "column writer preserves signed rowids and serial types across short and overflowing cells" {
+    let numbers: Vec<i64> = [
+        0, 1, -1, 127, -128, 128, -129, 32767, -32768, 32768, -32769, 8388607, -8388608, 8388608,
+        -8388609, 2147483647, -2147483648, 2147483648, -2147483649, 140737488355327, -140737488355328,
+        140737488355328, -140737488355329, std.i64.MIN, std.i64.MAX,
+    ]
+    let words = ["", "a\0雪", std.text.repeat("雪", 19), std.text.repeat("x", 58), std.text.repeat("é", 731)]
+    let data = new_columns(3, 1)
+    let rows: Vec<Row> = []
+    for i in 0..numbers.len() * words.len() {
+        let key = if i == 0 { std.i64.MIN } else if i + 1 == numbers.len() * words.len() { std.i64.MAX }
+                  else { i.to_i64() - 15 }
+        let n = numbers[i % numbers.len()]
+        let text = words[i / numbers.len()]
+        data.push_rowid(key)
+        data.integers[0].push(n)
+        data.texts[2].push(text)
+        rows.push(Row { rowid: key, values: [.Int(n), .Int(key), .Text(text.clone())] })
+    }
+    for format in [
+        Format { page_size: 512, reserved: 32 }, Format { page_size: 4096, reserved: 12 }, Format { page_size: 65536 },
+    ] {
+        equal_column_image(data, rows, format, "CREATE TABLE t(n INTEGER,id INTEGER PRIMARY KEY,s TEXT)")?
+    }
+}
+
+test "column writer switches at multi-byte payload and header sizes" {
+    for width in [125u64, 126, 127, 128] {
+        let data = new_columns(width, 0)
+        let sql = "CREATE TABLE t(id INTEGER PRIMARY KEY"
+        for i in 1..width { sql.push(",k$i INTEGER") }
+        sql.push(")")
+        let rows: Vec<Row> = []
+        for key in [0i64, 1, 2] {
+            let values = Vec.filled<bloodsql.Value>(width, .Int(0))
+            values[0] = .Int(key)
+            values[1] = .Int(key)
+            data.push_rowid(key)
+            data.integers[1].push(key)
+            for i in 2..width { data.integers[i].push(0) }
+            rows.push(Row { rowid: key, values: move values })
+        }
+        equal_column_image(data, rows, Format { page_size: 512 }, sql)?
+    }
+}

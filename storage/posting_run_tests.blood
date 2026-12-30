@@ -1,0 +1,51 @@
+namespace bloodsql.storage
+
+test "integer leaf runs cross serial widths and retain edited key positions" {
+    let ids: Vec<i64> = [
+        std.i64.MIN, std.i64.MIN + 1, -140737488355329, -140737488355328, -2147483649,
+        -2147483648, -8388609, -8388608, -32769, -32768, -129, -128, -2, -1,
+        0, 1, 2, 3, 127, 128, 32767, 32768, 8388607, 8388608, 2147483647,
+        2147483648, 140737488355327, 140737488355328, std.i64.MAX - 1, std.i64.MAX,
+    ]
+    check_posting_encoding(std.i64.MIN, [ids.clone(), [], ids.clone()])?
+    check_posting_encoding(std.i64.MAX, [ids.clone()])?
+
+    let lists: Vec<Vec<i64>> = [[], [], [], []]
+    let records: Vec<Vec<bloodsql.Value>> = []
+    let edits: Vec<Vec<bloodsql.Value>> = []
+    let ordinals: Vec<u64> = []
+    for i in 0..3 {
+        let bucket = if i < 2 { i } else { 3 }
+        for j in 0..2048 {
+            let id = j.to_i64() * 43 - 42000
+            let record: Vec<bloodsql.Value> = [.Int(bucket.to_i64() - 1), .Int(id)]
+            if j % 223 == 1 || j % 223 == 2 || j >= 2045 {
+                ordinals.push(records.len())
+                edits.push(record.clone())
+            } else {
+                lists[bucket].push(id)
+            }
+            records.push(move record)
+        }
+    }
+    for page_size in [512u64, 4096, 65536] {
+        let format = Format { page_size, reserved: 12 }
+        let ordinary = Writer.new(format)?
+        ordinary.index(IndexView { name: "i", table: "t", sql: "", records })?
+        let compact = Writer.new(format)?
+        compact.integer_index("i", "t", "", -1, lists, edits, ordinals)?
+        assert compact.finish(0, 0)? == ordinary.finish(0, 0)?
+    }
+}
+
+test "bad rowids after a page split reject the index without retaining partial pages" {
+    let format = Format { page_size: 512 }
+    let writer = Writer.new(format)?
+    let ids: Vec<i64> = []
+    for i in 0..1600 { ids.push(i.to_i64()) }
+    for invalid in [900i64, 899, std.i64.MAX] {
+        ids[901] = invalid
+        assert (try writer.integer_index("i", "t", "", -1, [ids.clone()])).is_err()
+    }
+    assert writer.finish(0, 0)? == Writer.new(format)?.finish(0, 0)?
+}
