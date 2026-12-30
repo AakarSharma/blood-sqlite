@@ -14,7 +14,7 @@ priv fn sql_byte(sql: str, pos: u64) -> u8 {
     if pos < sql.len() { sql.byte(pos) } else { 0 }
 }
 
-priv fn skip_trivia(sql: str, start: u64) -> u64 {
+@inline(always) priv fn skip_trivia(sql: str, start: u64) -> u64 {
     let pos = start
     while pos < sql.len() {
         let c = sql.byte(pos)
