@@ -131,9 +131,13 @@ priv fn fold_row(p: Program, frame: Frame, groups: [u64], mut all: Groups) fails
     } else if all.items.is_empty() {
         all.items.push(new_group(p, [], frame.positions))
     }
+    accumulate_frame(p, frame, mut all.items[pos])?
+}
+
+priv fn accumulate_frame(p: Program, frame: Frame, mut group: Group) fails { SqlError } {
     for i in 0..p.aggregates.len() {
-        if step_aggregate(p, frame, mut all.items[pos].values[i], p.aggregates[i])? {
-            for j in 0..frame.positions.len() { all.items[pos].first[j] = frame.positions[j] }
+        if step_aggregate(p, frame, mut group.values[i], p.aggregates[i])? {
+            for j in 0..frame.positions.len() { group.first[j] = frame.positions[j] }
         }
     }
 }

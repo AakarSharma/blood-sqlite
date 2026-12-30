@@ -75,14 +75,11 @@ priv struct EditBatch {
     priv base: Vec<storage.Backing>,
 }
 
-priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes } fails { SqlError } {
-    if bytes.is_empty() || sql.len() > bytes.len() { return .None }
-    let snapshot = storage.Snapshot.open(bytes)?
-    let catalog = restore_catalog(snapshot.schema()?)?
+priv fn storage_plans(catalog: Catalog, columnar: bool) -> Option<Vec<storage.EditPlan>> {
     if catalog.has_sequence || !catalog.views.is_empty() || catalog.format.analyzed { return .None }
     let plans: Vec<storage.EditPlan> = []
     for t in catalog.tables {
-        if t.strict || !t.checks.is_empty() || !t.foreign_keys.is_empty() || t.fields.any({ f => f.not_null }) ||
+        if t.strict || !t.checks.is_empty() || !t.foreign_keys.is_empty() || t.fields.any({ f => if columnar { f.affinity == .Real } else { f.not_null } }) ||
             t.indexes.len() > 1 || t.fields.len() > 126 { return .None }
         let plan = storage.EditPlan { root: t.rootpage, fields: t.fields.len(), alias: t.rowid_column }
         if !t.indexes.is_empty() {
@@ -94,6 +91,14 @@ priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes }
         }
         plans.push(move plan)
     }
+    .Some(move plans)
+}
+
+priv fn prepare_edits(bytes: [u8], sql: str) -> Option<EditBatch> from { bytes } fails { SqlError } {
+    if bytes.is_empty() || sql.len() > bytes.len() { return .None }
+    let snapshot = storage.Snapshot.open(bytes)?
+    let catalog = restore_catalog(snapshot.schema()?)?
+    let .Some(plans) = storage_plans(catalog, false) else { return .None }
     let statements: Vec<Prepared> = []
     let offset: u64 = 0
     let changes = false

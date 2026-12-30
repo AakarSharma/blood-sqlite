@@ -1,0 +1,84 @@
+namespace bloodsql
+
+priv fn vector_value(data: storage.Columns, pos: u64, column: u64) -> Value {
+    if column == NONE { return .Int(data.rowids[pos]) }
+    if !data.integers[column].is_empty() { return .Int(data.integers[column][pos]) }
+    .Text(data.texts[column][pos].clone())
+}
+
+priv fn can_column_select(tables: [Relation], stmt: Statement) -> bool fails { SqlError } {
+    let .Select(q) = stmt.kind else { return false }
+    if stmt.explain || stmt.params != 0 || q.sources.len() != 1 || q.sources[0].on != NONE ||
+        !q.ctes.is_empty() || !q.compounds.is_empty() || !q.derived.is_empty() || !q.subqueries.is_empty() {
+        return false
+    }
+    let p = bind_program(tables, stmt.exprs, [], Counters {}, q.sources, q.items, true, q.windows)?
+    if !p.windows.is_empty() { return false }
+    let plan = make_plan(p, q)?
+    plan.scans[0].bounds.is_empty()
+}
+
+priv fn fits_vectors(data: storage.Columns, predicate: ScanFilter) -> bool {
+    for range in predicate.ranges {
+        if range.column != NONE && data.integers[range.column].is_empty() { return false }
+    }
+    for prefix in predicate.prefixes {
+        if prefix.column == NONE || data.texts[prefix.column].is_empty() { return false }
+    }
+    true
+}
+
+priv fn vector_accepts(data: storage.Columns, predicate: ScanFilter, pos: u64) -> bool {
+    for range in predicate.ranges {
+        let n = if range.column == NONE { data.rowids[pos] } else { data.integers[range.column][pos] }
+        if n < range.bounds.first || n > range.bounds.last { return false }
+    }
+    for prefix in predicate.prefixes {
+        if !has_prefix(data.texts[prefix.column][pos], prefix) { return false }
+    }
+    true
+}
+
+priv fn vector_walk(p: Program, q: Select, plan: Plan, mut state: Pipeline) fails { SqlError } {
+    let .Some(data) = p.vectors else { fail error("missing source columns") }
+    let predicate = ScanFilter {}
+    let fast = compile_filter(p, q.filter, mut predicate) && fits_vectors(data, predicate)
+    if fast && plan.grouped && plan.groups.is_empty() && scan_measures(p) is .Some(measures) {
+        let span = ScanRange { start: 0, end: data.rowids.len() }
+        if reduce_column(p, p.tables[p.sources[0]], span, predicate, measures, mut state.groups) { return }
+    }
+    let positions: Vec<u64> = [NONE]
+    let group_by = if plan.groups.is_empty() { NONE } else { plan.groups[0] }
+    let lookup = Map.new<Value, u64>()
+    for at in 0..data.rowids.len() {
+        let pos = if plan.reverse { data.rowids.len() - 1 - at } else { at }
+        if fast && !vector_accepts(data, predicate, pos) { continue }
+        positions[0] = pos
+        let frame = Frame { positions, totals: [] }
+        if !fast && !passes(p, frame, q.filter)? { continue }
+        if !plan.grouped {
+            emit_row(p, q, plan, frame, mut state)?
+            if state.done { break }
+        } else if plan.groups.len() <= 1 {
+            let g = single_group(p, frame, group_by, mut lookup, mut state.groups.items)?
+            accumulate_frame(p, frame, mut state.groups.items[g])?
+        } else {
+            fold_row(p, frame, plan.groups, mut state.groups)?
+        }
+    }
+}
+
+// Called only on the immutable, validated column set for a preflighted batch.
+priv fn column_select(tables: [Relation], stmt: Statement, data: [storage.Columns]) -> Option<Rows> fails { SqlError } {
+    let .Select(q) = stmt.kind else { return .None }
+    if !can_column_select(tables, stmt)? { return .None }
+    let p = bind_program(tables, stmt.exprs, [], Counters {}, q.sources, q.items, true, q.windows)?
+    p.vectors = .Some(data[p.sources[0]])
+    let plan = make_plan(p, q)?
+    let state = Pipeline {}
+    if plan.stop != plan.offset {
+        vector_walk(p, q, plan, mut state)?
+        if plan.grouped { emit_groups(p, q, plan, mut state)? }
+    }
+    .Some(finish_rows(p, move plan, move state))
+}

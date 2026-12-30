@@ -43,6 +43,10 @@ The reduced catalog is private to the read-only batch. The ordinary evaluator ap
 
 For secondary indexes over a narrow range of integer keys, the [decoder](../storage/entries.blood) stores ordered rowids together for each key. Full and selective reads both check ordering, rowids and agreement with the underlying table. A mixed or sparse index uses ordinary records.
 
+## Whole-table scans
+
+A batch of simple single-table queries without index bounds can use [typed columns](../storage/columns.blood). The binder identifies the fields needed by every query. The reader checks the complete image, including unused text fields and index entries, and gathers requested integer or text fields into vectors in rowid order. Unsupported records and query shapes use the ordinary evaluator. These vectors belong to one immutable input snapshot and contain no query results.
+
 ## Bounded file edits
 
 For a batch of writes, the [planner](../engine/overlay.blood) can determine every rowid the statements might touch before execution. Eligible operations include updates, deletes and reads bounded by integer primary key literals, inserts with explicit integer keys, and transaction controls. The planner combines the intervals across the entire batch. The engine executes against complete rows in that union and keeps the remaining cells in the immutable input bytes.

@@ -1,0 +1,80 @@
+namespace bloodsql.storage
+
+/// Immutable, homogeneous columns in rowid order. For nonempty tables, one
+/// vector per requested field contains all rows and its counterpart is empty.
+pub struct Columns {
+    pub rowids: Vec<i64> = [],
+    pub integers: Vec<Vec<i64>> = [],
+    pub texts: Vec<Vec<str>> = [],
+}
+
+priv fn new_columns(count: u64) -> Columns {
+    Columns { integers: Vec.filled(count, []), texts: Vec.filled(count, []) }
+}
+
+priv fn column_record(plan: EditPlan, mut columns: Columns, rowid: i64, payload: [u8]) -> bool {
+    if plan.fields >= payload.len() || payload[0].to_u64() != plan.fields + 1 { return false }
+    let count = columns.rowids.len()
+    let pos = plan.fields + 1
+    for i in 0..plan.fields {
+        let tag = payload[i + 1].to_u64()
+        if i == plan.alias {
+            if tag != 0 { return false }
+            columns.integers[i].push(rowid)
+            continue
+        }
+        if tag == 10 || tag == 11 || tag >= 128 { return false }
+        let next = pos + field_size(tag)
+        if next > payload.len() { return false }
+        if i != plan.column && i < 64 && (plan.project & (1 << i)) == 0 {
+            if tag == 0 || tag == 7 { return false }
+            if tag >= 13 && tag % 2 == 1 {
+                std.bytes.validate_utf8(payload[pos..next]) catch { std.Malformed { .. } => return false }
+            }
+        } else if integer_tag(tag) {
+            if columns.integers[i].len() != count { return false }
+            columns.integers[i].push(read_integer(tag, payload[pos..next]))
+        } else if tag >= 13 && tag % 2 == 1 && i != plan.column {
+            if columns.texts[i].len() != count { return false }
+            let text = std.text.from_utf8_slice(payload[pos..next]) catch { std.Malformed { .. } => return false }
+            columns.texts[i].push(move text)
+        } else {
+            return false
+        }
+        pos = next
+    }
+    columns.rowids.push(rowid)
+    pos == payload.len()
+}
+
+/// Read homogeneous integer and text columns using the same ownership, layout,
+/// schema and index checks as a bounded file edit.
+pub fn decode_columns(data: [u8], move plans: Vec<EditPlan>) -> Option<Vec<Columns>> fails { bloodsql.SqlError } {
+    if !valid_plans(plans) { return .None }
+    plans.reverse()
+    let .Some(loaded) = read_image(data, true, move plans, true)? else { return .None }
+    .Some(move loaded.columns)
+}
+
+@derive(Copy)
+priv struct ExpectedIndex {
+    priv rowids: [i64],
+    priv values: [i64],
+}
+
+priv fn accepts_pair(index: ExpectedIndex, previous: Option<IntegerPair>, pair: IntegerPair) -> bool {
+    if previous is .Some(prior) {
+        if pair.key < prior.key || (pair.key == prior.key && pair.rowid <= prior.rowid) { return false }
+    }
+    let ids = index.rowids
+    if ids.is_empty() { return false }
+    let offset = pair.rowid.to_u64().wrapping_sub(ids[0].to_u64())
+    if offset < ids.len() && ids[offset] == pair.rowid { return index.values[offset] == pair.key }
+    let lo: u64 = 0
+    let hi = ids.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if ids[mid] < pair.rowid { lo = mid + 1 } else { hi = mid }
+    }
+    lo < ids.len() && ids[lo] == pair.rowid && index.values[lo] == pair.key
+}

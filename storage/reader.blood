@@ -94,6 +94,8 @@ priv fn read_payload(
 }
 
 priv struct Tree {
+    priv last: Option<IntegerPair> = .None,
+    priv matched: u64 = 0,
     priv gather: Gather = Gather {},
     priv index: bool,
     priv rows: Vec<Row> = [],
@@ -137,12 +139,22 @@ priv fn read_node(page: [u8], number: u64, index: bool) -> Node fails { bloodsql
 }
 
 priv fn read_entry(
-    file: Snapshot, mut seen: std.BitSet, mut cell: std.bytes.Reader, mut tree: Tree, at: u64,
+    file: Snapshot, mut seen: std.BitSet, mut cell: std.bytes.Reader, mut tree: Tree, at: u64, expected: Option<ExpectedIndex>,
 ) fails { bloodsql.SqlError } {
     let size = varint(mut cell)?
     if tree.index {
         if tree.entries.compact && integer_pair(mut cell, size) is .Some(pair) {
-            append_pair(mut tree.entries, pair)
+            if expected is .Some(index) {
+                if accepts_pair(index, tree.last, pair) { tree.matched += 1 }
+                else { tree.gather.supported = false }
+                tree.last = .Some(pair)
+            } else {
+                append_pair(mut tree.entries, pair)
+            }
+            return
+        }
+        if expected.is_some() {
+            tree.gather.supported = false
             return
         }
         let record = read_payload(file, mut seen, mut cell, size, true)?
@@ -154,11 +166,18 @@ priv fn read_entry(
             fail bloodsql.error("Out-of-order or duplicate SQLite rowid")
         }
         tree.previous = .Some(rowid)
-        if tree.gather.plan.is_some() && tree.gather.supported {
-            if tree.rows.len() >= MAX_EDIT_ROWS || !gather_cell(mut tree.gather, mut cell, size, rowid, at, file.usable) {
+        if tree.gather.plan.is_some() {
+            if tree.rows.len() >= MAX_EDIT_ROWS {
                 tree.gather.supported = false
-            } else if tree.gather.cells[tree.gather.cells.len() - 1].length != 0 {
                 return
+            }
+            match gather_cell(mut tree.gather, mut cell, size, rowid, at, file.usable) {
+                .Unsupported => {
+                    tree.gather.supported = false
+                    return
+                },
+                .Saved => return,
+                .Decode => {},
             }
         }
         let values = read_payload(file, mut seen, mut cell, size, false)?
@@ -198,7 +217,7 @@ priv fn verify_layout(
 }
 
 priv fn walk(
-    file: Snapshot, mut seen: std.BitSet, number: u64, depth: u64, mut tree: Tree,
+    file: Snapshot, mut seen: std.BitSet, number: u64, depth: u64, mut tree: Tree, expected: Option<ExpectedIndex> = .None,
 ) fails { bloodsql.SqlError } {
     if depth > 32 { fail bloodsql.error("SQLite tree exceeds depth limit") }
     let page = claim(file, mut seen, number)?
@@ -216,10 +235,12 @@ priv fn walk(
         let at = page.len() - cell.remaining()
         if !node.leaf {
             let .Some(left) = cell.u32_be() else { fail bloodsql.error("Missing SQLite child pointer") }
-            walk(file, mut seen, left.to_u64(), depth + 1, mut tree)?
+            walk(file, mut seen, left.to_u64(), depth + 1, mut tree, expected)?
+            if !tree.gather.supported { return }
         }
         if node.leaf || tree.index {
-            read_entry(file, mut seen, mut cell, mut tree, (number - 1) * file.page_size + at)?
+            read_entry(file, mut seen, mut cell, mut tree, (number - 1) * file.page_size + at, expected)?
+            if !tree.gather.supported { return }
         } else {
             let upper = varint(mut cell)?.to_i64()
             if tree.previous is .Some(lower) && lower > upper {
@@ -239,7 +260,7 @@ priv fn walk(
         if occupied > page.len() - node.tail { fail bloodsql.error("Overlapping SQLite cells") }
     }
     verify_layout(page, node, packed_start, move areas)?
-    if !node.leaf { walk(file, mut seen, node.right, depth + 1, mut tree)? }
+    if !node.leaf { walk(file, mut seen, node.right, depth + 1, mut tree, expected)? }
 }
 
 priv fn read_schema(values: [bloodsql.Value]) -> Schema fails { bloodsql.SqlError } {
@@ -322,7 +343,9 @@ pub fn decode(data: [u8], compact: bool = false) -> Image fails { bloodsql.SqlEr
     loaded.image
 }
 
-priv fn read_image(data: [u8], compact: bool, move plans: Vec<EditPlan>) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
+priv fn read_image(
+    data: [u8], compact: bool, move plans: Vec<EditPlan>, columnar: bool = false,
+) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
     let file = Snapshot.open(data)?
     let seen = std.BitSet.new()
     claim_reserved_pages(file, mut seen)?
@@ -330,6 +353,7 @@ priv fn read_image(data: [u8], compact: bool, move plans: Vec<EditPlan>) -> Opti
     let image = read_directory(file, mut seen)?
     image.format.extension_data = has_reserved_data(file)
     let base: Vec<Backing> = []
+    let columns: Vec<Columns> = []
     let project = !plans.is_empty()
     if project && plans.len() != image.tables.len() { return .None }
     for table in mut image.tables {
@@ -337,6 +361,7 @@ priv fn read_image(data: [u8], compact: bool, move plans: Vec<EditPlan>) -> Opti
         if project {
             let .Some(plan) = plans.try_pop() else { return .None }
             if plan.root != table.rootpage { return .None }
+            if columnar { tree.gather.columns = new_columns(plan.fields) }
             tree.gather.plan = .Some(move plan)
         }
         walk(file, mut seen, table.rootpage, 1, mut tree)?
@@ -344,22 +369,28 @@ priv fn read_image(data: [u8], compact: bool, move plans: Vec<EditPlan>) -> Opti
         if project {
             if !tree.gather.supported { return .None }
             let .Some(plan) = tree.gather.plan else { return .None }
-            base.push(Backing { source: data, usable: file.usable, cells: move tree.gather.cells, root: plan.index })
+            if columnar { columns.push(move tree.gather.columns) }
+            base.push(Backing { source: data, usable: file.usable, cells: move tree.gather.cells, root: plan.index, column: plan.column })
         }
     }
     for index in mut image.indexes {
         let tree = Tree { index: true, entries: Entries { compact } }
-        walk(file, mut seen, index.rootpage, 1, mut tree)?
+        let owner = base.find_index({ b => b.root == index.rootpage })
+        let expected: Option<ExpectedIndex> = if columnar {
+            let .Some(i) = owner else { return .None }
+            .Some(ExpectedIndex { rowids: columns[i].rowids, values: columns[i].integers[base[i].column] })
+        } else { .None }
+        walk(file, mut seen, index.rootpage, 1, mut tree, expected)?
         index.records = move tree.entries.records
         index.postings = move tree.entries.postings
-        if project {
-            let .Some(i) = base.find_index({ b => b.root == index.rootpage }) else {
-                return .None
-            }
+        if expected is .Some(check) {
+            if !tree.gather.supported || !index.records.is_empty() || tree.matched != check.rowids.len() { return .None }
+        } else if project {
+            let .Some(i) = owner else { return .None }
             if !split_index(mut index, mut base[i]) { return .None }
         }
     }
-    for b in mut base { b.cells.retain { cell => cell.length != 0 } }
+    if !columnar { for b in mut base { b.cells.retain { cell => cell.length != 0 } } }
     if seen.len() != file.pages { fail bloodsql.error("Unreferenced SQLite page") }
-    .Some(Overlay { image: move image, base: move base })
+    .Some(Overlay { image: move image, base: move base, columns: move columns })
 }

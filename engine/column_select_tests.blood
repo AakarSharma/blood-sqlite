@@ -1,0 +1,56 @@
+namespace bloodsql
+
+test "typed snapshots and rows agree on groups, filters, SQL expressions and result order" {
+    let t = demo_table()?
+    let data = storage.Columns {
+        rowids: [1,2,3,4,5], integers: [[1,2,3,4,5],[],[10,9,8,7,6]], texts: [[],["b","a","b","a","b"],[]],
+    }
+    let tables = [move t]
+    let columns = [move data]
+    for sql in [
+        "SELECT *,rowid FROM t ORDER BY id DESC LIMIT 2 OFFSET 1",
+        "SELECT score FROM t ORDER BY tag DESC,score ASC LIMIT 3 OFFSET 1",
+        "SELECT count(*),sum(score),min(score),max(score),avg(score),total(score) FROM t",
+        "SELECT id,tag,max(score) FROM t WHERE score>=7 AND score<=9",
+        "SELECT tag,count(*),sum(score) FILTER(WHERE id>2) FROM t GROUP BY tag ORDER BY 1",
+        "SELECT count(*) FROM t WHERE score > 1000",
+        "SELECT DISTINCT tag FROM t WHERE score BETWEEN 7 AND 9 ORDER BY tag",
+        "SELECT sum(length(tag)) FROM t WHERE tag LIKE 'A%'",
+        "SELECT tag, score FROM t WHERE (id+1)%2=0 ORDER BY 2",
+        "SELECT date(id*900,'unixepoch') AS day,sum(score) FROM t GROUP BY 1",
+        "SELECT sum(json_extract('{\"x\":'||score||'}','$$.x')) FROM t",
+        "SELECT count(*),total(score) FROM t GROUP BY tag,id%2 HAVING count(*)>1",
+    ] {
+        let queries = parse(sql)?
+        let .Some(actual) = column_select(tables, queries[0], columns)? else { fail error("unexpected fallback for $sql") }
+        let expected = sample_query(sql)?
+        assert actual.columns == expected.columns
+        assert actual.affinities == expected.affinities
+        assert actual.data == expected.data
+    }
+}
+
+test "vector reductions preserve overflow errors, empty tables and dynamic filter types" {
+    let t = demo_table()?
+    t.rows.clear()
+    let tables = [move t]
+    let columns = [storage.Columns {
+        rowids: [1,2], integers: [[1,2],[],[std.i64.MAX,1]], texts: [[],["a","b"],[]],
+    }]
+    let queries = parse("SELECT sum(score) FROM t;
+        SELECT count(*), sum(score), min(score) FROM t WHERE id+0>0;
+        SELECT count(*) FROM t WHERE score LIKE '1%';
+        SELECT count(*) FROM t WHERE score = 3;
+        SELECT tag FROM t WHERE id=1;
+        SELECT * FROM t JOIN t AS b ON b.id=t.id")?
+    assert (try column_select(tables, queries[0], columns)).is_err()
+    let empty = [storage.Columns { integers: [[],[],[]], texts: [[],[],[]] }]
+    let .Some(result) = column_select(tables, queries[1], empty)? else { fail error("expected result") }
+    assert result.data == [[.Int(0),.Null,.Null]]
+    let .Some(count) = column_select(tables, queries[2], columns)? else { fail error("expected count") }
+    assert count.data == [[.Int(1)]]
+    let .Some(filtered) = column_select(tables, queries[3], empty)? else { fail error("expected count") }
+    assert filtered.data == [[.Int(0)]]
+    assert !can_column_select(tables, queries[4])?
+    assert !can_column_select(tables, queries[5])?
+}

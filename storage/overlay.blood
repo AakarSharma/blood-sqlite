@@ -3,6 +3,7 @@ namespace bloodsql.storage
 pub struct EditPlan {
     pub root: u64,
     pub fields: u64,
+    pub project: u64 = std.u64.MAX,
     pub alias: u64,
     pub index: u64 = 0,
     pub column: u64 = std.u64.MAX,
@@ -21,12 +22,14 @@ pub struct Backing {
     priv source: [u8],
     priv usable: u64,
     priv root: u64,
+    priv column: u64,
     priv cells: Vec<SavedCell>,
     pub postings: Postings = Postings {},
 }
 
 pub struct Overlay {
     pub image: Image,
+    priv columns: Vec<Columns> = [],
     pub base: Vec<Backing> = [],
 }
 
@@ -35,6 +38,7 @@ priv struct Gather {
     priv interval: u64 = 0,
     priv cells: Vec<SavedCell> = [],
     priv supported: bool = true,
+    priv columns: Columns = Columns {},
 }
 
 pub const MAX_EDIT_ROWS: u64 = 4096
@@ -65,20 +69,29 @@ priv fn stored_key(plan: EditPlan, payload: [u8]) -> Option<i64> {
     .Some(key)
 }
 
+@derive(Copy)
+priv enum Capture { Decode, Saved, Unsupported }
+
 priv fn gather_cell(
     mut g: Gather, mut cell: std.bytes.Reader, size: u64, rowid: i64, at: u64, usable: u64,
-) -> bool {
-    let .Some(plan) = g.plan else { return false }
-    if size > usable - 35 { return false }
+) -> Capture {
+    let .Some(plan) = g.plan else { return .Unsupported }
+    if size > usable - 35 { return .Unsupported }
     let probe = cell
-    let .Some(payload) = probe.take(size) else { return false }
-    let .Some(key) = stored_key(plan, payload) else { return false }
+    let .Some(payload) = probe.take(size) else { return .Unsupported }
+    if !g.columns.integers.is_empty() {
+        if !column_record(plan, mut g.columns, rowid, payload) { return .Unsupported }
+        let _ = cell.skip(size)
+        return .Saved
+    }
+    let .Some(key) = stored_key(plan, payload) else { return .Unsupported }
     while g.interval < plan.ranges.len() && rowid > plan.ranges[g.interval].last { g.interval += 1 }
     let keep = g.interval == plan.ranges.len() || rowid < plan.ranges[g.interval].first
     let length = if keep { (cell.pos() + size).to_u16() } else { 0 }
     g.cells.push(SavedCell { rowid, key, at: at.to_u32(), length })
-    if keep { let _ = cell.skip(size) }
-    true
+    if !keep { return .Decode }
+    let _ = cell.skip(size)
+    .Saved
 }
 
 priv fn find_cell(cells: [SavedCell], rowid: i64) -> u64 {
@@ -123,20 +136,24 @@ priv fn split_index(mut index: Index, mut base: Backing) -> bool {
     total == base.cells.len()
 }
 
-/// Gather complete rows in fixed rowid intervals and immutable cells for the rest.
-/// None means the caller must use ordinary full-image loading before executing SQL.
-pub fn decode_overlay(data: [u8], move plans: Vec<EditPlan>) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
-    if data.len() > std.u32.MAX.to_u64() || plans.is_empty() {
-        return .None
-    }
+priv fn valid_plans(plans: [EditPlan]) -> bool {
     for plan in plans {
         if plan.fields == 0 || plan.fields > 126 ||
             (plan.alias != std.u64.MAX && plan.alias >= plan.fields) ||
-            (plan.index != 0 && (plan.column >= plan.fields || plan.column == plan.alias)) { return .None }
+            (plan.index != 0 && (plan.column >= plan.fields || plan.column == plan.alias)) { return false }
         for i in 0..plan.ranges.len() {
             let r = plan.ranges[i]
-            if r.first > r.last || (i != 0 && r.first <= plan.ranges[i - 1].last) { return .None }
+            if r.first > r.last || (i != 0 && r.first <= plan.ranges[i - 1].last) { return false }
         }
+    }
+    !plans.is_empty()
+}
+
+/// Gather complete rows in fixed rowid intervals and immutable cells for the rest.
+/// None means the caller must use ordinary full-image loading before executing SQL.
+pub fn decode_overlay(data: [u8], move plans: Vec<EditPlan>) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
+    if data.len() > std.u32.MAX.to_u64() || !valid_plans(plans) {
+        return .None
     }
     plans.reverse()
     read_image(data, true, move plans)?

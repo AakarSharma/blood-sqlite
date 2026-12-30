@@ -100,11 +100,7 @@ priv fn scan_aggregate(p: Program, q: Select, plan: Plan, mut groups: Groups) ->
     if plan.scans.len() != 1 || q.sources[0].on != NONE || plan.groups.len() > 1 { return false }
     let predicate = ScanFilter {}
     if !compile_filter(p, q.filter, mut predicate) { return false }
-    let measures = Vec.with_capacity<Measure>(p.aggregates.len())
-    for id in p.aggregates {
-        let .Some(measure) = scan_measure(p, id) else { return false }
-        measures.push(measure)
-    }
+    let .Some(measures) = scan_measures(p) else { return false }
     let t = p.tables[p.sources[0]]
     let scan = plan.scans[0]
     let span = scan_span(p, Frame { positions: [], totals: [] }, scan)?
@@ -127,4 +123,13 @@ priv fn scan_aggregate(p: Program, q: Select, plan: Plan, mut groups: Groups) ->
         accumulate_row(p, frame, row, measures, mut groups.items[group])?
     }
     true
+}
+
+priv fn scan_measures(p: Program) -> Option<Vec<Measure>> {
+    let measures = Vec.with_capacity<Measure>(p.aggregates.len())
+    for id in p.aggregates {
+        let .Some(measure) = scan_measure(p, id) else { return .None }
+        measures.push(measure)
+    }
+    .Some(move measures)
 }

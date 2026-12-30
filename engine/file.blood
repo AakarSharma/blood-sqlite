@@ -42,6 +42,7 @@ priv fn read_batch(sql: str) -> Vec<Prepared> fails { SqlError } {
 }
 
 priv fn read_snapshot(bytes: [u8], statements: [Prepared], flags: Options, mut output: Vec<u8>) fails { SqlError } {
+    if column_batch(bytes, statements, flags, mut output) ?? false { return }
     let db = Database { catalog: load_for_read(bytes, statements)?, readonly: true }
     for stmt in statements {
         let rows = db.execute(stmt, [])?

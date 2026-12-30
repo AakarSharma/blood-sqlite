@@ -1,0 +1,42 @@
+namespace bloodsql
+
+priv fn column_inputs(tables: [Relation], stmt: Statement, mut plans: Vec<storage.EditPlan>) -> bool fails { SqlError } {
+    let .Select(q) = stmt.kind else { return false }
+    if !can_column_select(tables, stmt)? { return false }
+    let p = bind_program(tables, stmt.exprs, [], Counters {}, q.sources, q.items, true, q.windows)?
+    for slot in p.slots {
+        if slot.source < p.sources.len() && slot.column < 64 {
+            plans[p.sources[slot.source]].project |= 1 << slot.column
+        }
+    }
+    for key in p.join_keys {
+        if key.left_column < 64 { plans[p.sources[key.left_source]].project |= 1 << key.left_column }
+        if key.right_column < 64 { plans[p.sources[key.right_source]].project |= 1 << key.right_column }
+    }
+    for item in q.items {
+        if stmt.exprs[item.expr] is .Star(_) {
+            for source in p.sources { plans[source].project = std.u64.MAX }
+        }
+    }
+    true
+}
+
+priv fn column_batch(bytes: [u8], statements: [Prepared], flags: Options, mut output: Vec<u8>) -> bool fails { SqlError } {
+    if bytes.is_empty() || statements.is_empty() { return false }
+    let snapshot = storage.Snapshot.open(bytes)?
+    let catalog = restore_catalog(snapshot.schema()?)?
+    let .Some(plans) = storage_plans(catalog, true) else { return false }
+    for plan in mut plans { plan.project = 0 }
+    for prepared in statements {
+        if !column_inputs(catalog.tables, prepared.statement, mut plans)? { return false }
+    }
+    let .Some(data) = storage.decode_columns(bytes, move plans)? else { return false }
+    // A later unsupported query must fall back without duplicating earlier output.
+    let staged: Vec<u8> = []
+    for prepared in statements {
+        let .Some(rows) = column_select(catalog.tables, prepared.statement, data)? else { return false }
+        append_rows(mut staged, rows, flags)
+    }
+    output.append_move(move staged)
+    true
+}

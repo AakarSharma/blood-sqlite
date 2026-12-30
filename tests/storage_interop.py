@@ -428,6 +428,38 @@ class StorageInterop(unittest.TestCase):
             self.blood(write, success=False)
         self.assertEqual(database.read_bytes(), original)
 
+    def test_file_scans_handle_wildcards_aliases_hidden_rowids_and_empty_tables(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""
+                CREATE TABLE t(id INTEGER PRIMARY KEY, a INTEGER, label TEXT, k INTEGER);
+                CREATE TABLE plain(x TEXT);
+                CREATE TABLE empty(n INTEGER);
+                INSERT INTO plain(rowid,x) VALUES(-9,'red'), (4,'blue');
+                CREATE INDEX i ON t(k);
+            """)
+            db.executemany("INSERT INTO t VALUES(?,?,?,?)", (
+                (n, 2 * n, f"café-{n}", n % 7) for n in range(-900, 901)
+            ))
+            db.commit()
+            queries = [
+                "SELECT count(*),sum(a),min(a),max(a) FROM t",
+                "SELECT x.* FROM t AS x ORDER BY a DESC LIMIT 3",
+                "SELECT * FROM t ORDER BY id LIMIT 3",
+                "SELECT label AS s, length(label) FROM t WHERE a>=1700 ORDER BY s LIMIT 4",
+                "SELECT k, count(*), sum(a) FROM t GROUP BY 1 ORDER BY 1",
+                "SELECT _rowid_,x FROM plain ORDER BY rowid",
+                "SELECT count(*),sum(n) FROM empty",
+            ]
+            expected = "".join(
+                "|".join("" if field is None else str(field) for field in row) + "\n"
+                for query in queries for row in db.execute(query)
+            )
+        before = self.path.read_bytes()
+        script = ";\n".join(queries) + ";"
+        self.assertEqual(self.blood(script, "--readonly"), expected)
+        self.assertEqual(self.blood(script), expected)
+        self.assertEqual(before, self.path.read_bytes())
+
     def test_bounded_edits_keep_untouched_rows_across_savepoints_and_failures(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.executescript("""
@@ -478,6 +510,7 @@ class StorageInterop(unittest.TestCase):
         self.assertEqual(original.count(b"payload-0400"), 1)
         damaged = original.replace(b"payload-0400", b"pay\xffoad-0400")
         self.path.write_bytes(damaged)
+        self.blood("SELECT count(*) FROM t;", "--readonly", success=False)
         self.blood("UPDATE t SET s='changed' WHERE id=4;", success=False)
         self.assertEqual(self.path.read_bytes(), damaged)
 

@@ -322,6 +322,10 @@ priv fn simple_select(tables: [Relation], exprs: [Expr], params: [Value], counte
         if plan.grouped { emit_groups(p, q, plan, mut state)? }
         if !p.windows.is_empty() { emit_windows(p, q, plan, mut state)? }
     }
+    finish_rows(p, move plan, move state)
+}
+
+priv fn finish_rows(p: Program, move plan: Plan, move state: Pipeline) -> Rows {
     if !plan.orders.is_empty() {
         if plan.stop > 128 { state.rows.sort_by { a, b => result_order(a, b, plan.orders) } }
         state.rows.truncate(std.num.min(plan.stop, state.rows.len()))

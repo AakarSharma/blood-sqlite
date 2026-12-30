@@ -10,6 +10,39 @@ priv struct ColumnStats {
     priv largest: i64 = std.i64.MIN,
 }
 
+@inline
+priv fn ColumnStats.add(mut stats: ColumnStats, i: u64, value: i64, sum: bool, minimum: bool, maximum: bool) -> bool {
+    if sum {
+        let .Ok(total) = try stats.total.checked_add(value) else { return false }
+        stats.total = total
+    }
+    if minimum && (value < stats.smallest || stats.count == 0) {
+        stats.smallest = value
+        stats.first = i
+    }
+    if maximum && (value > stats.largest || stats.count == 0) {
+        stats.largest = value
+        stats.first = i
+    }
+    stats.count += 1
+    true
+}
+
+priv fn vector_stats(data: storage.Columns, predicate: ScanFilter, column: u64,
+                     sum: bool, minimum: bool, maximum: bool) -> Option<ColumnStats> {
+    let values = if column == NONE { data.rowids } else { data.integers[column] }
+    if values.len() != data.rowids.len() { return .None }
+    let stats = ColumnStats {}
+    let filtered = !predicate.ranges.is_empty() || !predicate.prefixes.is_empty()
+    for i in 0..values.len() {
+        if filtered && !vector_accepts(data, predicate, i) { continue }
+        if stats.first == NONE { stats.first = i }
+        if !stats.add(i, values[i], sum, minimum, maximum) { return .None }
+    }
+    stats.rows = stats.count
+    .Some(stats)
+}
+
 // Compute compatible reductions in one pass over a column. Mixed storage
 // classes and overflowing sums need the general compensated accumulator.
 priv fn column_stats(t: Relation, span: ScanRange, predicate: ScanFilter, column: u64,
@@ -31,19 +64,7 @@ priv fn column_stats(t: Relation, span: ScanRange, predicate: ScanFilter, column
             let .Int(n) = v else { return .None }
             value = n
         }
-        if sum {
-            let .Ok(total) = try stats.total.checked_add(value) else { return .None }
-            stats.total = total
-        }
-        if minimum && (value < stats.smallest || stats.count == 0) {
-            stats.smallest = value
-            stats.first = i
-        }
-        if maximum && (value > stats.largest || stats.count == 0) {
-            stats.largest = value
-            stats.first = i
-        }
-        stats.count += 1
+        if !stats.add(i, value, sum, minimum, maximum) { return .None }
     }
     .Some(stats)
 }
@@ -70,6 +91,9 @@ priv fn reduce_column(p: Program, t: Relation, span: ScanRange, predicate: ScanF
     if !has_column && predicate.ranges.is_empty() && predicate.prefixes.is_empty() {
         stats.rows = (span.end - span.start).to_i64()
         stats.first = span.start
+    } else if p.vectors is .Some(data) {
+        let .Some(result) = vector_stats(data, predicate, column, sum, minimum, maximum) else { return false }
+        stats = result
     } else {
         let .Some(result) = column_stats(t, span, predicate, column, sum, minimum, maximum) else { return false }
         stats = result

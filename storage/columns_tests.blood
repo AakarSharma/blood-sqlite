@@ -1,0 +1,49 @@
+namespace bloodsql.storage
+
+priv fn column_fixture(broken: bool) -> Vec<u8> fails { bloodsql.SqlError } {
+    let rows: Vec<Row> = []
+    let lists: Vec<Vec<i64>> = [[], [], []]
+    for i in 0..320 {
+        let rowid = i.to_i64() * 2 - 200
+        rows.push(Row { rowid, values: [.Null, .Int((i % 3).to_i64() - 1), .Text("café-$i"), .Int(rowid * 3)] })
+        lists[i % 3].push(rowid)
+    }
+    if broken { lists[1][8] += 2 }
+    let w = Writer.new(Format { page_size: 512 })?
+    w.table(TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY,k,s,x)", rows })?
+    w.integer_index("i", "t", "CREATE INDEX i ON t(k)", -1, lists)?
+    w.finish(0, 0)?
+}
+
+priv fn column_plan(bytes: [u8], mask: u64) -> EditPlan fails { bloodsql.SqlError } {
+    let schema = Snapshot.open(bytes)?.schema()?
+    EditPlan {
+        root: schema.tables[0].rootpage, fields: 4, alias: 0, index: schema.indexes[0].rootpage,
+        column: 1, project: mask,
+    }
+}
+
+test "typed scans preserve rowids, aliases, indexed fields and projected UTF-8 text" {
+    let bytes = column_fixture(false)?
+    let .Some(data) = decode_columns(bytes, [column_plan(bytes, 4)?])? else { fail bloodsql.error("missing columns") }
+    assert data[0].rowids.len() == 320
+    assert data[0].integers[0] == data[0].rowids
+    assert data[0].integers[1][100] == 0
+    assert data[0].texts[2][100] == "café-100"
+    assert data[0].integers[3].is_empty()
+    let .Some(numeric) = decode_columns(bytes, [column_plan(bytes, 8)?])? else { fail bloodsql.error("missing column") }
+    assert numeric[0].texts[2].is_empty()
+    assert numeric[0].integers[3][0] == -600
+}
+
+test "typed scans decline stale index entries and mixed storage classes" {
+    let bytes = column_fixture(true)?
+    assert decode_columns(bytes, [column_plan(bytes, 8)?])?.is_none()
+    let w = Writer.new()?
+    let rows: Vec<Row> = [
+        Row { rowid: 1, values: [.Int(42)] }, Row { rowid: 2, values: [.Text("text")] },
+    ]
+    w.table(TableView { name: "t", sql: "CREATE TABLE t(x)", rows })?
+    let plan = EditPlan { root: 2, fields: 1, alias: std.u64.MAX }
+    assert decode_columns(w.finish(0, 0)?, [plan])?.is_none()
+}

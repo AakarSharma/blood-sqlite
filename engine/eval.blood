@@ -11,6 +11,7 @@ priv fn read_column(p: Program, frame: Frame, source: u64, column: u64) -> Value
         if pos == CHECK_ROW && p.candidate is .Some(row) { return row_value(row, column) }
         return .Null
     }
+    if p.vectors is .Some(data) { return vector_value(data, pos, column) }
     row_value(p.tables[p.sources[source]].rows[pos], column)
 }
 
@@ -132,7 +133,7 @@ priv fn evaluate(p: Program, frame: Frame, id: u64) -> Value fails { SqlError } 
 
 priv fn operand(p: Program, frame: Frame, id: u64) -> Option<view Value> {
     let slot = p.slots[id]
-    if slot.source != NONE && slot.column != NONE {
+    if slot.source != NONE && slot.column != NONE && p.vectors.is_none() {
         let pos = frame.positions[slot.source]
         if pos < CHECK_ROW { return .Some(p.tables[p.sources[slot.source]].rows[pos].values[slot.column]) }
     }

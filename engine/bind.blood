@@ -24,6 +24,7 @@ priv struct Program {
     priv join_keys: Vec<JoinKey> = [],
     priv candidate: Option<view storage.Row> = .None,
     priv tables: [Relation],
+    priv vectors: Option<view storage.Columns> = .None,
     priv exprs: [Expr],
     priv params: [Value],
     priv counters: Counters,
