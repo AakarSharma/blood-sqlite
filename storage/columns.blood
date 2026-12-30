@@ -53,8 +53,9 @@ priv fn column_record(plan: EditPlan, mut columns: Columns, rowid: i64, payload:
             if tag != 0 { return false }
             continue
         }
-        if tag == 10 || tag == 11 || tag >= 128 { return false }
-        let next = pos + field_size(tag)
+        let width = SHORT_WIDTHS[tag]
+        if width == INVALID_WIDTH { return false }
+        let next = pos + width.to_u64()
         if next > payload.len() { return false }
         if i != plan.column && i < 64 && (plan.project & (1 << i)) == 0 {
             if tag == 0 || tag == 7 { return false }

@@ -63,6 +63,18 @@ priv fn field_size(tag: u64) -> u64 {
     }
 }
 
+priv const INVALID_WIDTH: u8 = 255
+priv const SHORT_WIDTHS: [u8; 256] = short_widths()
+
+// Reserved serial types and continuation bytes stay invalid in this one-byte decoder.
+priv fn short_widths() -> [u8; 256] {
+    let widths = [INVALID_WIDTH; 256]
+    for tag in 0..128 {
+        if tag != 10 && tag != 11 { widths[tag] = field_size(tag).to_u8() }
+    }
+    widths
+}
+
 @derive(Copy)
 priv struct RecordLayout {
     priv header: u64,

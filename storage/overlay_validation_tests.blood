@@ -1,0 +1,40 @@
+namespace bloodsql.storage
+
+test "overlay validation agrees with record decoding on every one-byte serial type" {
+    let plan = EditPlan { root: 2, fields: 3, alias: 1, index: 3, column: 2 }
+    for tag in 0..256 {
+        let record: Vec<u8> = [4, tag.to_u8(), 0, 1]
+        if tag == 10 || tag == 11 || tag >= 128 {
+            record.push(129)
+            assert stored_key(plan, record).is_none()
+            continue
+        }
+        for _ in 0..field_size(tag) { record.push(65) }
+        record.push(129)
+        assert read_record(record)?[2] == .Int(-127)
+        assert stored_key(plan, record) == .Some(-127)
+        assert stored_key(plan, record[..record.len() - 1]).is_none()
+        record.push(0)
+        assert stored_key(plan, record).is_none()
+        record.truncate(record.len() - 1)
+        record[2] = 8
+        assert stored_key(plan, record).is_none()
+        if tag >= 15 && tag % 2 == 1 {
+            record[2] = 0
+            record[4] = 255
+            assert stored_key(plan, record).is_none()
+        }
+    }
+}
+
+test "overlay index extraction only accepts integer keys from a complete record" {
+    let plan = EditPlan { root: 2, fields: 2, alias: 0, index: 3, column: 1 }
+    for tag in 0..128 {
+        if tag == 10 || tag == 11 { continue }
+        let record: Vec<u8> = [3, 0, tag.to_u8()]
+        for _ in 0..field_size(tag) { record.push(91) }
+        let value = read_record(record)?[1]
+        if value is .Int(n) { assert stored_key(plan, record) == .Some(n) }
+        else { assert stored_key(plan, record).is_none() }
+    }
+}

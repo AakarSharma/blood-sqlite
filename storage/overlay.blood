@@ -54,16 +54,19 @@ pub const MAX_EDIT_ROWS: u64 = 4096
 
 // Return None for any shape the fast validator cannot prove safe. The complete
 // record reader is then responsible for rejecting malformed rows.
+@inline(always)
 priv fn stored_key(plan: EditPlan, payload: [u8]) -> Option<i64> {
     if plan.fields >= payload.len() || payload[0].to_u64() != plan.fields + 1 {
         return .None
     }
+    if plan.alias < plan.fields && payload[plan.alias + 1] != 0 { return .None }
     let pos = plan.fields + 1
     let key: i64 = 0
     for i in 0..plan.fields {
         let tag = payload[i + 1].to_u64()
-        if tag == 10 || tag == 11 || tag >= 128 || (i == plan.alias && tag != 0) { return .None }
-        let next = pos + field_size(tag)
+        let width = SHORT_WIDTHS[tag]
+        if width == INVALID_WIDTH { return .None }
+        let next = pos + width.to_u64()
         if next > payload.len() { return .None }
         if i == plan.column {
             if !integer_tag(tag) { return .None }
