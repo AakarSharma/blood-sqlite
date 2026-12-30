@@ -1,0 +1,73 @@
+namespace bloodsql
+
+priv struct JsonExtraction {
+    priv path: CompiledJsonPath,
+    priv integers: Option<JsonIntegerTemplate>,
+}
+
+priv struct JsonIntegerTemplate {
+    priv inputs: Vec<u64> = [],
+    priv selected: u64 = NONE,
+}
+
+priv const JSON_PLACEHOLDER: str = "[\n]"
+
+priv fn json_template_part(p: Program, id: u64, mut text: str, mut offsets: Vec<u64>,
+                           mut inputs: Vec<u64>) -> bool {
+    match p.exprs[id] {
+        .Binary("||", a, b) => json_template_part(p, a, mut text, mut offsets, mut inputs) &&
+            json_template_part(p, b, mut text, mut offsets, mut inputs),
+        .Literal(.Text(s)) => {
+            if s.len() > MAX_JSON_BYTES - text.len() { return false }
+            text.push(s)
+            true
+        },
+        .Column(_, _) | .Param(_) => {
+            if p.slots[id].alias != NONE || JSON_PLACEHOLDER.len() > MAX_JSON_BYTES - text.len() { return false }
+            offsets.push(text.len())
+            inputs.push(id)
+            text.push(JSON_PLACEHOLDER)
+            true
+        },
+        _ => false,
+    }
+}
+
+// A raw newline cannot occur inside a JSON string. The scanner can therefore
+// accept each empty array only as a complete value. Replacing it with a signed
+// integer preserves node count and sibling paths without increasing depth.
+// Require an exact span match so static arrays and paths inside a placeholder
+// cannot be mistaken for a column. A signed i64 needs at most 20 bytes.
+priv fn json_integer_template(p: Program, id: u64, path: CompiledJsonPath) -> Option<JsonIntegerTemplate> {
+    if !(p.exprs[id] is .Binary("||", _, _)) { return .None }
+    let text = ""
+    let offsets: Vec<u64> = []
+    let template = JsonIntegerTemplate {}
+    if !json_template_part(p, id, mut text, mut offsets, mut template.inputs) || offsets.is_empty() { return .None }
+    if offsets.len() > (MAX_JSON_BYTES - text.len()) / (20 - JSON_PLACEHOLDER.len()) { return .None }
+    let .Ok(.Some(span)) = try json_scan_span(text, path) else { return .None }
+    if span.kind != .Array || span.end - span.start != JSON_PLACEHOLDER.len() { return .None }
+    for i in 0..offsets.len() {
+        if offsets[i] == span.start {
+            template.selected = template.inputs[i]
+            return .Some(move template)
+        }
+    }
+    .None
+}
+
+priv fn extract_integer(p: Program, frame: Frame, template: JsonIntegerTemplate) -> Option<JsonResult> fails { SqlError } {
+    let result = JsonResult {}
+    for id in template.inputs {
+        let input = if operand(p, frame, id) is .Some(value) {
+            if !(value is .Int(_) | .Null) { return .None }
+            value.to_owned()
+        } else { evaluate(p, frame, id)? }
+        match input {
+            .Int(n) => if id == template.selected { result.value = .Int(n) },
+            .Null => return .Some(JsonResult {}),
+            _ => return .None,
+        }
+    }
+    .Some(move result)
+}

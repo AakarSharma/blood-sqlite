@@ -1,6 +1,6 @@
 namespace bloodsql
 
-priv enum ScalarPlan { UnixDate, Extract(CompiledJsonPath) }
+priv enum ScalarPlan { UnixDate, Extract(JsonExtraction) }
 
 priv fn specialize_call(mut p: Program, call: SqlCall) -> u64 {
     if call.args.len() != 2 { return NONE }
@@ -8,12 +8,15 @@ priv fn specialize_call(mut p: Program, call: SqlCall) -> u64 {
     if call.name == "date" && date_modifier_is(argument, "unixepoch") {
         p.specialized.push(.UnixDate)
     } else if call.name == "json_extract" && compile_json_path(argument) is .Some(path) {
-        p.specialized.push(.Extract(move path))
+        let integers = json_integer_template(p, call.args[0], path)
+        p.specialized.push(.Extract(JsonExtraction { path: move path, integers: move integers }))
     } else { return NONE }
     p.specialized.len() - 1
 }
 
-priv fn extract_value(p: Program, frame: Frame, arg: u64, path: CompiledJsonPath) -> JsonResult fails { SqlError } {
+priv fn extract_value(p: Program, frame: Frame, arg: u64, plan: JsonExtraction) -> JsonResult fails { SqlError } {
+    if plan.integers is .Some(layout) && extract_integer(p, frame, layout)? is .Some(value) { return value }
+    let path = plan.path
     if operand(p, frame, arg) is .Some(input) { return json_extract_compiled(input, path)? }
     json_extract_compiled(evaluate(p, frame, arg)?, path)?
 }

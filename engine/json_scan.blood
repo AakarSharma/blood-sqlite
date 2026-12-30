@@ -139,12 +139,16 @@ priv fn json_scan_compact(text: str, span: JsonSpan) -> str fails { SqlError } {
     out
 }
 
-priv fn json_scan_extract(text: str, path: CompiledJsonPath) -> JsonResult fails { SqlError } {
+priv fn json_scan_span(text: str, path: CompiledJsonPath) -> Option<JsonSpan> fails { SqlError } {
     if text.len() > MAX_JSON_BYTES { fail error("JSON document too large") }
     let scan = JsonScan { at: json_space(text, 0) }
     json_scan_value(text, path, mut scan, 0, 0)?
     if json_space(text, scan.at) != text.len() { fail error("malformed JSON") }
-    let .Some(span) = scan.found else { return JsonResult {} }
+    scan.found
+}
+
+priv fn json_scan_extract(text: str, path: CompiledJsonPath) -> JsonResult fails { SqlError } {
+    let .Some(span) = json_scan_span(text, path)? else { return JsonResult {} }
     let raw = span.kind is .Array | .Object
     let value: Value = if raw {
         .Text(json_scan_compact(text, span)?)

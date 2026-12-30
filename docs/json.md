@@ -59,11 +59,26 @@ SELECT json_object('literal', '[1,2]', 'items', json('[1,2]'));
 
 The result is `{"literal":"[1,2]","items":[1,2]}`. This distinction is tracked at direct function and operator boundaries. Use `json(value)` to revalidate and embed a document read from a table or passed through another SQL expression.
 
+## Extracting from a concatenated document
+
+A constant forward path lets `json_extract` scan a text document once, including everything after the selected value. For a document assembled with `||`, the engine may also avoid creating the intermediate string.
+
+```sql
+WITH readings(temperature, humidity) AS (VALUES (23, 61), (-4, 91))
+SELECT json_extract('{"samples":[' || temperature || ',' || humidity || ']}',
+                    '$.samples[0]')
+FROM readings;
+```
+
+This query returns 23 and −4. When binding the expression, the engine puts an empty array containing a raw newline in each column or parameter position. A raw newline is illegal inside a JSON string. If the entire document parses, every placeholder occupies a complete JSON value. The path must select the exact span of one placeholder. This check excludes static arrays, nested paths into an input, and positions within a quoted key, string or number.
+
+The engine checks the current SQL types on every row. Replacing each placeholder with an integer preserves sibling paths and the number of values, and cannot increase nesting depth. The size check allows 20 bytes per signed integer. A NULL operand makes the concatenation NULL. Other types and unsupported shapes use the ordinary evaluator, so malformed input outside the requested path still raises an error. [Regression tests](../engine/json_template_tests.blood) cover duplicate keys, escaped names, changing parameter types and the nesting limit.
+
 ## Limits
 
 - The input grammar is strict JSON text. JSON5, SQLite JSONB, path wildcards, mutation functions and JSON table-valued functions are outside this subset. A BLOB input is accepted as a document only if it decodes as UTF-8 JSON text. A BLOB used as a constructor value raises an error.
 - Each parsed document is limited to 64 MiB, 1,000,000 values and 1,000 nested containers. A constructed result is limited to 64 MiB. Other SQLite builds can have different nesting limits. `json_valid` returns 0 when a document exceeds a parser limit.
-- The parser uses an explicit stack and a flat list of values. It reads the document once per function call, including calls with multiple paths. Lookups walk sibling nodes and skip nested subtrees. This preserves duplicate keys without sorting or converting objects to maps.
+- The general parser uses an explicit stack and a flat list of values. It reads the document once per function call, including calls with multiple paths. Lookups walk sibling nodes and skip nested subtrees. This preserves duplicate keys without sorting or converting objects to maps.
 - Decoding combines UTF-16 surrogate pairs. A lone surrogate escape decodes to the replacement character U+FFFD because Blood strings require valid UTF-8. The compact form preserves the original escape.
 
 Run `python3 tests/json_sql.py` after building the CLI. Set `BLOOD_SQLITE` and `SQLITE3` to compare specific binaries.
