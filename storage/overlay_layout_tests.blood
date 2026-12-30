@@ -1,0 +1,88 @@
+namespace bloodsql.storage
+
+test "reuse of stored field offsets agrees with fresh validation for every one-byte mutation" {
+    let plan = EditPlan { root: 2, fields: 7, alias: 0, index: 3, column: 3 }
+    let rows: Vec<Vec<u8>> = [
+        [8, 0, 9, 19, 1, 8, 2, 0, 233, 155, 170, 25, 1, 2],
+        [8, 0, 9, 19, 1, 8, 2, 17, 233, 155, 170, 25, 1, 2, 65, 66],
+        [8, 0, 9, 8, 9, 8, 9, 0],
+    ]
+    let slots = [StoredLayout {}; 32]
+    for row in rows {
+        let expected = stored_key(plan, row)
+        assert expected.is_some()
+        let changed = row.clone()
+        for i in 0..row.len() {
+            for n in 0..256 {
+                assert checked_key(plan, row, mut slots) == expected
+                changed[i] = n.to_u8()
+                assert checked_key(plan, changed, mut slots) == stored_key(plan, changed)
+            }
+            changed[i] = row[i]
+        }
+        assert checked_key(plan, row[..row.len() - 1], mut slots).is_none()
+        changed.push(0)
+        assert checked_key(plan, changed, mut slots).is_none()
+    }
+}
+
+test "packed spans end at rowid gaps, selected ranges and the first long varint" {
+    let rows: Vec<Row> = []
+    let remaining: Vec<Row> = []
+    let ranges: Vec<RowRange> = []
+    for i in 0..800 {
+        let offset: u64 = if i < 312 { 80 } else { 2097152 }
+        let rowid = (i + i / 11 + offset).to_i64()
+        let row = Row { rowid, values: [.Text("雪🧭")] }
+        if i % 17 <= 1 || i == 799 {
+            ranges.push(RowRange { first: rowid, last: rowid })
+        } else { remaining.push(row.clone()) }
+        rows.push(move row)
+    }
+    for size in [512u64, 4096, 65536] {
+        let format = Format { page_size: size, reserved: 12 }
+        let bytes = packed_table(format, rows)?
+        let root = Snapshot.open(bytes)?.schema()?.tables[0].rootpage
+        let plan = EditPlan { root, fields: 1, alias: std.u64.MAX, ranges: ranges.clone() }
+        let .Some(loaded) = decode_overlay(bytes, [move plan])? else { fail bloodsql.error("expected overlay") }
+        let selected = loaded.image.tables[0].rows
+        assert selected.len() == ranges.len()
+        assert packed_table(format, selected, .Some(loaded.base[0]))? == bytes
+        assert packed_table(format, [], .Some(loaded.base[0]))? == packed_table(format, remaining)?
+    }
+}
+
+test "posting size hints stay bounded after a large key followed by a gap" {
+    let entries = Entries { compact: true }
+    for n in 0..20000 { append_pair(mut entries, IntegerPair { key: 17, rowid: n.to_i64() }) }
+    append_pair(mut entries, IntegerPair { key: 117, rowid: 1 })
+    assert entries.postings.lists.len() == 101
+    for i in 1..100 { assert entries.postings.lists[i].cap() == 0 }
+    let last = entries.postings.lists[100]
+    assert last == [1i64] && last.cap() <= 4096
+}
+
+test "warm layouts still reject stale index entries and invalid text in retained rows" {
+    let rows: Vec<Row> = []
+    let ids: Vec<i64> = []
+    for i in 10..30 {
+        ids.push(i.to_i64())
+        rows.push(Row { rowid: i.to_i64(), values: [.Null, .Int(7), .Text("text")] })
+    }
+    let writer = Writer.new()?
+    writer.table(TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY,k,v)", rows })?
+    writer.integer_index("i", "t", "CREATE INDEX i ON t(k)", 7, [move ids])?
+    let data = writer.finish(0, 0)?
+    let plan = EditPlan { root: 2, fields: 3, alias: 0, index: 3, column: 1,
+        ranges: [RowRange { first: 10, last: 10 }] }
+    assert decode_overlay(data, [plan.clone()])?.is_some()
+    for i in 1..20 {
+        let cell = 4096 + std.bytes.load_u16_be(data, 4096 + 8 + 2 * i).to_u64()
+        assert data[cell + 2..cell + 7] == [4u8, 0, 1, 21, 7]
+        for at in [3u64, 4, 5, 6, 7, 10] {
+            let invalid = data.clone()
+            invalid[cell + at] = 255
+            assert decode_overlay(invalid, [plan.clone()])?.is_none()
+        }
+    }
+}

@@ -73,8 +73,14 @@ priv fn append_pair(mut out: Entries, pair: IntegerPair) {
         return
     }
     if out.postings.lists.len() <= list {
+        // Use the previous list size once, capped for skewed keys.
+        // Missing keys still allocate no rowid storage.
+        let lists = out.postings.lists
+        let previous = if lists.is_empty() { 0 } else { lists[lists.len() - 1].len() }
+        let hint = std.num.min(4096, previous + 1)
         out.postings.lists.reserve(list + 1 - out.postings.lists.len())
-        while out.postings.lists.len() <= list { out.postings.lists.push([]) }
+        while out.postings.lists.len() < list { out.postings.lists.push([]) }
+        out.postings.lists.push(Vec.with_capacity<i64>(hint))
     }
     extend_last_key(mut out, pair.rowid)
 }

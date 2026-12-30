@@ -40,7 +40,18 @@ priv struct PostingCursor {
     priv selected: Vec<i64> = [],
 }
 
+@derive(Copy)
+priv struct StoredLayout {
+    priv header: u64 = 0,
+    priv length: u16 = 0,
+    priv key: u16 = 0,
+    priv tag: u8 = 0,
+    priv text: u16 = 0,
+    priv end: u16 = 0,
+}
+
 priv struct Gather {
+    priv layouts: [StoredLayout; 32] = [StoredLayout {}; 32],
     priv original: Postings = Postings {},
     priv cursors: Vec<PostingCursor> = [],
     priv plan: Option<EditPlan> = .None,
@@ -55,7 +66,7 @@ pub const MAX_EDIT_ROWS: u64 = 4096
 // Return None for any shape the fast validator cannot prove safe. The complete
 // record reader is then responsible for rejecting malformed rows.
 @inline(always)
-priv fn stored_key(plan: EditPlan, payload: [u8]) -> Option<i64> {
+priv fn inspect_key(plan: EditPlan, payload: [u8], mut layout: StoredLayout) -> Option<i64> {
     if plan.fields >= payload.len() || payload[0].to_u64() != plan.fields + 1 {
         return .None
     }
@@ -71,14 +82,46 @@ priv fn stored_key(plan: EditPlan, payload: [u8]) -> Option<i64> {
         if i == plan.column {
             if !integer_tag(tag) { return .None }
             key = read_integer(tag, payload[pos..next])
+            layout.tag = tag.to_u8()
+            layout.key = pos.to_u16()
         }
         if tag >= 13 && tag % 2 == 1 {
             std.bytes.validate_utf8(payload[pos..next]) catch { std.Malformed { .. } => return .None }
+            if layout.text != 0 { layout.length = 0 }
+            layout.text = pos.to_u16()
+            layout.end = next.to_u16()
         }
         pos = next
     }
     if pos != payload.len() { return .None }
     .Some(key)
+}
+
+priv fn stored_key(plan: EditPlan, payload: [u8]) -> Option<i64> {
+    let unused = StoredLayout {}
+    inspect_key(plan, payload, mut unused)
+}
+
+// Reuse field offsets only for the exact same short header and size in
+// this table. The hash selects a slot, never a match. Multiple text fields
+// clear the saved length so all UTF-8 ranges are revalidated independently.
+@inline
+priv fn checked_key(plan: EditPlan, payload: [u8], mut layouts: [StoredLayout; 32]) -> Option<i64> {
+    if plan.fields >= 8 || payload.len() < 8 { return stored_key(plan, payload) }
+    let header = std.bytes.load_u64_le(payload, 0) & (std.u64.MAX >> (8 * (7 - plan.fields)))
+    let slot = header.wrapping_mul(0x9e3779b97f4a7c15) >> 59
+    let prior = layouts[slot]
+    if prior.header != header || prior.length.to_u64() != payload.len() {
+        let layout = StoredLayout { header, length: payload.len().to_u16() }
+        let .Some(key) = inspect_key(plan, payload, mut layout) else { return .None }
+        layouts[slot] = layout
+        return .Some(key)
+    }
+    if prior.text != 0 {
+        std.bytes.validate_utf8(payload[prior.text.to_u64()..prior.end.to_u64()]) catch { std.Malformed { .. } => return .None }
+    }
+    if prior.tag == 0 { return .Some(0) }
+    .Some(read_integer(prior.tag.to_u64(), payload[prior.key.to_u64()..]))
 }
 
 @derive(Copy)
@@ -90,39 +133,29 @@ priv fn gather_cell(
     if size > usable - 35 { return .Unsupported }
     let probe = cell
     let .Some(payload) = probe.take(size) else { return .Unsupported }
-    let action = gather_payload(mut g, payload, rowid, at, cell.pos() + size)
-    if action is .Saved { let _ = cell.skip(size) }
+    let action = gather_payload(mut g, payload, rowid)
+    if action is .Saved {
+        if g.columns.integers.is_empty() {
+            g.cells.push(SavedRun { rowid, at: at.to_u32(), length: (cell.pos() + size).to_u16() })
+        }
+        let _ = cell.skip(size)
+    }
     action
 }
 
-priv fn gather_payload(
-    mut g: Gather, payload: [u8], rowid: i64, at: u64, width: u64, ptr: u64 = 0,
-) -> Capture {
+priv fn gather_payload(mut g: Gather, payload: [u8], rowid: i64) -> Capture {
     let .Some(plan) = g.plan else { return .Unsupported }
     if !g.columns.integers.is_empty() {
         if !column_record(plan, mut g.columns, rowid, payload) { return .Unsupported }
         return .Saved
     }
-    let .Some(key) = stored_key(plan, payload) else { return .Unsupported }
+    let .Some(key) = checked_key(plan, payload, mut g.layouts) else { return .Unsupported }
     while g.interval < plan.ranges.len() && rowid > plan.ranges[g.interval].last { g.interval += 1 }
     let keep = g.interval == plan.ranges.len() || rowid < plan.ranges[g.interval].first
     if plan.index != 0 && !consume_key(mut g.original, mut g.cursors, key, rowid, keep) {
         return .Unsupported
     }
-    if !keep { return .Decode }
-    if ptr != 0 && !g.cells.is_empty() {
-        let i = g.cells.len() - 1
-        let last = g.cells[i]
-        if last.pointers != 0 && last.pointers.to_u64() + 2 * last.count.to_u64() == ptr &&
-            last.at.to_u64() == at + width && last.rowid + last.count.to_i64() == rowid {
-            g.cells[i].count += 1
-            g.cells[i].at = at.to_u32()
-            g.cells[i].length += width.to_u16()
-            return .Saved
-        }
-    }
-    g.cells.push(SavedRun { rowid, at: at.to_u32(), length: width.to_u16(), pointers: ptr.to_u32() })
-    .Saved
+    if keep { .Saved } else { .Decode }
 }
 
 // The table yields strictly increasing rowids. Each key must consume exactly
