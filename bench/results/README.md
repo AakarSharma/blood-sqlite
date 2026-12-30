@@ -31,24 +31,6 @@ Each cell counts cases where **Blood had a lower median**. Workloads contain dif
 
 Against upstream SQLite 3.55.0, Blood finished first in **720 of 720** individual in-memory pairs. Across all three SQLite builds it finished first in **2,155 of 2,160** such pairs. Each case has ten measurements per engine. On Apple SQLite's 1,000-row in-memory rollback, Blood took 0.030 ms and SQLite 0.032 ms. Blood led in seven of ten pairs. Both median absolute deviations round to 0.002 ms, so treat that result as a near tie.
 
-### Compared with version 0.2
-
-The first column of numbers compares each Blood build with the SQLite build timed alongside it. The next two count where Blood itself got faster. The last two require Blood 0.3.2 to be faster in at least eight of the ten measured pairs. This is a consistency check. It does not establish statistical significance.
-
-| SQLite build | Lower medians vs SQLite, 0.2 → 0.3.2 | Faster than 0.2 in memory | Faster than 0.2 in CLI | ≥8 pairs in memory | ≥8 pairs in CLI |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [Upstream 3.55.0](progress.md) | 56 → 138 | 71/72 | 72/85 | 72/72 | 66/85 |
-| [Apple 3.51.0](progress-apple.md) | 68 → 138 | 70/72 | 76/85 | 71/72 | 66/85 |
-| [Homebrew 3.53.4](progress-homebrew.md) | 70 → 138 | 72/72 | 76/85 | 72/72 | 66/85 |
-
-All [earlier reports](https://github.com/AakarSharma/blood-sqlite/tree/36a05a22bebf65d389f21db69df99c2aec6f3b29/bench/results) remain available. Runs took place separately. System load, build options and database layout can affect the timings. Check the median absolute deviations for close results. The revision comparisons show the SQLite median from both runs alongside the two Blood medians.
-
-### Changes since version 0.3.1
-
-At 100,000 events, the update, delete and rollback batch took **3.217 ms**, down from [5.400 ms in 0.3.1](https://github.com/AakarSharma/blood-sqlite/tree/3b7ecb997e9d8f3831a9857fc19363c029cb16df/bench/results). SQLite took 3.853 ms in the latest run. Blood's peak CLI memory for that case went from 7.61 to 2.75 MiB. A [bounded transaction](../../docs/file-format.md#transactions-that-cannot-commit-a-change) that cannot commit can read only the pages it needs. A batch that might commit still requires full validation.
-
-The [0.3.1 comparison](progress-from-v031.md) and [0.3.0 comparison](progress-from-v030.md) report every workload, including regressions. The index reader and writer now reuse short integer key prefixes. Large SQL imports can use narrower text offsets and skip intermediate input allocations. In these separate upstream runs, 26 of 85 CLI medians and 41 of 72 in-memory medians fell from 0.3.1. System load can affect short CLI batches and file flushes.
-
 ## Commit cost
 
 The primary runs used each program's defaults. On this Mac, Blood requests a hardware flush for the staged file and its parent directory. SQLite uses its DELETE rollback journal, synchronous FULL and `fullfsync=OFF`. The [two additional runs](../README.md#separate-macos-measurements) each change one program's flush policy. We ran all 157 cases again for each policy. The in-memory commands were unchanged. Only the 20 committing cases need to flush changes to disk. Normal timing variation can also affect the other cases. On file connections the hardware-flush experiment includes SQLite's `-cmd "PRAGMA fullfsync=ON;"` startup cost. The ordinary fsync experiment passes `--sync fsync` to Blood. This relaxes Blood's default request to flush the hardware cache.
@@ -86,20 +68,32 @@ At 100,000 events, these ratios divide the SQLite median by the Blood median fro
 
 ## Peak memory
 
-At 100,000 events Blood 0.3.2 used less peak memory than 0.2 in **21 of 22** CLI workloads and less than upstream SQLite in **17 of 22**. Values are median peak resident memory in MiB for a fresh process, including the runtime and input and output buffers. Six repetitions covered all six execution orders. The earlier executable's hash matched the earlier latency report.
+At 100,000 events Blood SQLite used less peak memory than upstream SQLite in **17 of 22** CLI workloads. The values below are median peak resident memory in MiB for a fresh process, including the runtime and input and output buffers. Each of the two execution orders ran three times per workload.
 
-| CLI workload | Blood 0.2 | SQLite 3.55.0 | Blood 0.3.2 |
-| --- | ---: | ---: | ---: |
-| Memory bulk insert | 50.45 | 9.41 | 9.17 |
-| File bulk create | 53.89 | 7.50 | 12.70 |
-| File small commits | 47.55 | 2.91 | 11.06 |
-| File indexed update commit | 47.61 | 3.50 | 11.22 |
-| File update and delete rollback | 47.14 | 3.00 | 2.75 |
-| File secondary index | 15.53 | 5.17 | 4.89 |
-| File numeric filter | 44.11 | 5.17 | 3.56 |
-| File text filter | 44.12 | 5.19 | 4.77 |
-| File inner join | 6.61 | 2.95 | 2.81 |
-| File top 3 per team | 135.92 | 7.36 | 3.56 |
+| CLI workload | SQLite (MiB) | Blood (MiB) |
+| --- | ---: | ---: |
+| Startup and constant query | 2.70 | 2.31 |
+| Memory bulk insert | 9.46 | 9.17 |
+| File bulk create | 7.59 | 12.71 |
+| File bulk append | 4.48 | 11.09 |
+| File small commits | 2.91 | 11.06 |
+| File indexed update commit | 3.50 | 11.22 |
+| File range delete commit | 3.41 | 11.02 |
+| File update and delete rollback | 3.01 | 2.75 |
+| File key hits and misses | 3.62 | 2.88 |
+| File secondary index | 5.17 | 4.89 |
+| File primary key ranges | 2.98 | 2.86 |
+| File aggregate | 5.19 | 3.27 |
+| File numeric filter | 5.17 | 3.56 |
+| File text filter | 5.20 | 4.77 |
+| File group by | 7.25 | 3.61 |
+| File inner join | 2.95 | 2.81 |
+| File sort with limit | 5.50 | 4.97 |
+| File top 3 per team | 7.37 | 3.57 |
+| File filtered aggregate | 7.27 | 3.72 |
+| File date bucketing | 7.27 | 4.73 |
+| File json extraction | 5.22 | 3.42 |
+| File reopen and key hit | 2.86 | 2.58 |
 
 [All 22 measurements](diagnostics/footprint-m4-pro.md) · [Raw resident bytes and execution order](diagnostics/footprint-m4-pro.json)
 

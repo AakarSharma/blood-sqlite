@@ -106,24 +106,6 @@ python3 bench/plot.py benchmark.json > memory.svg
 
 The plotter verifies the report and renders all in-memory workloads at the largest row count. Pass `--rows 20000` to select another measured size. Bar lengths use the base-2 logarithm of the ratio, so halving or doubling the time produces equal lengths on opposite sides of the center line. The two time columns give the original batch medians in milliseconds.
 
-## Comparing revisions
-
-The published [revision comparison](results/progress.md) uses the upstream SQLite reference. With both commits available locally, regenerate it from the repository root.
-
-```sh
-git show 36a05a22bebf65d389f21db69df99c2aec6f3b29:bench/results/upstream-m4-pro.json > build/v02.json
-python3 bench/compare.py build/v02.json bench/results/upstream-m4-pro.json > build/progress.md
-diff -u bench/results/progress.md build/progress.md
-git show c345393cc80eb8aed0829006d4041df0d9bc0d4b:bench/results/upstream-m4-pro.json > build/v030.json
-python3 bench/compare.py build/v030.json bench/results/upstream-m4-pro.json > build/from-v030.md
-diff -u bench/results/progress-from-v030.md build/from-v030.md
-git show 3b7ecb997e9d8f3831a9857fc19363c029cb16df:bench/results/upstream-m4-pro.json > build/v031.json
-python3 bench/compare.py build/v031.json bench/results/upstream-m4-pro.json > build/from-v031.md
-diff -u bench/results/progress-from-v031.md build/from-v031.md
-```
-
-The script verifies both reports and requires clean Git revisions, matching Blood compiler metadata, SQLite binaries, environment, fixtures, SQL and checked results. Old and new runs were performed separately. The table includes both SQLite medians and the number of measured pairs favoring Blood in the new run. To compare the installed SQLite builds, substitute `apple` or `homebrew` for `upstream` in the first two commands. Their tables are [Apple](results/progress-apple.md) and [Homebrew](results/progress-homebrew.md).
-
 ## Separate macOS measurements
 
 Run these commands from a clean checkout after `make` and `make sqlite-reference`. Use fresh JSON paths for each run.
@@ -160,7 +142,5 @@ For a shorter run of just the file modifications and rollback controls, omit `--
 The [file replacement control](results/diagnostics/replacement-m4-pro.md) times the filesystem steps without either database engine. It writes a 4 KiB or 4 MiB temporary sibling file, syncs it, replaces the target and syncs the directory. Each pair uses the same random bytes with `fsync` and `F_FULLFSYNC` in alternating order. It checks the full contents after each replacement and stops on any failed flush. The [raw samples](results/diagnostics/replacement-m4-pro.json) include all four warm-up pairs and 24 timed pairs per size. These operations occur in the system temporary directory. Use a local volume that supports both requests.
 
 The [memory experiment](results/diagnostics/footprint-m4-pro.md) measures peak resident bytes for each CLI process via macOS `/usr/bin/time -l`. It repeats all 22 CLI workloads at a single size, including startup. Only the original process is metered. Preflight and file verification run separately. These samples and both flush experiments stay out of the main timing counts.
-
-The published memory run included a third executable, the exact earlier Blood binary. The six repetitions use all six orders once per workload. To include that build, add `--previous PATH_TO_EARLIER_BINARY --previous-report build/v02.json` to the memory command above. The binary hash must match the verified earlier report. A local build on a different machine may produce a different hash. Without these options the script alternates just SQLite and the local Blood build.
 
 `bench/verify.py` handles the primary latency reports. The supplemental SQL experiments reuse the same preflight and validation code. Run `python3 -m unittest discover -s bench` to verify the committed samples, recompute the tables and compare the workload and executable digests.
