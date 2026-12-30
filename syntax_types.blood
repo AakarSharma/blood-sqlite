@@ -34,7 +34,7 @@ pub enum Expr {
     Param(u64),
     Unary(str, u64),
     Binary(str, u64, u64),
-    Call(str, Vec<u64>, bool),
+    Call(SqlCall),
     In(u64, Vec<u64>),
     Between(u64, u64, u64),
     Case(u64, Vec<u64>, u64),
@@ -135,6 +135,7 @@ pub struct Delete {
 }
 
 pub struct Select {
+    pub windows: Vec<NamedWindow> = [],
     pub subqueries: Vec<Subquery> = [],
     pub ctes: Vec<Cte> = [],
     pub derived: Vec<Derived> = [],
@@ -165,7 +166,7 @@ pub struct Source {
     pub on: u64,
 }
 
-@derive(Copy) pub struct OrderTerm {
+@derive(Copy, Eq) pub struct OrderTerm {
     pub expr: u64,
     pub desc: bool,
 }

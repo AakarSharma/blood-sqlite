@@ -122,8 +122,9 @@ priv fn select_core(mut p: Parser) -> Select fails { SqlError } {
         groups = expr_list(mut p)?
     }
     let having = optional_expr(mut p, "having")?
+    let windows = parse_named_windows(mut p)?
     Select {
-        distinct, items, sources, derived, filter, groups, having,
+        distinct, items, sources, derived, filter, groups, having, windows,
         orders: [], limit: NONE, offset: NONE,
     }
 }

@@ -27,6 +27,7 @@ integration: $(BINARY)
 	$(PYTHON) tests/cli.py
 	$(PYTHON) tests/storage_interop.py
 	$(PYTHON) tests/wal_snapshot.py
+	$(PYTHON) tests/window_sql.py
 	$(PYTHON) tests/transactions.py
 	$(PYTHON) tests/foreign_keys.py
 	$(PYTHON) tests/differential.py

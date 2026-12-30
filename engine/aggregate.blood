@@ -83,14 +83,17 @@ priv fn sum_step(mut a: Accumulator, value: Value) {
 }
 
 priv fn step_aggregate(p: Program, frame: Frame, mut a: Accumulator, id: u64) -> bool fails { SqlError } {
-    let .Call(name, args, distinct) = p.exprs[id] else { fail error("expected aggregate") }
+    let .Call(call) = p.exprs[id] else { fail error("expected aggregate") }
+    if !passes(p, frame, call.filter)? { return false }
+    let name = call.name
+    let args = call.args
     if args.is_empty() || p.exprs[args[0]] is .Star(_) {
         a.count += 1
         return false
     }
     let v = evaluate(p, frame, args[0])?
     if v is .Null { return false }
-    if distinct && !a.seen.insert(normalize_number(v.clone())) { return false }
+    if call.distinct && !a.seen.insert(normalize_number(v.clone())) { return false }
     a.count += 1
     match name {
         "count" => {},
@@ -136,7 +139,8 @@ priv fn fold_row(p: Program, frame: Frame, groups: [u64], mut all: Groups) fails
 }
 
 priv fn finish_aggregate(a: Accumulator, expr: Expr) -> Value fails { SqlError } {
-    let .Call(name, _, _) = expr else { return .Null }
+    let .Call(call) = expr else { return .Null }
+    let name = call.name
     if name == "count" { return .Int(a.count) }
     if name == "sum" && a.overflow { fail error("integer overflow") }
     if a.count == 0 { return if name == "total" { .Real(0.0) } else { .Null } }

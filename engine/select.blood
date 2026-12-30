@@ -14,6 +14,7 @@ namespace bloodsql
 }
 
 priv struct Plan {
+    priv windows: Vec<WindowSpec> = [],
     priv columns: Vec<str> = [],
     priv projections: Vec<Projection> = [],
     priv orders: Vec<SortTerm> = [],
@@ -35,6 +36,7 @@ priv struct Pipeline {
     priv rows: Vec<ResultRow> = [],
     priv seen: Set<Vec<Value>> = Set.new(),
     priv groups: Groups = Groups {},
+    priv pending: Vec<WindowRow> = [],
     priv skipped: u64 = 0,
     priv done: bool = false,
 }
@@ -103,7 +105,7 @@ priv fn limit_integer(p: Program, id: u64) -> i64 fails { SqlError } {
 }
 
 priv fn ordered_scan(p: Program, plan: Plan) -> bool {
-    if plan.grouped || plan.scans.len() != 1 || plan.orders.len() != 1 { return false }
+    if !p.windows.is_empty() || plan.grouped || plan.scans.len() != 1 || plan.orders.len() != 1 { return false }
     let sort = plan.orders[0]
     let scan = plan.scans[0]
     let t = p.tables[p.sources[0]]
@@ -124,11 +126,14 @@ priv fn ordered_scan(p: Program, plan: Plan) -> bool {
 priv fn make_plan(p: Program, q: Select, describe: bool = false) -> Plan fails { SqlError } {
     let plan = Plan { grouped: !p.aggregates.is_empty() || !q.groups.is_empty() }
     for item in q.items { expand_item(p, q, item, mut plan)? }
+    for id in p.windows { plan.windows.push(window_definition(p, q, id)?) }
+    if q.filter != NONE && p.slots[q.filter].windowed { fail error("misuse of window function in WHERE") }
+    if q.having != NONE && p.slots[q.having].windowed { fail error("misuse of window function in HAVING") }
     if q.filter != NONE && p.slots[q.filter].grouped { fail error("misuse of aggregate in WHERE") }
     if q.having != NONE && !plan.grouped { fail error("HAVING requires an aggregate query") }
     for i in 0..q.sources.len() {
         let s = q.sources[i]
-        if s.on != NONE && (p.slots[s.on].grouped || p.slots[s.on].inputs > i + 1) {
+        if s.on != NONE && (p.slots[s.on].grouped || p.slots[s.on].windowed || p.slots[s.on].inputs > i + 1) {
             fail error("invalid JOIN condition")
         }
         plan.scans.push(plan_scan(p, i, q.filter, s.on, s.left))
@@ -137,6 +142,7 @@ priv fn make_plan(p: Program, q: Select, describe: bool = false) -> Plan fails {
         let pos = ordinal(p.exprs[id], plan.projections.len())?
         let expr = if pos == NONE { id } else { plan.projections[pos].expr }
         if expr == NONE { fail error("group by an explicit column instead of a wildcard position") }
+        if p.slots[expr].windowed { fail error("window function is not allowed in GROUP BY") }
         if p.slots[expr].grouped { fail error("aggregate is not allowed in GROUP BY") }
         plan.groups.push(expr)
     }
@@ -239,7 +245,7 @@ priv fn walk(p: Program, q: Select, plan: Plan, n: u64, mut positions: Vec<u64>,
         if plan.grouped {
             fold_row(p, frame, plan.groups, mut state.groups)?
         } else {
-            emit_row(p, q, plan, frame, mut state)?
+            ready_row(p, q, plan, frame, mut state)?
         }
         return
     }
@@ -275,7 +281,7 @@ priv fn emit_groups(p: Program, q: Select, plan: Plan, mut state: Pipeline) fail
             totals.push(finish_aggregate(group.values[i], p.exprs[p.aggregates[i]])?)
         }
         let frame = Frame { positions: group.first, totals }
-        if passes(p, frame, q.having)? { emit_row(p, q, plan, frame, mut state)? }
+        if passes(p, frame, q.having)? { ready_row(p, q, plan, frame, mut state)? }
         if state.done { break }
     }
 }
@@ -285,6 +291,7 @@ priv fn explain_plan(p: Program, plan: Plan) -> Rows {
     if plan.scans.is_empty() { lines.push("SCAN CONSTANT ROW") }
     for scan in plan.scans { lines.push(scan_description(p.tables[p.sources[scan.source]], scan)) }
     if !plan.groups.is_empty() { lines.push("HASH GROUP BY") }
+    if !p.windows.is_empty() { lines.push("WINDOW") }
     if !plan.orders.is_empty() { lines.push(if plan.stop <= 128 { "TOP K" } else { "SORT" }) }
     let rows = Rows { columns: ["id", "parent", "notused", "detail"] }
     for line in move lines {
@@ -306,6 +313,7 @@ priv fn simple_select(tables: [Relation], exprs: [Expr], params: [Value], counte
         let positions = Vec.filled(p.sources.len(), NONE)
         walk(p, q, plan, 0, mut positions, mut state)?
         if plan.grouped { emit_groups(p, q, plan, mut state)? }
+        if !p.windows.is_empty() { emit_windows(p, q, plan, mut state)? }
     }
     if !plan.orders.is_empty() {
         if plan.stop > 128 { state.rows.sort_by { a, b => result_order(a, b, plan.orders) } }

@@ -87,7 +87,7 @@ priv fn expression_query(mut p: Parser, mode: SubqueryMode, lhs: u64) -> u64 fai
     let body = nested_query(mut p)?
     expect(mut p, ")")?
     let args: Vec<u64> = if lhs == NONE { [] } else { [lhs] }
-    let target = add_expr(mut p, .Call("\0subquery", args, false))?
+    let target = add_expr(mut p, .Call(SqlCall { name: "\0subquery", args }))?
     p.subqueries.push(Subquery { mode, lhs, target, body })
     target
 }

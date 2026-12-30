@@ -19,7 +19,7 @@ priv fn add_expr(mut p: Parser, move expr: Expr) -> u64 fails { SqlError } {
         .Literal(_) | .Materialized(_, _) | .Column(_, _) | .Param(_) | .Star(_) => 0,
         .Unary(_, a) | .Cast(a, _) | .InQuery(a, _, _) => p.heights[a],
         .Binary(_, a, b) => std.num.max(p.heights[a], p.heights[b]),
-        .Call(_, args, _) => tallest(p.heights, args),
+        .Call(call) => call_height(p.heights, call),
         .In(a, args) => std.num.max(p.heights[a], tallest(p.heights, args)),
         .Between(a, b, c) => std.num.max(p.heights[a], std.num.max(p.heights[b], p.heights[c])),
         .Case(a, pairs, b) => {
@@ -111,7 +111,23 @@ priv fn parse_call(mut p: Parser, name: str) -> u64 fails { SqlError } {
         }
         expect(mut p, ")")?
     }
-    add_expr(mut p, .Call(key, args, distinct))?
+    let call = SqlCall { name: move key, args, distinct }
+    if eat(mut p, "filter")? {
+        expect(mut p, "(")?
+        expect(mut p, "where")?
+        call.filter = parse_expr(mut p, 1)?
+        expect(mut p, ")")?
+    }
+    if eat(mut p, "over")? {
+        if distinct { fail error("DISTINCT is not supported for window functions") }
+        let spec = if p.token.key == "(" {
+            parse_window(mut p)?
+        } else {
+            WindowSpec { reference: identifier(mut p)? }
+        }
+        call.over = .Some(Box.new(move spec))
+    }
+    add_expr(mut p, .Call(move call))?
 }
 
 // At the signed boundary, decimal magnitude 2^63 becomes MIN only under a literal
@@ -236,7 +252,7 @@ priv fn parse_infix(mut p: Parser, lhs: u64, power: u8) -> u64 fails { SqlError 
                 p.subqueries[at].mode = .In
                 p.subqueries[at].lhs = lhs
                 let id = items[0]
-                p.exprs[id] = .Call("\0subquery", [lhs], false)
+                p.exprs[id] = .Call(SqlCall { name: "\0subquery", args: [lhs] })
                 p.heights[id] = next_height(p.heights[lhs])?
                 return id
             }

@@ -93,7 +93,7 @@ test "SQL queries preserve labels, joins and limits" {
         assert q.distinct && q.items.len() == 3
         assert s.exprs[q.items[0].expr] is .Star("a")
         assert q.items[1].label == "count(distinct b.id)" && q.items[1].alias == "c"
-        assert s.exprs[q.items[1].expr] is .Call("count", _, true)
+        assert s.exprs[q.items[1].expr] is .Call(SqlCall { name: "count", distinct: true, .. })
         assert s.exprs[q.items[2].expr] is .Case(_, _, _)
         assert q.items[2].alias == "label"
         assert q.sources.len() == 3 && q.sources[1].left && q.sources[1].on != NONE

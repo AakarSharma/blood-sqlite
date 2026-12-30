@@ -35,7 +35,8 @@ priv fn compile_checks(t: Relation, checks: [CheckDef]) -> Vec<RowCheck> fails {
     for check in checks {
         for expr in check.exprs {
             if expr is .Star(_) | .Param(_) { fail error("invalid CHECK expression") }
-            if expr is .Call(name, _, _) {
+            if expr is .Call(call) {
+                let name = call.name
                 if name == "changes" || name == "total_changes" || name == "last_insert_rowid" {
                     fail error("connection-dependent functions are unsupported in CHECK")
                 }

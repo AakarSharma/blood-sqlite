@@ -128,6 +128,7 @@ select-core =
   [WHERE expression]
   [GROUP BY expression [, ...]]
   [HAVING expression]
+  [WINDOW name AS (window-spec) [, ...]]
   | VALUES (expression, ...) [, ...]
 ```
 
@@ -140,6 +141,10 @@ select-core =
 - The engine materializes uncorrelated subqueries before evaluating the outer query. An inner expression can therefore raise an error even when an outer conditional would have skipped it.
 - CTEs, derived tables, scalar subqueries and `IN (query)` retain the affinity of projected columns and casts. This affects comparisons while preserving each value's storage class. For example, `'01' IN (SELECT CAST(1 AS INT))` returns 1. In an ordinary expression list the right-hand terms have no affinity, so `'01' IN (CAST(1 AS INT))` returns 0. Use explicit casts for mixed-type compound queries when the output type matters.
 - `VALUES` creates a table with columns named `column1`, `column2` and so on. To sort or limit it, wrap it in a SELECT, for example `SELECT * FROM (VALUES (2), (1)) ORDER BY 1`.
+
+## Analytics
+
+Use [window functions](windows.md) in a SELECT list or its ORDER BY. A filter on an ordinary aggregate or a window aggregate has the form `sum(amount) FILTER (WHERE amount > 0)`. The filter is checked before the argument and before eliminating duplicates.
 
 ## Recursive CTEs
 
@@ -183,4 +188,4 @@ Bind slots are one-based in SQL and zero-based in the Blood parameter array. `?N
 
 The parser limits expressions to 96 levels, nested queries to 24 levels, compound queries to 500 terms and parameters to 32,766 slots. The binder limits a join to 64 sources.
 
-The subset excludes column removal, table and column renaming, temporary views, triggers, cascading or deferred foreign keys, generated columns, descending or expression indexes, custom collations, `WITHOUT ROWID`, window functions, correlated subqueries and `ATTACH`. Time-dependent defaults are unsupported.
+The subset excludes column removal, table and column renaming, temporary views, triggers, cascading or deferred foreign keys, generated columns, descending or expression indexes, custom collations, `WITHOUT ROWID`, correlated subqueries and `ATTACH`. Time-dependent defaults are unsupported.

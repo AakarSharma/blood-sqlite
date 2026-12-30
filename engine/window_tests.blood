@@ -1,0 +1,87 @@
+namespace bloodsql
+
+priv fn sales_window() -> Database fails { SqlError } {
+    let db = Database.new()
+    let _ = batch(mut db, "CREATE TABLE sales(id INTEGER PRIMARY KEY, team TEXT, score INT);
+        INSERT INTO sales VALUES(1,'b',3),(2,'a',2),(3,'a',1),(4,'a',2),(5,'b',NULL)")?
+    db
+}
+
+test "FILTER skips arguments and counts the surviving distinct values" {
+    let db = sales_window()?
+    let rows = batch(mut db, "SELECT team, count(*) FILTER(WHERE score>=2),
+        sum(DISTINCT score) FILTER (WHERE score>=2),
+        count(abs(-9223372036854775808)) FILTER (WHERE NULL)
+        FROM sales GROUP BY team HAVING count(*) FILTER(WHERE score=2)>0")?
+    assert rows.data == [[.Text("a"),.Int(2),.Int(2),.Int(0)]]
+}
+
+test "named windows preserve tie groups, rank gaps, NULL ordering and per-partition offsets" {
+    let db = sales_window()?
+    let rows = batch(mut db, "SELECT id, rank() OVER w, dense_rank() OVER w, percent_rank() OVER w,
+        cume_dist() OVER w, ntile(2) OVER w, lag(id,1,-1) OVER w, lead(id) OVER w
+        FROM sales WINDOW w AS (PARTITION BY team ORDER BY score) ORDER BY id")?
+    assert rows.data == [
+        [.Int(1),.Int(2),.Int(2),.Real(1.0),.Real(1.0),.Int(2),.Int(5),.Null],
+        [.Int(2),.Int(2),.Int(2),.Real(0.5),.Real(1.0),.Int(1),.Int(3),.Int(4)],
+        [.Int(3),.Int(1),.Int(1),.Real(0.0),.Real(1.0 / 3.0),.Int(1),.Int(-1),.Int(2)],
+        [.Int(4),.Int(2),.Int(2),.Real(0.5),.Real(1.0),.Int(2),.Int(2),.Null],
+        [.Int(5),.Int(1),.Int(1),.Real(0.0),.Real(0.5),.Int(1),.Int(-1),.Int(1)],
+    ]
+}
+
+test "RANGE includes peers and ROWS uses physical offsets across empty and clipped frames" {
+    let db = sales_window()?
+    let rows = batch(mut db, "SELECT id, sum(score) OVER (ORDER BY score),
+        sum(score) FILTER(WHERE id<>2) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING),
+        count(*) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND 1 PRECEDING),
+        first_value(id) OVER n, last_value(id) OVER n, nth_value(id,2) OVER n
+        FROM sales WINDOW n AS (ORDER BY id ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING) ORDER BY id")?
+    assert rows.data == [
+        [.Int(1),.Int(8),.Int(3),.Int(0),.Int(1),.Int(2),.Int(2)],
+        [.Int(2),.Int(5),.Int(3),.Int(1),.Int(2),.Int(3),.Int(3)],
+        [.Int(3),.Int(1),.Int(4),.Int(2),.Int(3),.Int(4),.Int(4)],
+        [.Int(4),.Int(5),.Int(6),.Int(2),.Int(4),.Int(5),.Int(5)],
+        [.Int(5),.Null,.Int(6),.Int(2),.Int(5),.Int(5),.Null],
+    ]
+}
+
+test "windows run after grouping and HAVING, before output sorting, DISTINCT and LIMIT" {
+    let db = sales_window()?
+    let sums = batch(mut db, "SELECT team, sum(score), sum(sum(score)) OVER(),
+        row_number() OVER(ORDER BY sum(score) DESC) AS n FROM sales
+        GROUP BY team HAVING count(*)>=2 ORDER BY n DESC LIMIT 1")?
+    assert sums.data == [[.Text("b"),.Int(3),.Int(8),.Int(2)]]
+    let rows = batch(mut db, "SELECT DISTINCT count(*) OVER(PARTITION BY team) FROM sales ORDER BY 1")?
+    assert rows.data == [[.Int(2)],[.Int(3)]]
+    let empty = batch(mut db, "SELECT row_number() OVER(), count(*) OVER() FROM sales WHERE 0")?
+    assert empty.data.is_empty()
+}
+
+test "windows work in stored views and return consistent results after reopening" {
+    let db = sales_window()?
+    let _ = batch(mut db, "CREATE VIEW ranked AS SELECT team, id, row_number() OVER(
+        PARTITION BY team ORDER BY score DESC,id) AS r FROM sales")?
+    let reopened = Database.from_image(db.to_image()?)?
+    assert batch(mut reopened, "SELECT team,id FROM ranked WHERE r=1 ORDER BY team")?.data ==
+        [[.Text("a"),.Int(2)],[.Text("b"),.Int(1)]]
+}
+
+test "invalid aggregate filters and windows fail before executing a write" {
+    let db = sales_window()?
+    for sql in [
+        "SELECT abs(1) FILTER(WHERE 1)", "SELECT count(*) FILTER(WHERE max(id)>2) FROM sales",
+        "SELECT rank() FILTER(WHERE 1) OVER()", "SELECT count(DISTINCT score) OVER() FROM sales",
+        "SELECT sum(row_number() OVER()) FROM sales", "SELECT abs(id) OVER() FROM sales",
+        "SELECT count(*) FROM sales WHERE row_number() OVER()=1",
+        "SELECT 1 FROM sales GROUP BY rank() OVER()", "SELECT sum(id) FROM sales HAVING rank() OVER()=1",
+        "SELECT rank() OVER missing", "SELECT rank() OVER (ORDER BY row_number() OVER())",
+        "SELECT count(*) OVER (ROWS BETWEEN 2 FOLLOWING AND CURRENT ROW)",
+        "SELECT ntile(0) OVER()", "SELECT nth_value(2,0) OVER()", "SELECT 1 LIMIT row_number() OVER()",
+        "UPDATE sales SET score=row_number() OVER()", "INSERT INTO sales VALUES(6,'z',rank() OVER())",
+        "DELETE FROM sales RETURNING rank() OVER()",
+    ] {
+        assert (try batch(mut db, sql)).is_err()
+    }
+    assert batch(mut db, "SELECT count(*), sum(score) FROM sales")?.data == [[.Int(5),.Int(8)]]
+}

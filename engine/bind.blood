@@ -5,6 +5,8 @@ namespace bloodsql
     priv column: u64 = NONE,
     priv alias: u64 = NONE,
     priv aggregate: u64 = NONE,
+    priv window: u64 = NONE,
+    priv windowed: bool = false,
     priv affinity: Affinity = .None,
     priv inputs: u64 = 0,
     priv grouped: bool = false,
@@ -27,6 +29,7 @@ priv struct Program {
     priv sources: Vec<u64> = [],
     priv slots: Vec<Slot> = [],
     priv aggregates: Vec<u64> = [],
+    priv windows: Vec<u64> = [],
 }
 
 priv fn source_name(source: Source) -> view str {
@@ -87,7 +90,7 @@ priv fn bind_column(p: Program, sources: [Source], items: [Item], qualifier: str
         for item in items {
             if item.expr < p.slots.len() && !item.alias.is_empty() && same_name(name, item.alias) {
                 let slot = p.slots[item.expr]
-                return Slot { alias: item.expr, affinity: slot.affinity, inputs: slot.inputs, grouped: slot.grouped }
+                return Slot { alias: item.expr, affinity: slot.affinity, inputs: slot.inputs, grouped: slot.grouped, windowed: slot.windowed }
             }
         }
     }
@@ -109,6 +112,7 @@ priv fn include_slot(mut slot: Slot, p: Program, id: u64) {
     if id == NONE { return }
     slot.inputs = std.num.max(slot.inputs, p.slots[id].inputs)
     slot.grouped = slot.grouped || p.slots[id].grouped
+    slot.windowed = slot.windowed || p.slots[id].windowed
 }
 
 priv fn aggregate_call(name: str, n: u64) -> bool {
@@ -168,23 +172,7 @@ priv fn resolve(p: Program, sources: [Source], items: [Item], expr: Expr, allow_
                 if !(p.exprs[id] is .Literal(_)) { include_slot(mut slot, p, id) }
             }
         },
-        .Call(name, args, distinct) => {
-            let agg = aggregate_call(name, args.len())
-            validate_call(name, args.len(), agg)?
-            for id in args {
-                if p.exprs[id] is .Star(q) && (name != "count" || !q.is_empty()) {
-                    fail error("invalid use of a wildcard")
-                }
-                include_slot(mut slot, p, id)
-            }
-            if agg {
-                if !allow_groups || slot.grouped { fail error("misuse of aggregate function $name()") }
-                slot.grouped = true
-                slot.aggregate = p.aggregates.len()
-            } else if distinct {
-                fail error("DISTINCT requires an aggregate function")
-            }
-        },
+        .Call(call) => return resolve_call(p, call, allow_groups)?,
     }
     slot
 }
@@ -202,7 +190,43 @@ priv fn bind_program(tables: [Relation], exprs: [Expr], params: [Value], counter
     for i in 0..exprs.len() {
         let slot = resolve(p, sources, items, exprs[i], allow_groups)?
         if slot.aggregate != NONE { p.aggregates.push(i) }
+        if slot.window != NONE { p.windows.push(i) }
         p.slots.push(slot)
     }
     p
+}
+
+priv fn resolve_call(p: Program, call: SqlCall, allow_groups: bool) -> Slot fails { SqlError } {
+    let slot = Slot {}
+    let name = call.name
+    let agg = aggregate_call(name, call.args.len())
+    for id in call.args {
+        if p.exprs[id] is .Star(q) && (name != "count" || !q.is_empty()) {
+            fail error("invalid use of a wildcard")
+        }
+        include_slot(mut slot, p, id)
+    }
+    if call.filter != NONE {
+        if !agg { fail error("FILTER requires an aggregate function") }
+        include_slot(mut slot, p, call.filter)
+    }
+    if call.over is .Some(boxed) {
+        validate_window(call, agg)?
+        let spec = boxed.get()
+        for id in spec.partitions { include_slot(mut slot, p, id) }
+        for term in spec.orders { include_slot(mut slot, p, term.expr) }
+        if !allow_groups || slot.windowed { fail error("misuse of window function $name()") }
+        slot.windowed = true
+        slot.window = p.windows.len()
+    } else {
+        validate_call(name, call.args.len(), agg)?
+        if agg {
+            if !allow_groups || slot.grouped || slot.windowed { fail error("misuse of aggregate function $name()") }
+            slot.grouped = true
+            slot.aggregate = p.aggregates.len()
+        } else if call.distinct {
+            fail error("DISTINCT requires an aggregate function")
+        }
+    }
+    slot
 }

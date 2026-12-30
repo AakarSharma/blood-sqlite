@@ -92,6 +92,7 @@ priv fn evaluate(p: Program, frame: Frame, id: u64) -> Value fails { SqlError } 
     if id == NONE { return .Null }
     let slot = p.slots[id]
     if slot.aggregate != NONE { return frame.totals[slot.aggregate].clone() }
+    if slot.window != NONE { return frame.totals[p.aggregates.len() + slot.window].clone() }
     match p.exprs[id] {
         .Literal(v) | .Materialized(v, _) => v.clone(),
         .InQuery(a, values, kind) => in_query(p, frame, a, values, kind)?,
@@ -104,7 +105,7 @@ priv fn evaluate(p: Program, frame: Frame, id: u64) -> Value fails { SqlError } 
         .Cast(a, _) => cast_value(evaluate(p, frame, a)?, slot.affinity),
         .In(a, ids) => in_list(p, frame, a, ids)?,
         .Case(base, pairs, other) => case_value(p, frame, base, pairs, other)?,
-        .Call(name, args, _) => call_value(p, frame, name, args)?,
+        .Call(call) => call_value(p, frame, call.name, call.args)?,
         .Binary(op, a, b) => {
             let x = evaluate(p, frame, a)?
             if op == "and" && !(x is .Null) && !truth(x) { return .Int(0) }
@@ -148,6 +149,6 @@ priv fn passes(p: Program, frame: Frame, filter: u64) -> bool fails { SqlError }
 
 priv fn constant(p: Program, id: u64) -> Value fails { SqlError } {
     if id == NONE { return .Null }
-    if p.slots[id].inputs > 0 || p.slots[id].grouped { fail error("expected a constant expression") }
+    if p.slots[id].inputs > 0 || p.slots[id].grouped || p.slots[id].windowed { fail error("expected a constant expression") }
     evaluate(p, Frame { positions: [], totals: [] }, id)?
 }

@@ -1,0 +1,107 @@
+namespace bloodsql
+
+pub struct SqlCall {
+    pub name: str,
+    pub args: Vec<u64>,
+    pub distinct: bool = false,
+    pub filter: u64 = NONE,
+    pub over: Option<Box<WindowSpec>> = .None,
+}
+
+pub struct NamedWindow {
+    pub name: str,
+    pub spec: WindowSpec,
+}
+
+pub struct WindowSpec {
+    pub reference: str = "",
+    pub partitions: Vec<u64> = [],
+    pub orders: Vec<OrderTerm> = [],
+    pub frame: WindowFrame = .Peers,
+}
+
+@derive(Copy, Eq)
+pub enum WindowFrame {
+    Peers,
+    Prefix,
+    Full,
+    Rows(i64, i64),
+}
+
+priv fn call_height(heights: Vec<u8>, call: SqlCall) -> u8 {
+    let height = tallest(heights, call.args)
+    if call.filter != NONE { height = std.num.max(height, heights[call.filter]) }
+    if call.over is .Some(boxed) {
+        let spec = boxed.get()
+        height = std.num.max(height, tallest(heights, spec.partitions))
+        for term in spec.orders { height = std.num.max(height, heights[term.expr]) }
+    }
+    height
+}
+
+priv fn frame_boundary(mut p: Parser, start: bool) -> i64 fails { SqlError } {
+    if eat(mut p, "unbounded")? {
+        expect(mut p, if start { "preceding" } else { "following" })?
+        return if start { std.i64.MIN } else { std.i64.MAX }
+    }
+    if eat(mut p, "current")? {
+        expect(mut p, "row")?
+        return 0
+    }
+    if p.token.kind != .Number { fail unexpected(p, "a non-negative integer frame offset") }
+    let n = std.num.parse_i64(p.sql[p.token.start..p.token.end]) catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail error("invalid window frame offset"),
+    }
+    if n == std.i64.MAX { fail error("window frame offset is too large") }
+    advance(mut p)?
+    if eat(mut p, "preceding")? { return -n }
+    expect(mut p, "following")?
+    n
+}
+
+priv fn window_frame(mut p: Parser, range: bool) -> WindowFrame fails { SqlError } {
+    let between = eat(mut p, "between")?
+    let first = frame_boundary(mut p, true)?
+    let last: i64 = 0
+    if between {
+        expect(mut p, "and")?
+        last = frame_boundary(mut p, false)?
+    }
+    if (first >= 0 && last < 0) || (first > 0 && last <= 0) { fail error("invalid window frame") }
+    if first == std.i64.MIN {
+        if last == std.i64.MAX { return .Full }
+        if last == 0 { return if range { .Peers } else { .Prefix } }
+    }
+    if range { fail error("RANGE requires unbounded preceding and current row or unbounded following") }
+    .Rows(first, last)
+}
+
+priv fn parse_window(mut p: Parser) -> WindowSpec fails { SqlError } {
+    expect(mut p, "(")?
+    let spec = WindowSpec {}
+    if eat(mut p, "partition")? {
+        expect(mut p, "by")?
+        spec.partitions = expr_list(mut p)?
+    }
+    spec.orders = parse_order(mut p)?
+    if p.token.key == "rows" || p.token.key == "range" {
+        let range = p.token.key == "range"
+        advance(mut p)?
+        spec.frame = window_frame(mut p, range)?
+    }
+    expect(mut p, ")")?
+    spec
+}
+
+priv fn parse_named_windows(mut p: Parser) -> Vec<NamedWindow> fails { SqlError } {
+    let definitions: Vec<NamedWindow> = []
+    if !eat(mut p, "window")? { return definitions }
+    loop {
+        let name = identifier(mut p)?
+        if definitions.any({ def => same_name(def.name, name) }) { fail error("duplicate window $name") }
+        expect(mut p, "as")?
+        definitions.push(NamedWindow { name, spec: parse_window(mut p)? })
+        if !eat(mut p, ",")? { break }
+    }
+    definitions
+}

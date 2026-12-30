@@ -29,7 +29,7 @@ priv fn searchable_comparison(indexed: Affinity, other: Affinity) -> bool {
 priv fn add_bound(p: Program, source: u64, target: u64, rhs: u64, kind: BoundKind, mut out: Vec<Bound>) {
     let a = p.slots[target]
     let b = p.slots[rhs]
-    if a.source != source || b.inputs > source || b.grouped { return }
+    if a.source != source || b.inputs > source || b.grouped || b.windowed { return }
     if !searchable_comparison(a.affinity, b.affinity) { return }
     out.push(Bound { column: a.column, kind, rhs: .Expr(rhs) })
 }

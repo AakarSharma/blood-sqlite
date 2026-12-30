@@ -1,0 +1,232 @@
+namespace bloodsql
+
+priv struct WindowRow {
+    priv positions: Vec<u64>,
+    priv totals: Vec<Value>,
+}
+
+priv struct WindowKey {
+    priv row: u64,
+    priv partition: Vec<Value>,
+    priv order: Vec<Value>,
+}
+
+priv fn validate_window(call: SqlCall, agg: bool) fails { SqlError } {
+    let n = call.args.len()
+    if agg { return validate_call(call.name, n, true)? }
+    let valid = match call.name {
+        "row_number" | "rank" | "dense_rank" | "percent_rank" | "cume_dist" => n == 0,
+        "first_value" | "last_value" | "ntile" => n == 1,
+        "nth_value" => n == 2,
+        "lead" | "lag" => n > 0 && n <= 3,
+        _ => fail error("function ${call.name} cannot be used with OVER"),
+    }
+    if !valid { fail error("wrong number of arguments for window function ${call.name}") }
+}
+
+priv fn ready_row(p: Program, q: Select, plan: Plan, frame: Frame, mut state: Pipeline) fails { SqlError } {
+    if p.windows.is_empty() { return emit_row(p, q, plan, frame, mut state)? }
+    let totals = Vec.with_capacity<Value>(frame.totals.len() + p.windows.len())
+    for value in frame.totals { totals.push(value.clone()) }
+    for _ in p.windows { totals.push(.Null) }
+    state.pending.push(WindowRow { positions: frame.positions.to_vec(), totals: move totals })
+}
+
+priv fn WindowRow.frame(row: WindowRow) -> Frame {
+    Frame { positions: row.positions, totals: row.totals }
+}
+
+priv fn compare_order(a: [Value], b: [Value], terms: [OrderTerm]) -> Ordering {
+    for i in 0..terms.len() {
+        let cmp = compare(a[i], b[i])
+        if cmp != .Equal { return if terms[i].desc { cmp.reverse() } else { cmp } }
+    }
+    .Equal
+}
+
+priv fn window_keys(p: Program, rows: [WindowRow], spec: WindowSpec, prior: [u64]) -> Vec<WindowKey> fails { SqlError } {
+    let keys = Vec.with_capacity<WindowKey>(rows.len())
+    for i in prior {
+        let frame = rows[i].frame()
+        let partition = Vec.with_capacity<Value>(spec.partitions.len())
+        let order = Vec.with_capacity<Value>(spec.orders.len())
+        for id in spec.partitions { partition.push(evaluate(p, frame, id)?) }
+        for term in spec.orders { order.push(evaluate(p, frame, term.expr)?) }
+        keys.push(WindowKey { row: i, partition, order })
+    }
+    keys.sort_by { a, b =>
+        let cmp = compare_prefix(a.partition, b.partition)
+        if cmp == .Equal { compare_order(a.order, b.order, spec.orders) } else { cmp }
+    }
+    keys
+}
+
+@derive(Copy)
+priv struct WindowPosition {
+    priv index: u64,
+    priv peer_start: u64,
+    priv peer_end: u64,
+    priv dense_rank: u64,
+    priv bounds: Span,
+}
+
+priv fn frame_span(kind: WindowFrame, at: u64, peer_end: u64, size: u64) -> Span {
+    match kind {
+        .Peers => Span { start: 0, end: peer_end },
+        .Prefix => Span { start: 0, end: at + 1 },
+        .Full => Span { start: 0, end: size },
+        .Rows(first, last) => {
+            let start = std.num.clamp(at.to_i64().saturating_add(first), 0, size.to_i64()).to_u64()
+            let end = std.num.clamp((at + 1).to_i64().saturating_add(last), 0, size.to_i64()).to_u64()
+            Span { start, end: std.num.max(start, end) }
+        },
+    }
+}
+
+priv fn tile(at: u64, size: u64, n: i64) -> Value fails { SqlError } {
+    if n < 1 { fail error("argument of ntile must be a positive integer") }
+    let buckets = n.to_u64()
+    if buckets >= size { return .Int((at + 1).to_i64()) }
+    let width = size / buckets
+    let extra = size % buckets
+    let split = extra * (width + 1)
+    let group = if at < split { at / (width + 1) } else { extra + (at - split) / width }
+    .Int((group + 1).to_i64())
+}
+
+priv fn relative_value(p: Program, rows: [WindowRow], keys: [WindowKey], at: u64, call: SqlCall) -> Value fails { SqlError } {
+    let frame = rows[keys[at].row].frame()
+    let target = NONE
+    let offset = if call.args.len() < 2 {
+        Value.Int(1)
+    } else {
+        apply_affinity(evaluate(p, frame, call.args[1])?, .Integer)
+    }
+    if offset is .Int(n) {
+        let delta = if call.name == "lead" { n } else { 0i64.saturating_sub(n) }
+        let index = at.to_i64().saturating_add(delta)
+        if index >= 0 { target = index.to_u64() }
+    }
+    if target < keys.len() { return evaluate(p, rows[keys[target].row].frame(), call.args[0])? }
+    if call.args.len() == 3 { return evaluate(p, frame, call.args[2])? }
+    .Null
+}
+
+priv fn analytic_value(p: Program, rows: [WindowRow], keys: [WindowKey], pos: WindowPosition,
+                       call: SqlCall) -> Value fails { SqlError } {
+    let size = keys.len()
+    let at = pos.index
+    let span = pos.bounds
+    match call.name {
+        "row_number" => .Int((at + 1).to_i64()),
+        "rank" => .Int((pos.peer_start + 1).to_i64()),
+        "dense_rank" => .Int(pos.dense_rank.to_i64()),
+        "percent_rank" => .Real(if size <= 1 { 0.0 } else { pos.peer_start.to_f64() / (size - 1).to_f64() }),
+        "cume_dist" => .Real(pos.peer_end.to_f64() / size.to_f64()),
+        "ntile" => tile(at, size, to_integer(evaluate(p, rows[keys[0].row].frame(), call.args[0])?))?,
+        "lead" | "lag" => relative_value(p, rows, keys, at, call)?,
+        "first_value" | "last_value" | "nth_value" => {
+            let rank: u64 = 1
+            if call.name == "nth_value" {
+                let arg = evaluate(p, rows[keys[at].row].frame(), call.args[1])?
+                let .Int(n) = apply_affinity(move arg, .Integer) else { fail error("invalid nth_value position") }
+                if n < 1 { fail error("invalid nth_value position") }
+                rank = n.to_u64()
+            }
+            if rank > span.end - span.start { return .Null }
+            let index = if call.name == "last_value" { span.end - 1 } else { span.start + rank - 1 }
+            evaluate(p, rows[keys[index].row].frame(), call.args[0])?
+        },
+        _ => fail error("unknown window function ${call.name}"),
+    }
+}
+
+priv struct RunningAggregate {
+    priv value: Accumulator = Accumulator {},
+    priv start: u64 = 0,
+    priv end: u64 = 0,
+}
+
+priv fn window_aggregate(p: Program, rows: [WindowRow], keys: [WindowKey], span: Span, id: u64,
+                         mut agg: RunningAggregate) -> Value fails { SqlError } {
+    if span.start != agg.start {
+        agg = RunningAggregate { start: span.start, end: span.start }
+    }
+    while agg.end < span.end {
+        let _ = step_aggregate(p, rows[keys[agg.end].row].frame(), mut agg.value, id)?
+        agg.end += 1
+    }
+    finish_aggregate(agg.value, p.exprs[id])?
+}
+
+priv fn evaluate_partition(p: Program, mut rows: Vec<WindowRow>, keys: [WindowKey], kind: WindowFrame, id: u64)
+    fails { SqlError } {
+    let .Call(call) = p.exprs[id] else { fail error("expected a window expression") }
+    let aggregate = aggregate_call(call.name, call.args.len())
+    let running = RunningAggregate {}
+    let first: u64 = 0
+    let rank: u64 = 0
+    while first < keys.len() {
+        let end = first + 1
+        while end < keys.len() && compare_prefix(keys[first].order, keys[end].order) == .Equal { end += 1 }
+        rank += 1
+        for at in first..end {
+            let span = frame_span(kind, at, end, keys.len())
+            let value = if aggregate {
+                window_aggregate(p, rows, keys, span, id, mut running)?
+            } else {
+                let pos = WindowPosition { index: at, peer_start: first, peer_end: end, dense_rank: rank, bounds: span }
+                analytic_value(p, rows, keys, pos, call)?
+            }
+            rows[keys[at].row].totals[p.aggregates.len() + p.slots[id].window] = move value
+        }
+        first = end
+    }
+}
+
+priv fn emit_windows(p: Program, q: Select, plan: Plan, mut state: Pipeline) fails { SqlError } {
+    let rows = std.mem.take(mut state.pending)
+    let order: Vec<u64> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() { order.push(i) }
+    let keys: Vec<WindowKey> = []
+    let index = p.windows.len()
+    while index > 0 {
+        index -= 1
+        let id = p.windows[index]
+        let spec = plan.windows[index]
+        if index + 1 == p.windows.len() || spec.partitions != plan.windows[index + 1].partitions ||
+            spec.orders != plan.windows[index + 1].orders {
+            keys = window_keys(p, rows, spec, order)?
+            for i in 0..keys.len() { order[i] = keys[i].row }
+        }
+        let first: u64 = 0
+        while first < keys.len() {
+            let end = first + 1
+            while end < keys.len() && compare_prefix(keys[first].partition, keys[end].partition) == .Equal { end += 1 }
+            evaluate_partition(p, mut rows, keys.view_of()[first..end], spec.frame, id)?
+            first = end
+        }
+    }
+    for i in order {
+        emit_row(p, q, plan, rows[i].frame(), mut state)?
+        if state.done { break }
+    }
+}
+
+priv fn window_definition(p: Program, q: Select, id: u64) -> WindowSpec fails { SqlError } {
+    let .Call(call) = p.exprs[id] else { fail error("expected a window function") }
+    let .Some(boxed) = call.over else { fail error("missing OVER clause") }
+    let spec = boxed.get()
+    if spec.reference.is_empty() { return spec }
+    for named in q.windows {
+        if !same_name(named.name, spec.reference) { continue }
+        for key in named.spec.partitions {
+            if p.slots[key].windowed { fail error("window functions cannot be nested") }
+        }
+        for term in named.spec.orders {
+            if p.slots[term.expr].windowed { fail error("window functions cannot be nested") }
+        }
+        return named.spec.clone()
+    }
+    fail error("no such window: ${spec.reference}")
+}
