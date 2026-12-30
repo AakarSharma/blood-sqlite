@@ -55,7 +55,7 @@ test "every ordinary page belongs to one tree, overflow chain or freelist" {
     assert (try decode(cycle)).is_err()
     let snapshot = Snapshot.open(cycle)?
     let root = snapshot.schema()?.tables[0].rootpage
-    assert snapshot.read_rows(root, [RowRange { first: 1, last: 1 }])?[0].values == [.Int(17)]
+    assert read_rows(snapshot, root, [RowRange { first: 1, last: 1 }])?[0].values == [.Int(17)]
 }
 
 test "freelist uses only the usable part of a trunk and accepts a full pointer array" {

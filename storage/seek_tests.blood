@@ -1,5 +1,9 @@
 namespace bloodsql.storage
 
+priv fn read_rows(file: Snapshot, root: u64, ranges: [RowRange]) -> Vec<Row> fails { bloodsql.SqlError } {
+    provide { PageRead.Memory } { file.read_rows_from(root, ranges)? }
+}
+
 test "disjoint rowid seeks cross table pages and follow overflow chains" {
     let table = Table { name: "t", sql: "CREATE TABLE t(x)", rows: [] }
     for i in 0..50 {
@@ -9,7 +13,7 @@ test "disjoint rowid seeks cross table pages and follow overflow chains" {
     let bytes = encode(Image { tables: [table] })?
     let snapshot = Snapshot.open(bytes)?
     let page = snapshot.schema()?.tables[0].rootpage
-    let rows = snapshot.read_rows(page, [
+    let rows = read_rows(snapshot, page, [
         RowRange { last: -49 }, RowRange { first: -7, last: 9 }, RowRange { first: 26, last: 26 },
         RowRange { first: 47 },
     ])?
@@ -32,10 +36,10 @@ test "range reader skips unrequested payloads and rejects invalid ranges" {
     let bytes = encode(Image { tables: [Table { name: "t", sql: "CREATE TABLE t(x)", rows }] })?
     bytes.put_u32_be(8192, 3)
     let snapshot = Snapshot.open(bytes)?
-    assert snapshot.read_rows(2, [RowRange { first: 2 }])?.len() == 1
-    assert (try snapshot.read_rows(2, [RowRange { last: 1 }])).is_err()
-    assert (try snapshot.read_rows(2, [RowRange { first: 7, last: 1 }])).is_err()
-    assert (try snapshot.read_rows(2, [RowRange {}, RowRange {}])).is_err()
+    assert read_rows(snapshot, 2, [RowRange { first: 2 }])?.len() == 1
+    assert (try read_rows(snapshot, 2, [RowRange { last: 1 }])).is_err()
+    assert (try read_rows(snapshot, 2, [RowRange { first: 7, last: 1 }])).is_err()
+    assert (try read_rows(snapshot, 2, [RowRange {}, RowRange {}])).is_err()
 }
 
 test "secondary seeks retain duplicate prefixes promoted into interior pages" {
@@ -53,10 +57,13 @@ test "secondary seeks retain duplicate prefixes promoted into interior pages" {
     let file = Snapshot.open(bytes)?
     let root = file.schema()?.indexes[0].rootpage
     let wanted: Vec<i64> = [1, 4]
-    let records = file.read_index(root, wanted.len(), { key, i =>
-        let .Int(n) = key else { return .Less }
-        n.cmp(wanted[i])
-    })?
+    let entries = provide { PageRead.Memory } {
+        file.read_entries_from(root, wanted.len(), false, { key, i =>
+            let .Int(n) = key else { return .Less }
+            n.cmp(wanted[i])
+        })?
+    }
+    let records = move entries.records
     assert records.len() == 20
     for i in 0..records.len() {
         let .Int(n) = records[i][0] else { fail bloodsql.error("Missing prefix") }

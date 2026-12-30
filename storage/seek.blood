@@ -92,10 +92,6 @@ priv fn seek_rows(
 }
 
 /// Visit sorted disjoint inclusive ranges, reading payloads only for matching keys.
-pub fn Snapshot.read_rows(file: Snapshot, root: u64, ranges: [RowRange]) -> Vec<Row> fails { bloodsql.SqlError } {
-    provide { PageRead.Memory } { file.read_rows_from(root, ranges)? }
-}
-
 pub fn Snapshot.read_rows_from(file: Snapshot, root: u64, ranges: [RowRange]) -> Vec<Row>
     needs { PageRead } fails { bloodsql.SqlError } {
     if ranges.is_empty() { return [] }

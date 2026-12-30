@@ -69,7 +69,7 @@ priv fn positioned_catalog(path: str, previous: std.sys.Stat, statements: [Prepa
     let count = std.sys.Fs.read_at(fd, 0, 100, mut header)?
     if count != 100 { fail error("short read of SQLite header") }
     let snapshot = storage.Snapshot.open_header(header.view_of(), previous.len)?
-    let selected = provide { storage.PageRead.File(fd) } { selective_catalog(snapshot, statements, true)? }
+    let selected = provide { storage.PageRead.File(fd) } { selective_catalog(snapshot, statements)? }
     if std.sys.Fs.stat_fd(fd)? != previous || inspect_file(path)? != .Some(previous) {
         fail error("database changed while reading")
     }

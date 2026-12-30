@@ -96,19 +96,6 @@ priv fn seek_index(
 }
 
 /// The comparator classifies the leading value against each sorted, disjoint interval.
-pub fn Snapshot.read_index(
-    file: Snapshot, root: u64, count: u64, compare: (bloodsql.Value, u64) -> Ordering,
-) -> Vec<Vec<bloodsql.Value>> fails { bloodsql.SqlError } {
-    let entries = file.read_entries(root, count, false, compare)?
-    entries.records
-}
-
-pub fn Snapshot.read_entries(
-    file: Snapshot, root: u64, count: u64, compact: bool, compare: (bloodsql.Value, u64) -> Ordering,
-) -> Entries fails { bloodsql.SqlError } {
-    provide { PageRead.Memory } { file.read_entries_from(root, count, compact, compare)? }
-}
-
 pub fn Snapshot.read_entries_from(
     file: Snapshot, root: u64, count: u64, compact: bool, compare: (bloodsql.Value, u64) -> Ordering,
 ) -> Entries needs { PageRead } fails { bloodsql.SqlError } {

@@ -81,11 +81,13 @@ priv fn coalesce_ranges(mut ranges: Vec<storage.RowRange>) {
     ranges.truncate(last + 1)
 }
 
-priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request: Request) needs { storage.PageRead } fails { SqlError } {
+priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request: Request)
+    needs { storage.PageRead } fails { SqlError } {
     if request.full {
-        restore_rows(mut t, snapshot.read_rows(t.rootpage, [storage.RowRange {}])?)?
+        restore_rows(mut t, snapshot.read_rows_from(t.rootpage, [storage.RowRange {}])?)?
         for idx in mut t.indexes {
-            idx.entries = snapshot.read_index(idx.rootpage, 1, { _, _ => .Equal })?
+            let entries = snapshot.read_entries_from(idx.rootpage, 1, false, { _, _ => .Equal })?
+            idx.entries = move entries.records
             validate_entries(idx, t.rows)?
         }
         return
@@ -121,7 +123,7 @@ priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request:
     t.indexes.push(move idx)
 }
 
-priv fn selective_catalog(snapshot: storage.Snapshot, statements: [Prepared], bounded_only: bool)
+priv fn selective_catalog(snapshot: storage.Snapshot, statements: [Prepared])
     -> Option<Catalog> needs { storage.PageRead } fails { SqlError } {
     let catalog = restore_catalog(snapshot.schema_from()?)?
     let requests = Vec.filled<Request>(catalog.tables.len(), Request {})
@@ -130,7 +132,6 @@ priv fn selective_catalog(snapshot: storage.Snapshot, statements: [Prepared], bo
         let eligible = request_range(catalog.tables, prepared.statement, mut requests) ?? false
         if !eligible { return .None }
     }
-    if bounded_only && requests.any({ request => request.full }) { return .None }
     let i: u64 = 0
     for request in move requests {
         read_relation(snapshot, mut catalog.tables[i], move request)?
@@ -146,7 +147,7 @@ priv fn load_for_read(bytes: [u8], statements: [Prepared]) -> Catalog fails { Sq
         if !simple_read(prepared.statement) { return load_catalog(bytes)? }
     }
     let snapshot = storage.Snapshot.open(bytes)?
-    let selected = provide { storage.PageRead.Memory } { selective_catalog(snapshot, statements, false)? }
+    let selected = provide { storage.PageRead.Memory } { selective_catalog(snapshot, statements)? }
     if selected is .Some(catalog) { return move catalog }
     load_catalog(bytes)?
 }
