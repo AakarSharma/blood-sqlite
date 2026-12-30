@@ -69,3 +69,97 @@ test "positioned reads stage rows before verifying file state" {
         provide { PositionReplaced } { assert_position_failure("database changed")? }
     }
 }
+
+priv const FSYNC_DIR: str = "/fsync-test"
+priv const FSYNC_PATH: str = "/fsync-test/database.db"
+
+priv enum FsyncFault {
+    None,
+    OpenDenied,
+    PartialWrite,
+    FileFlush,
+    Rename,
+    DirectoryFlush,
+}
+
+priv layer FsyncFaults(fault: FsyncFault): std.sys.Fs needs { std.sys.Fs } {
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        if fault is .OpenDenied && path.display_safe().starts_with("/fsync-test/.database.db.blood-tmp-") {
+            fail std.sys.IoError { kind: .Denied, path: path.display_safe() }
+        }
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if fault is .PartialWrite {
+            std.sys.Fs.write_all(fd, bytes[..3])?
+            assert std.sys.Fs.stat_fd(fd)?.len == 3
+            fail std.sys.io_of(std.os.ENOSPC, "")
+        }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        assert std.sys.Fs.read(FSYNC_PATH)? == b"original"
+        assert std.sys.Fs.stat_fd(fd)?.len == b"replacement".len()
+        if fault is .FileFlush { fail std.sys.io_of(std.os.EIO, "") }
+        std.sys.Fs.sync(fd, how)?
+    }
+
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        assert std.sys.Fs.read(FSYNC_PATH)? == b"original"
+        if fault is .Rename { fail std.sys.IoError { kind: .Denied, path: FSYNC_PATH } }
+        std.sys.Fs.rename_os(from, to)?
+    }
+
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        assert dir.display_safe() == FSYNC_DIR
+        assert std.sys.Fs.read(FSYNC_PATH)? == b"replacement"
+        if fault is .DirectoryFlush { fail std.sys.io_of(std.os.EIO, FSYNC_DIR) }
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    ..
+}
+
+priv fn check_fsync_fault(fault: FsyncFault, expected: Option<std.sys.IoKind>, published: bool)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    std.sys.Fs.write(FSYNC_PATH, b"original")?
+    let actual: Option<std.sys.IoKind> = try {
+        provide { FsyncFaults(fault), FsyncWrites } {
+            std.sys.Fs.write(FSYNC_PATH, b"replacement")?
+        }
+        .None
+    } catch {
+        std.sys.IoError { kind, .. } => .Some(kind),
+    }
+    assert actual == expected
+    let contents = std.sys.Fs.read(FSYNC_PATH)?
+    assert contents == if published { b"replacement" } else { b"original" }
+    assert std.sys.Fs.list(FSYNC_DIR)?.len() == 1
+}
+
+test "fsync writes preserve the target until rename and keep it after directory sync failure" {
+    provide { std.sys.MemFs, std.os.Libc } {
+        std.sys.Fs.make_dir_all(FSYNC_DIR)?
+        check_fsync_fault(.None, .None, true)?
+        check_fsync_fault(.OpenDenied, .Some(.Denied), false)?
+        check_fsync_fault(.PartialWrite, .Some(.Other { code: std.os.ENOSPC }), false)?
+        check_fsync_fault(.FileFlush, .Some(.Other { code: std.os.EIO }), false)?
+        check_fsync_fault(.Rename, .Some(.Denied), false)?
+        check_fsync_fault(.DirectoryFlush, .Some(.Other { code: std.os.EIO }), true)?
+    }
+}
+
+test "positioned reads discard completed scan output if the offline snapshot changed" {
+    provide { std.sys.MemFs } {
+        prepare_position_file()?
+        let sql = "SELECT sum(bucket) FROM events; SELECT label FROM teams;"
+        let out: Vec<u8> = []
+        run_file(POSITION_PATH, sql, Options { readonly: true }, mut out)?
+        assert out == b"2\nsecond\n"
+        provide { PositionShortRead } { assert_position_failure("Short read", sql)? }
+        provide { PositionLateSidecar } { assert_position_failure("refusing database with SQLite sidecar", sql)? }
+        std.sys.Fs.remove("/positioned.db-wal")?
+        provide { PositionReplaced } { assert_position_failure("database changed", sql)? }
+    }
+}

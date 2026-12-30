@@ -1,0 +1,49 @@
+namespace bloodsql.storage
+
+priv layer ColumnPages(data: [u8], short: bool): PageRead {
+    fn fetch(offset: u64, len: u64) -> std.bytes.Bytes fails { bloodsql.SqlError } {
+        if offset > data.len() || len > data.len() - offset { fail bloodsql.error("read past file") }
+        let count = if short && len > 512 { len - 1 } else { len }
+        let output = std.bytes.Bytes.with_capacity(count)
+        output.push_bytes(data[offset..offset + count])
+        output
+    }
+}
+
+test "positioned reads validate leaf runs, projected fields and index keys" {
+    let bytes = column_fixture(false)?
+    let file = Snapshot.open_header(bytes[..100], bytes.len())?
+    let plan = column_plan(bytes, 13)?
+    let expected = decode_columns(bytes, [plan.clone()])?
+    provide { ColumnPages(bytes, false) } {
+        let .Some(columns) = file.decode_columns_from([plan.clone()])? else { fail bloodsql.error("missing columns") }
+        let .Some(full) = expected else { fail bloodsql.error("missing in-memory columns") }
+        assert columns[0].len() == full[0].len()
+        assert columns[0].integers == full[0].integers && columns[0].texts == full[0].texts
+        for i in 0..columns[0].len() { assert columns[0].rowid(i) == full[0].rowid(i) }
+    }
+    provide { ColumnPages(bytes, true) } {
+        assert (try file.decode_columns_from([plan])).is_err()
+    }
+    let stale = column_fixture(true)?
+    let stale_plan = column_plan(stale, 8)?
+    let invalid = Snapshot.open_header(stale[..100], stale.len())?
+    provide { ColumnPages(stale, false) } {
+        assert invalid.decode_columns_from([stale_plan])?.is_none()
+    }
+}
+
+test "positioned reads account for freelist trunks and page reserves" {
+    let bytes = freelist_fixture()?
+    let plan = EditPlan { root: 2, fields: 1, alias: std.u64.MAX }
+    let file = Snapshot.open_header(bytes[..100], bytes.len())?
+    provide { ColumnPages(bytes, false) } {
+        let .Some(data) = file.decode_columns_from([plan.clone()])? else { fail bloodsql.error("missing data") }
+        assert data[0].integers[0] == [17]
+    }
+    let invalid = bytes.clone()
+    invalid.put_u32_be(2056, 2)
+    provide { ColumnPages(invalid, false) } {
+        assert (try file.decode_columns_from([plan])).is_err()
+    }
+}

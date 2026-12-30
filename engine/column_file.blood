@@ -15,22 +15,29 @@ priv fn column_batch(bytes: [u8], statements: [Prepared], flags: Options, mut ou
     if bytes.is_empty() || statements.is_empty() { return false }
     let snapshot = storage.Snapshot.open(bytes)?
     let catalog = restore_catalog(snapshot.schema()?)?
+    provide { storage.PageRead.Memory } {
+        column_snapshot(snapshot, catalog, statements, flags, mut output)?
+    }
+}
+
+priv fn column_snapshot(snapshot: storage.Snapshot, catalog: Catalog, statements: [Prepared],
+                        flags: Options, mut output: Vec<u8>) -> bool needs { storage.PageRead } fails { SqlError } {
     let .Some(plans) = storage_plans(catalog, true) else { return false }
     for plan in mut plans { plan.project = 0 }
     let queries = Vec.with_capacity<BoundSelect>(statements.len())
     let params: Vec<Value> = []
     for i in 0..statements.len() {
-        let .Some(query) = vector_query(catalog.tables, statements[i].statement, params)? else { return false }
+        let .Some(query) = vector_query(catalog.tables, statements[i].statement, params) ?? .None else { return false }
         mark_columns(query, mut plans)
         queries.push(move query)
     }
-    let .Some(data) = storage.decode_columns(bytes, move plans)? else { return false }
+    let .Some(data) = snapshot.decode_columns_from(move plans)? else { return false }
     // A later unsupported query must fall back without duplicating earlier output.
     let staged: Vec<u8> = []
     for query in move queries {
         let BoundSelect { program: p, plan, select, ranked } = move query
         p.vectors = .Some(data[p.sources[0]])
-        let rows = run_vectors(p, select, move plan, move ranked)?
+        let .Ok(rows) = try run_vectors(p, select, move plan, move ranked) else { return false }
         append_rows(mut staged, rows, flags)
     }
     output.append_move(move staged)

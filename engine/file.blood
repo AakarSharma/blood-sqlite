@@ -41,11 +41,6 @@ priv fn read_batch(sql: str) -> Vec<Prepared> fails { SqlError } {
     statements
 }
 
-priv fn read_snapshot(bytes: [u8], statements: [Prepared], flags: Options, mut output: Vec<u8>) fails { SqlError } {
-    if column_batch(bytes, statements, flags, mut output) ?? false { return }
-    execute_read(load_for_read(bytes, statements)?, statements, flags, mut output)?
-}
-
 priv fn execute_read(move catalog: Catalog, statements: [Prepared], flags: Options, mut output: Vec<u8>)
     fails { SqlError } {
     let db = Database { catalog: move catalog, readonly: true }
@@ -55,12 +50,13 @@ priv fn execute_read(move catalog: Catalog, statements: [Prepared], flags: Optio
     }
 }
 
-priv fn positioned_catalog(path: str, previous: std.sys.Stat, statements: [Prepared]) -> Option<Catalog>
+priv fn positioned_read(path: str, previous: std.sys.Stat, statements: [Prepared], flags: Options, mut output: Vec<u8>) -> bool
     needs { std.sys.Fs } fails { SqlError, std.sys.IoError } {
-    if previous.len < 100 || statements.is_empty() { return .None }
-    for stmt in statements {
-        if !simple_read(stmt.statement) { return .None }
-    }
+    if previous.len < 100 || statements.is_empty() { return false }
+    let bounded = statements.all({ stmt => simple_read(stmt.statement) })
+    let columns = statements.all({ stmt => !stmt.statement.explain && stmt.statement.kind is .Select(q) &&
+        q.sources.len() == 1 && q.compounds.is_empty() && q.subqueries.is_empty() })
+    if !bounded && !columns { return false }
     if previous.len > MAX_FILE_BYTES { fail error("database exceeds the 1 GiB file limit") }
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move fd)
@@ -69,11 +65,21 @@ priv fn positioned_catalog(path: str, previous: std.sys.Stat, statements: [Prepa
     let count = std.sys.Fs.read_at(fd, 0, 100, mut header)?
     if count != 100 { fail error("short read of SQLite header") }
     let snapshot = storage.Snapshot.open_header(header.view_of(), previous.len)?
-    let selected = provide { storage.PageRead.File(fd) } { selective_catalog(snapshot, statements)? }
+    let catalog = provide { storage.PageRead.File(fd) } { restore_catalog(snapshot.schema_from()?)? }
+    let selected = bounded && provide { storage.PageRead.File(fd) } { load_selected(snapshot, mut catalog, statements)? }
+    let staged: Vec<u8> = []
+    let decoded = !selected && columns && provide { storage.PageRead.File(fd) } {
+        column_snapshot(snapshot, catalog, statements, flags, mut staged)?
+    }
     if std.sys.Fs.stat_fd(fd)? != previous || inspect_file(path)? != .Some(previous) {
         fail error("database changed while reading")
     }
-    selected
+    if selected {
+        execute_read(move catalog, statements, flags, mut output)?
+        return true
+    }
+    if decoded { output.append_move(move staged) }
+    decoded
 }
 
 priv fn read_offline(path: str, previous: Option<std.sys.Stat>) -> std.bytes.Bytes
@@ -101,11 +107,11 @@ priv fn run_file(path: str, sql: str, flags: Options, mut output: Vec<u8>)
     let db = Database.new()
     if previous is .Some(info) {
         let statements: Vec<Prepared> = read_batch(sql) ?? []
-        if positioned_catalog(path, info, statements)? is .Some(catalog) {
-            return execute_read(move catalog, statements, flags, mut output)?
-        }
+        if positioned_read(path, info, statements, flags, mut output)? { return }
         let bytes = read_offline(path, previous)?
-        if !statements.is_empty() { return read_snapshot(bytes.view_of(), statements, flags, mut output)? }
+        if !statements.is_empty() {
+            return execute_read(load_for_read(bytes.view_of(), statements)?, statements, flags, mut output)?
+        }
         if !flags.readonly {
             // Failed preflight must preserve the effects of any valid earlier autocommit statements.
             let edits = prepare_edits(bytes.view_of(), sql) ?? .None

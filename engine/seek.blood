@@ -123,21 +123,20 @@ priv fn read_relation(snapshot: storage.Snapshot, mut t: Relation, move request:
     t.indexes.push(move idx)
 }
 
-priv fn selective_catalog(snapshot: storage.Snapshot, statements: [Prepared])
-    -> Option<Catalog> needs { storage.PageRead } fails { SqlError } {
-    let catalog = restore_catalog(snapshot.schema_from()?)?
+priv fn load_selected(snapshot: storage.Snapshot, mut catalog: Catalog, statements: [Prepared])
+    -> bool needs { storage.PageRead } fails { SqlError } {
     let requests = Vec.filled<Request>(catalog.tables.len(), Request {})
     for prepared in statements {
         // Let execution report a binding or evaluation failure at its original statement boundary.
         let eligible = request_range(catalog.tables, prepared.statement, mut requests) ?? false
-        if !eligible { return .None }
+        if !eligible { return false }
     }
     let i: u64 = 0
     for request in move requests {
         read_relation(snapshot, mut catalog.tables[i], move request)?
         i += 1
     }
-    .Some(move catalog)
+    true
 }
 
 /// The returned catalog belongs only to this immutable batch. Never persist it or reuse it for other SQL.
@@ -147,7 +146,8 @@ priv fn load_for_read(bytes: [u8], statements: [Prepared]) -> Catalog fails { Sq
         if !simple_read(prepared.statement) { return load_catalog(bytes)? }
     }
     let snapshot = storage.Snapshot.open(bytes)?
-    let selected = provide { storage.PageRead.Memory } { selective_catalog(snapshot, statements)? }
-    if selected is .Some(catalog) { return move catalog }
+    let catalog = restore_catalog(snapshot.schema()?)?
+    let selected = provide { storage.PageRead.Memory } { load_selected(snapshot, mut catalog, statements)? }
+    if selected { return move catalog }
     load_catalog(bytes)?
 }

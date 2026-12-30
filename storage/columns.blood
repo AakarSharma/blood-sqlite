@@ -86,6 +86,15 @@ pub fn decode_columns(data: [u8], move plans: Vec<EditPlan>) -> Option<Vec<Colum
     .Some(move loaded.columns)
 }
 
+pub fn Snapshot.decode_columns_from(file: Snapshot, move plans: Vec<EditPlan>) -> Option<Vec<Columns>>
+    needs { PageRead } fails { bloodsql.SqlError } {
+    if file.data.len() == file.file_len { return decode_columns(file.data, move plans)? }
+    if !valid_plans(plans) { return .None }
+    plans.reverse()
+    let .Some(loaded) = read_image_from(file.data, file.file_len, true, move plans, true)? else { return .None }
+    .Some(move loaded.columns)
+}
+
 @derive(Copy)
 priv struct ExpectedIndex {
     priv data: view Columns,
@@ -107,4 +116,19 @@ priv fn accepts_pair(index: ExpectedIndex, previous: Option<IntegerPair>, pair: 
         if ids[mid] < pair.rowid { lo = mid + 1 } else { hi = mid }
     }
     lo < ids.len() && ids[lo] == pair.rowid && index.values[prefix.count + lo] == pair.key
+}
+
+// A validated first leaf estimates how many values to reserve. The cap is
+// shared by all tables because the remaining pages can belong to other trees.
+priv fn reserve_columns(mut columns: Columns, estimate: u64, mut budget: u64) {
+    let width: u64 = if columns.rowids.is_empty() { 0 } else { 8 }
+    for values in columns.integers { if !values.is_empty() { width += 8 } }
+    for texts in columns.texts { if !texts.is_empty() { width += 24 } }
+    if width == 0 { return }
+    let count = std.num.min(budget / width, estimate)
+    if count == 0 { return }
+    budget -= count * width
+    if !columns.rowids.is_empty() { columns.rowids.reserve(count) }
+    for values in mut columns.integers { if !values.is_empty() { values.reserve(count) } }
+    for texts in mut columns.texts { if !texts.is_empty() { texts.reserve(count) } }
 }

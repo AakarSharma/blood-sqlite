@@ -20,24 +20,25 @@ priv fn claim_reserved_pages(file: Snapshot, mut seen: std.BitSet) fails { blood
     let start: u64 = 2
     while start <= file.pages {
         let page = if start == lock { start + 1 } else { start }
-        if page <= file.pages { let _ = claim(file, mut seen, page)? }
+        if page <= file.pages { let _ = claim_offset(file, mut seen, page)? }
         start += stride
     }
 }
 
-priv fn claim_freelist(file: Snapshot, mut seen: std.BitSet) fails { bloodsql.SqlError } {
+priv fn claim_freelist(file: Snapshot, mut seen: std.BitSet) needs { PageRead } fails { bloodsql.SqlError } {
     let trunk = std.bytes.load_u32_be(file.data, 32).to_u64()
     let remaining = std.bytes.load_u32_be(file.data, 36).to_u64()
     if remaining >= file.pages { fail bloodsql.error("Invalid SQLite freelist size") }
     while trunk != 0 {
-        let page = claim(file, mut seen, trunk)?
+        let buffer = claim_from(file, mut seen, trunk)?
+        let page = buffer.view_of()
         let count = std.bytes.load_u32_be(page, 4).to_u64()
         if count >= remaining || count > (file.usable - 8) / 4 {
             fail bloodsql.error("Invalid SQLite freelist trunk on page $trunk")
         }
         for i in 0..count {
             let leaf = std.bytes.load_u32_be(page, 8 + 4 * i).to_u64()
-            let _ = claim(file, mut seen, leaf)?
+            let _ = claim_offset(file, mut seen, leaf)?
         }
         remaining -= count + 1
         trunk = std.bytes.load_u32_be(page, 0).to_u64()

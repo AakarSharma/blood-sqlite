@@ -76,11 +76,6 @@ priv fn claim_offset(file: Snapshot, mut seen: std.BitSet, number: u64) -> u64 f
     (number - 1) * file.page_size
 }
 
-priv fn claim(file: Snapshot, mut seen: std.BitSet, number: u64) -> [u8] from { file } fails { bloodsql.SqlError } {
-    let start = claim_offset(file, mut seen, number)?
-    file.data[start..start + file.usable]
-}
-
 priv fn claim_from(file: Snapshot, mut seen: std.BitSet, number: u64) -> PageBuffer from { file }
     needs { PageRead } fails { bloodsql.SqlError } {
     let start = claim_offset(file, mut seen, number)?
@@ -114,7 +109,34 @@ priv fn read_payload(
     read_record(bytes)?
 }
 
+// Each leaf lends its buffer to the next sibling. Only adjacent reads trigger
+// read-ahead. Parent pages remain borrowed while a child is being visited.
+priv struct ScanWindow {
+    priv start: u64 = 0,
+    priv next: u64 = 0,
+    priv bytes: std.bytes.Bytes = std.bytes.Bytes.new(),
+}
+
+priv fn scan_page(file: Snapshot, mut seen: std.BitSet, number: u64, mut window: ScanWindow)
+    -> PageBuffer from { file, window } needs { PageRead } fails { bloodsql.SqlError } {
+    if file.data.len() == file.file_len || file.page_size >= 32768 { return claim_from(file, mut seen, number)? }
+    let start = claim_offset(file, mut seen, number)?
+    if start < window.start || start + file.usable > window.start + window.bytes.len() {
+        let len = if start == window.next && !window.bytes.is_empty() {
+            std.num.min(file.file_len - start, 32768)
+        } else { file.usable }
+        window.start = start
+        window.bytes = PageRead.fetch(start, len)?
+        if window.bytes.len() != len { fail bloodsql.error("Short read of SQLite page at $start") }
+    }
+    window.next = start + file.page_size
+    let at = start - window.start
+    PageBuffer { borrowed: window.bytes.view_range(at, at + file.usable) }
+}
+
 priv struct Tree {
+    priv hint: u64 = 0,
+    priv window: ScanWindow = ScanWindow {},
     priv last: Option<IntegerPair> = .None,
     priv matched: u64 = 0,
     priv gather: Gather = Gather {},
@@ -280,7 +302,8 @@ priv fn walk(
     file: Snapshot, mut seen: std.BitSet, number: u64, depth: u64, mut tree: Tree, expected: Option<ExpectedIndex> = .None,
 ) needs { PageRead } fails { bloodsql.SqlError } {
     if depth > 32 { fail bloodsql.error("SQLite tree exceeds depth limit") }
-    let buffer = claim_from(file, mut seen, number)?
+    let window = std.mem.replace(mut tree.window, ScanWindow {})
+    let buffer = scan_page(file, mut seen, number, mut window)?
     let page = buffer.view_of()
     let node = read_node(page, number, tree.index)?
     if depth > 1 && node.count == 0 { fail bloodsql.error("Empty SQLite child page") }
@@ -325,7 +348,11 @@ priv fn walk(
         if occupied > page.len() - node.tail { fail bloodsql.error("Overlapping SQLite cells") }
     }
     verify_layout(page, node, packed_start, move areas)?
-    if !node.leaf { walk(file, mut seen, node.right, depth + 1, mut tree, expected)? }
+    if tree.hint != 0 && node.leaf && tree.gather.columns.len() == node.count && depth > 1 {
+        reserve_columns(mut tree.gather.columns, (file.pages - seen.len()) * node.count, mut tree.hint)
+    }
+    if node.leaf { tree.window = move window }
+    else { walk(file, mut seen, node.right, depth + 1, mut tree, expected)? }
 }
 
 priv fn read_schema(values: [bloodsql.Value]) -> Schema fails { bloodsql.SqlError } {
@@ -428,18 +455,20 @@ priv fn decode_index(
 priv fn read_image(
     data: [u8], compact: bool, move plans: Vec<EditPlan>, columnar: bool = false,
 ) -> Option<Overlay> from { data } fails { bloodsql.SqlError } {
-    provide { PageRead.Memory } { read_image_from(data, compact, move plans, columnar)? }
+    provide { PageRead.Memory } { read_image_from(data, data.len(), compact, move plans, columnar)? }
 }
 
 priv fn read_image_from(
-    data: [u8], compact: bool, move plans: Vec<EditPlan>, columnar: bool = false,
+    data: [u8], file_len: u64, compact: bool, move plans: Vec<EditPlan>, columnar: bool = false,
 ) -> Option<Overlay> from { data } needs { PageRead } fails { bloodsql.SqlError } {
-    let file = Snapshot.open(data)?
+    let file = Snapshot.open_header(data, file_len)?
+    let complete = file_len == data.len()
+    if !complete && !columnar { fail bloodsql.error("Incomplete SQLite image") }
     let seen = std.BitSet.new()
     claim_reserved_pages(file, mut seen)?
     claim_freelist(file, mut seen)?
     let image = read_directory(file, mut seen)?
-    image.format.extension_data = has_reserved_data(file)
+    image.format.extension_data = !complete || has_reserved_data(file)
     let base: Vec<Backing> = []
     let columns: Vec<Columns> = []
     let project = !plans.is_empty()
@@ -451,8 +480,9 @@ priv fn read_image_from(
         }
     }
     let checked: u64 = 0
+    let hint: u64 = if columnar { std.num.min(8388608, file.file_len * 2) } else { 0 }
     for table in mut image.tables {
-        let tree = Tree { index: false }
+        let tree = Tree { index: false, hint }
         let index: Option<u64> = .None
         if project {
             let .Some(plan) = plans.try_pop() else { return .None }
@@ -468,6 +498,7 @@ priv fn read_image_from(
             tree.gather.plan = .Some(move plan)
         }
         walk(file, mut seen, table.rootpage, 1, mut tree)?
+        hint = tree.hint
         table.rows = move tree.rows
         if project {
             if !tree.gather.supported { return .None }
