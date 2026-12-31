@@ -1,180 +1,180 @@
 # Complete suite with full flushes requested on macOS
 
-Blood had a lower median in **157 of 157 cases**. This is a separate run from the [default comparison](../upstream-m4-pro.md). Each file-backed SQLite connection runs [`PRAGMA fullfsync=ON`](https://sqlite.org/pragma.html#pragma_fullfsync) via `-cmd`, including that startup cost in the measurement. Blood keeps its default synced replacement. All in-memory commands stay unchanged. Each timing was collected again, including reads and in-memory workloads. The two commit protocols provide different recovery guarantees.
+Blood had a lower median in **157 of 157 cases**. This is a separate run from the [default comparison](../upstream-m4-pro.md). File-backed SQLite connections run [`PRAGMA fullfsync=ON`](https://sqlite.org/pragma.html#pragma_fullfsync) via `-cmd`. CLI timings include that startup work. File-backed Blood commands pass [`--sync full`](../../../docs/file-format.md#flush-policy) to request `F_FULLFSYNC` with a fallback to `fsync`. Blood uses full image replacement for commits in this mode. All in-memory commands stay unchanged. Each timing was collected again, including reads and in-memory workloads. The two commit protocols provide different recovery guarantees.
 
-Measured on Darwin arm64. Each cell shows median milliseconds ± median absolute deviation over 10 measured pairs after 2 warm-up pairs.
+Measured on Darwin arm64. Each cell shows median milliseconds ± median absolute deviation over 20 measured pairs after 4 warm-up pairs.
 
 The ratio divides the reference median by the candidate median. A ratio above 1 favors the candidate.
 
-Git revision `49330a482b7b` with a clean working tree.
+Git revision `fde8ee6fae88` with a clean working tree.
 
 ## CLI wall time
 
-SQLite CLI 3.55.0 (`34fc8403d2db`) and Blood SQLite (`1abd4f855ec2`). Each sample includes CLI launch, SQL input and captured output. Fixture preparation and post-exit checks run outside the clock. File cases use the operating system's normal cache.
+SQLite CLI 3.55.0 (`34fc8403d2db`) and Blood SQLite (`4cf689bc80df`). Each sample includes CLI launch, SQL input and captured output. Fixture preparation and post-exit checks run outside the clock. File cases use the operating system's normal cache.
 
 | Workload | Events | SQLite (ms) | Blood SQLite (ms) | Ratio |
 | --- | ---: | ---: | ---: | ---: |
-| Startup and constant query | — | 2.271 ± 0.056 | 2.068 ± 0.064 | 1.10× |
-| Memory bulk insert | 1,000 | 2.862 ± 0.057 | 2.474 ± 0.024 | 1.16× |
-| File bulk create | 1,000 | 15.092 ± 0.752 | 11.036 ± 0.201 | 1.37× |
-| File bulk append | 1,000 | 14.132 ± 0.605 | 10.330 ± 0.535 | 1.37× |
-| File small commits | 1,000 | 49.993 ± 0.539 | 35.356 ± 0.774 | 1.41× |
-| File indexed update commit | 1,000 | 14.679 ± 0.198 | 10.661 ± 0.242 | 1.38× |
-| File range delete commit | 1,000 | 14.438 ± 0.476 | 10.480 ± 0.225 | 1.38× |
-| File update and delete rollback | 1,000 | 2.808 ± 0.044 | 2.433 ± 0.052 | 1.15× |
-| File key hits and misses | 1,000 | 4.283 ± 0.094 | 2.745 ± 0.058 | 1.56× |
-| File secondary index | 1,000 | 2.711 ± 0.018 | 2.383 ± 0.086 | 1.14× |
-| File primary key ranges | 1,000 | 3.078 ± 0.036 | 2.478 ± 0.037 | 1.24× |
-| File aggregate | 1,000 | 2.784 ± 0.038 | 2.371 ± 0.058 | 1.17× |
-| File numeric filter | 1,000 | 2.808 ± 0.040 | 2.407 ± 0.061 | 1.17× |
-| File text filter | 1,000 | 2.984 ± 0.059 | 2.433 ± 0.081 | 1.23× |
-| File group by | 1,000 | 3.111 ± 0.062 | 2.485 ± 0.088 | 1.25× |
-| File inner join | 1,000 | 3.114 ± 0.058 | 2.426 ± 0.052 | 1.28× |
-| File sort with limit | 1,000 | 2.921 ± 0.059 | 2.434 ± 0.030 | 1.20× |
-| File top 3 per team | 1,000 | 2.921 ± 0.074 | 2.363 ± 0.026 | 1.24× |
-| File filtered aggregate | 1,000 | 2.667 ± 0.074 | 2.391 ± 0.051 | 1.12× |
-| File date bucketing | 1,000 | 2.633 ± 0.019 | 2.343 ± 0.051 | 1.12× |
-| File json extraction | 1,000 | 2.674 ± 0.037 | 2.327 ± 0.048 | 1.15× |
-| File reopen and key hit | 1,000 | 2.503 ± 0.050 | 2.321 ± 0.056 | 1.08× |
-| Memory bulk insert | 5,000 | 4.740 ± 0.077 | 3.570 ± 0.034 | 1.33× |
-| File bulk create | 5,000 | 16.845 ± 0.430 | 11.304 ± 0.624 | 1.49× |
-| File bulk append | 5,000 | 15.530 ± 0.500 | 11.237 ± 0.259 | 1.38× |
-| File small commits | 5,000 | 48.747 ± 0.835 | 33.946 ± 0.800 | 1.44× |
-| File indexed update commit | 5,000 | 14.747 ± 0.189 | 11.289 ± 0.607 | 1.31× |
-| File range delete commit | 5,000 | 14.430 ± 1.256 | 10.469 ± 0.550 | 1.38× |
-| File update and delete rollback | 5,000 | 2.870 ± 0.051 | 2.416 ± 0.083 | 1.19× |
-| File key hits and misses | 5,000 | 4.342 ± 0.048 | 2.737 ± 0.083 | 1.59× |
-| File secondary index | 5,000 | 3.076 ± 0.029 | 2.502 ± 0.028 | 1.23× |
-| File primary key ranges | 5,000 | 3.001 ± 0.037 | 2.475 ± 0.028 | 1.21× |
-| File aggregate | 5,000 | 3.631 ± 0.048 | 2.506 ± 0.030 | 1.45× |
-| File numeric filter | 5,000 | 3.764 ± 0.035 | 2.620 ± 0.020 | 1.44× |
-| File text filter | 5,000 | 4.318 ± 0.052 | 2.781 ± 0.052 | 1.55× |
-| File group by | 5,000 | 5.447 ± 0.063 | 2.710 ± 0.054 | 2.01× |
-| File inner join | 5,000 | 3.150 ± 0.042 | 2.482 ± 0.050 | 1.27× |
-| File sort with limit | 5,000 | 3.591 ± 0.037 | 2.588 ± 0.069 | 1.39× |
-| File top 3 per team | 5,000 | 4.312 ± 0.031 | 2.623 ± 0.078 | 1.64× |
-| File filtered aggregate | 5,000 | 3.358 ± 0.074 | 2.600 ± 0.042 | 1.29× |
-| File date bucketing | 5,000 | 3.118 ± 0.048 | 2.449 ± 0.044 | 1.27× |
-| File json extraction | 5,000 | 3.422 ± 0.057 | 2.519 ± 0.055 | 1.36× |
-| File reopen and key hit | 5,000 | 2.524 ± 0.060 | 2.336 ± 0.055 | 1.08× |
-| Memory bulk insert | 20,000 | 12.085 ± 0.123 | 7.879 ± 0.062 | 1.53× |
-| File bulk create | 20,000 | 24.283 ± 0.767 | 16.572 ± 0.593 | 1.47× |
-| File bulk append | 20,000 | 16.559 ± 0.497 | 11.450 ± 0.619 | 1.45× |
-| File small commits | 20,000 | 47.725 ± 0.994 | 35.253 ± 1.105 | 1.35× |
-| File indexed update commit | 20,000 | 15.347 ± 0.487 | 11.340 ± 0.619 | 1.35× |
-| File range delete commit | 20,000 | 14.789 ± 0.713 | 11.617 ± 0.193 | 1.27× |
-| File update and delete rollback | 20,000 | 3.131 ± 0.049 | 2.550 ± 0.042 | 1.23× |
-| File key hits and misses | 20,000 | 4.545 ± 0.118 | 2.865 ± 0.092 | 1.59× |
-| File secondary index | 20,000 | 4.201 ± 0.082 | 3.029 ± 0.044 | 1.39× |
-| File primary key ranges | 20,000 | 3.118 ± 0.051 | 2.546 ± 0.072 | 1.22× |
-| File aggregate | 20,000 | 7.219 ± 0.071 | 3.010 ± 0.063 | 2.40× |
-| File numeric filter | 20,000 | 7.603 ± 0.062 | 3.697 ± 0.079 | 2.06× |
-| File text filter | 20,000 | 9.899 ± 0.168 | 4.219 ± 0.076 | 2.35× |
-| File group by | 20,000 | 17.359 ± 0.228 | 4.395 ± 0.217 | 3.95× |
-| File inner join | 20,000 | 3.259 ± 0.064 | 2.594 ± 0.028 | 1.26× |
-| File sort with limit | 20,000 | 6.211 ± 0.043 | 3.171 ± 0.087 | 1.96× |
-| File top 3 per team | 20,000 | 9.609 ± 0.045 | 3.235 ± 0.036 | 2.97× |
-| File filtered aggregate | 20,000 | 6.539 ± 0.041 | 3.159 ± 0.026 | 2.07× |
-| File date bucketing | 20,000 | 5.144 ± 0.045 | 2.981 ± 0.071 | 1.73× |
-| File json extraction | 20,000 | 6.518 ± 0.039 | 3.390 ± 0.041 | 1.92× |
-| File reopen and key hit | 20,000 | 2.533 ± 0.048 | 2.348 ± 0.065 | 1.08× |
-| Memory bulk insert | 100,000 | 56.329 ± 0.243 | 31.278 ± 0.171 | 1.80× |
-| File bulk create | 100,000 | 77.125 ± 0.816 | 42.685 ± 1.076 | 1.81× |
-| File bulk append | 100,000 | 20.666 ± 0.973 | 15.765 ± 0.700 | 1.31× |
-| File small commits | 100,000 | 48.953 ± 0.731 | 42.473 ± 1.565 | 1.15× |
-| File indexed update commit | 100,000 | 16.912 ± 0.436 | 15.263 ± 0.877 | 1.11× |
-| File range delete commit | 100,000 | 16.349 ± 0.527 | 15.192 ± 0.860 | 1.08× |
-| File update and delete rollback | 100,000 | 3.911 ± 0.106 | 3.293 ± 0.083 | 1.19× |
-| File key hits and misses | 100,000 | 4.991 ± 0.145 | 3.240 ± 0.141 | 1.54× |
-| File secondary index | 100,000 | 16.845 ± 0.095 | 5.306 ± 0.113 | 3.17× |
-| File primary key ranges | 100,000 | 3.395 ± 0.031 | 2.744 ± 0.052 | 1.24× |
-| File aggregate | 100,000 | 28.168 ± 0.107 | 5.663 ± 0.109 | 4.97× |
-| File numeric filter | 100,000 | 31.056 ± 0.327 | 9.004 ± 0.222 | 3.45× |
-| File text filter | 100,000 | 42.884 ± 0.514 | 11.696 ± 0.161 | 3.67× |
-| File group by | 100,000 | 100.960 ± 0.279 | 8.832 ± 0.330 | 11.43× |
-| File inner join | 100,000 | 3.671 ± 0.282 | 2.953 ± 0.231 | 1.24× |
-| File sort with limit | 100,000 | 21.469 ± 0.153 | 6.156 ± 0.081 | 3.49× |
-| File top 3 per team | 100,000 | 45.385 ± 0.256 | 6.003 ± 0.201 | 7.56× |
-| File filtered aggregate | 100,000 | 30.613 ± 0.538 | 6.221 ± 0.199 | 4.92× |
-| File date bucketing | 100,000 | 19.982 ± 0.376 | 5.469 ± 0.205 | 3.65× |
-| File json extraction | 100,000 | 23.382 ± 0.167 | 7.447 ± 0.027 | 3.14× |
-| File reopen and key hit | 100,000 | 2.808 ± 0.037 | 2.673 ± 0.049 | 1.05× |
+| Startup and constant query | — | 2.267 ± 0.041 | 2.198 ± 0.053 | 1.03× |
+| Memory bulk insert | 1,000 | 2.859 ± 0.057 | 2.496 ± 0.041 | 1.15× |
+| File bulk create | 1,000 | 15.020 ± 0.674 | 10.242 ± 0.641 | 1.47× |
+| File bulk append | 1,000 | 13.972 ± 0.656 | 10.586 ± 0.641 | 1.32× |
+| File small commits | 1,000 | 55.914 ± 2.765 | 42.615 ± 3.239 | 1.31× |
+| File indexed update commit | 1,000 | 15.492 ± 0.480 | 10.753 ± 0.462 | 1.44× |
+| File range delete commit | 1,000 | 14.734 ± 0.710 | 10.797 ± 0.776 | 1.36× |
+| File update and delete rollback | 1,000 | 2.833 ± 0.107 | 2.498 ± 0.084 | 1.13× |
+| File key hits and misses | 1,000 | 4.391 ± 0.057 | 2.802 ± 0.031 | 1.57× |
+| File secondary index | 1,000 | 2.804 ± 0.071 | 2.466 ± 0.102 | 1.14× |
+| File primary key ranges | 1,000 | 3.089 ± 0.060 | 2.519 ± 0.050 | 1.23× |
+| File aggregate | 1,000 | 2.870 ± 0.051 | 2.494 ± 0.042 | 1.15× |
+| File numeric filter | 1,000 | 2.897 ± 0.070 | 2.546 ± 0.048 | 1.14× |
+| File text filter | 1,000 | 3.045 ± 0.067 | 2.537 ± 0.053 | 1.20× |
+| File group by | 1,000 | 3.187 ± 0.068 | 2.531 ± 0.039 | 1.26× |
+| File inner join | 1,000 | 3.143 ± 0.039 | 2.539 ± 0.049 | 1.24× |
+| File sort with limit | 1,000 | 2.901 ± 0.074 | 2.490 ± 0.048 | 1.16× |
+| File top 3 per team | 1,000 | 2.986 ± 0.142 | 2.540 ± 0.092 | 1.18× |
+| File filtered aggregate | 1,000 | 3.938 ± 0.268 | 3.590 ± 0.281 | 1.10× |
+| File date bucketing | 1,000 | 3.733 ± 0.129 | 3.601 ± 0.235 | 1.04× |
+| File json extraction | 1,000 | 3.488 ± 0.132 | 3.194 ± 0.169 | 1.09× |
+| File reopen and key hit | 1,000 | 3.205 ± 0.219 | 2.895 ± 0.214 | 1.11× |
+| Memory bulk insert | 5,000 | 5.273 ± 0.204 | 4.080 ± 0.234 | 1.29× |
+| File bulk create | 5,000 | 18.407 ± 0.883 | 12.789 ± 0.411 | 1.44× |
+| File bulk append | 5,000 | 17.334 ± 2.587 | 11.674 ± 1.597 | 1.48× |
+| File small commits | 5,000 | 52.734 ± 2.453 | 34.861 ± 1.398 | 1.51× |
+| File indexed update commit | 5,000 | 14.123 ± 0.897 | 10.776 ± 0.495 | 1.31× |
+| File range delete commit | 5,000 | 15.382 ± 0.786 | 11.162 ± 0.712 | 1.38× |
+| File update and delete rollback | 5,000 | 2.989 ± 0.096 | 2.524 ± 0.071 | 1.18× |
+| File key hits and misses | 5,000 | 4.342 ± 0.081 | 2.777 ± 0.044 | 1.56× |
+| File secondary index | 5,000 | 3.083 ± 0.125 | 2.606 ± 0.100 | 1.18× |
+| File primary key ranges | 5,000 | 3.062 ± 0.133 | 2.568 ± 0.143 | 1.19× |
+| File aggregate | 5,000 | 3.713 ± 0.046 | 2.611 ± 0.096 | 1.42× |
+| File numeric filter | 5,000 | 4.203 ± 0.286 | 3.063 ± 0.261 | 1.37× |
+| File text filter | 5,000 | 4.414 ± 0.053 | 2.921 ± 0.101 | 1.51× |
+| File group by | 5,000 | 5.652 ± 0.087 | 2.904 ± 0.078 | 1.95× |
+| File inner join | 5,000 | 3.228 ± 0.055 | 2.586 ± 0.064 | 1.25× |
+| File sort with limit | 5,000 | 3.711 ± 0.062 | 2.729 ± 0.053 | 1.36× |
+| File top 3 per team | 5,000 | 4.141 ± 0.047 | 2.557 ± 0.042 | 1.62× |
+| File filtered aggregate | 5,000 | 3.315 ± 0.058 | 2.515 ± 0.045 | 1.32× |
+| File date bucketing | 5,000 | 3.054 ± 0.036 | 2.470 ± 0.043 | 1.24× |
+| File json extraction | 5,000 | 3.436 ± 0.033 | 2.550 ± 0.039 | 1.35× |
+| File reopen and key hit | 5,000 | 2.453 ± 0.040 | 2.261 ± 0.061 | 1.08× |
+| Memory bulk insert | 20,000 | 12.356 ± 0.130 | 7.700 ± 0.111 | 1.60× |
+| File bulk create | 20,000 | 26.667 ± 0.500 | 17.315 ± 1.329 | 1.54× |
+| File bulk append | 20,000 | 16.341 ± 0.918 | 11.745 ± 0.379 | 1.39× |
+| File small commits | 20,000 | 52.322 ± 2.798 | 35.419 ± 1.967 | 1.48× |
+| File indexed update commit | 20,000 | 17.239 ± 1.891 | 12.326 ± 0.735 | 1.40× |
+| File range delete commit | 20,000 | 14.822 ± 0.697 | 10.931 ± 0.539 | 1.36× |
+| File update and delete rollback | 20,000 | 3.256 ± 0.078 | 2.709 ± 0.059 | 1.20× |
+| File key hits and misses | 20,000 | 4.411 ± 0.072 | 2.895 ± 0.052 | 1.52× |
+| File secondary index | 20,000 | 4.105 ± 0.041 | 3.009 ± 0.050 | 1.36× |
+| File primary key ranges | 20,000 | 3.177 ± 0.121 | 2.599 ± 0.082 | 1.22× |
+| File aggregate | 20,000 | 7.419 ± 0.072 | 3.144 ± 0.097 | 2.36× |
+| File numeric filter | 20,000 | 7.741 ± 0.057 | 3.732 ± 0.092 | 2.07× |
+| File text filter | 20,000 | 10.050 ± 0.094 | 4.370 ± 0.058 | 2.30× |
+| File group by | 20,000 | 16.491 ± 0.179 | 3.971 ± 0.090 | 4.15× |
+| File inner join | 20,000 | 3.109 ± 0.059 | 2.552 ± 0.029 | 1.22× |
+| File sort with limit | 20,000 | 6.167 ± 0.154 | 3.242 ± 0.164 | 1.90× |
+| File top 3 per team | 20,000 | 9.732 ± 0.129 | 3.236 ± 0.100 | 3.01× |
+| File filtered aggregate | 20,000 | 6.663 ± 0.074 | 3.348 ± 0.093 | 1.99× |
+| File date bucketing | 20,000 | 5.229 ± 0.048 | 3.143 ± 0.066 | 1.66× |
+| File json extraction | 20,000 | 6.660 ± 0.080 | 3.489 ± 0.079 | 1.91× |
+| File reopen and key hit | 20,000 | 2.517 ± 0.050 | 2.373 ± 0.020 | 1.06× |
+| Memory bulk insert | 100,000 | 57.409 ± 0.653 | 30.245 ± 0.418 | 1.90× |
+| File bulk create | 100,000 | 88.906 ± 2.567 | 42.144 ± 1.467 | 2.11× |
+| File bulk append | 100,000 | 19.627 ± 1.172 | 14.404 ± 1.124 | 1.36× |
+| File small commits | 100,000 | 50.349 ± 2.523 | 40.761 ± 1.721 | 1.24× |
+| File indexed update commit | 100,000 | 18.966 ± 1.731 | 15.494 ± 1.697 | 1.22× |
+| File range delete commit | 100,000 | 18.540 ± 1.183 | 15.776 ± 1.423 | 1.18× |
+| File update and delete rollback | 100,000 | 4.009 ± 0.431 | 3.387 ± 0.251 | 1.18× |
+| File key hits and misses | 100,000 | 5.005 ± 0.059 | 3.340 ± 0.103 | 1.50× |
+| File secondary index | 100,000 | 17.271 ± 0.157 | 5.521 ± 0.145 | 3.13× |
+| File primary key ranges | 100,000 | 3.534 ± 0.075 | 2.945 ± 0.054 | 1.20× |
+| File aggregate | 100,000 | 28.859 ± 0.541 | 5.880 ± 0.161 | 4.91× |
+| File numeric filter | 100,000 | 31.805 ± 0.287 | 8.949 ± 0.218 | 3.55× |
+| File text filter | 100,000 | 44.242 ± 1.079 | 12.119 ± 0.159 | 3.65× |
+| File group by | 100,000 | 103.535 ± 1.319 | 10.949 ± 0.140 | 9.46× |
+| File inner join | 100,000 | 3.347 ± 0.084 | 2.726 ± 0.041 | 1.23× |
+| File sort with limit | 100,000 | 21.272 ± 0.200 | 6.387 ± 0.058 | 3.33× |
+| File top 3 per team | 100,000 | 46.084 ± 0.621 | 6.451 ± 0.105 | 7.14× |
+| File filtered aggregate | 100,000 | 31.513 ± 0.785 | 6.992 ± 0.180 | 4.51× |
+| File date bucketing | 100,000 | 20.302 ± 0.386 | 5.959 ± 0.119 | 3.41× |
+| File json extraction | 100,000 | 23.762 ± 0.425 | 7.825 ± 0.119 | 3.04× |
+| File reopen and key hit | 100,000 | 2.802 ± 0.104 | 2.677 ± 0.102 | 1.05× |
 
 ## Steady-state SQL time
 
-SQLite library 3.55.0 (`a5b51c3813d5`) and Blood SQLite (`1abd4f855ec2`). Each sample times SQL parsing, execution and output formatting against a populated in-memory database. Process startup, data loading and flushing stdout run outside the clock.
+SQLite library 3.55.0 (`a5b51c3813d5`) and Blood SQLite (`4cf689bc80df`). Each sample times SQL parsing, execution and output formatting against a populated in-memory database. Process startup, data loading and flushing stdout run outside the clock.
 
 | Workload | Events | SQLite (ms) | Blood SQLite (ms) | Ratio |
 | --- | ---: | ---: | ---: | ---: |
-| Key hits and misses | 1,000 | 0.324 ± 0.002 | 0.263 ± 0.002 | 1.23× |
-| Secondary index | 1,000 | 0.080 ± 0.001 | 0.051 ± 0.001 | 1.57× |
-| Primary key ranges | 1,000 | 0.216 ± 0.002 | 0.116 ± 0.001 | 1.87× |
-| Aggregate | 1,000 | 0.232 ± 0.004 | 0.037 ± 0.001 | 6.23× |
-| Numeric filter | 1,000 | 0.246 ± 0.002 | 0.060 ± 0.002 | 4.08× |
-| Text filter | 1,000 | 0.371 ± 0.004 | 0.087 ± 0.003 | 4.29× |
-| Group by | 1,000 | 0.563 ± 0.004 | 0.119 ± 0.002 | 4.74× |
-| Inner join | 1,000 | 0.280 ± 0.001 | 0.135 ± 0.002 | 2.07× |
-| Sort with limit | 1,000 | 0.331 ± 0.002 | 0.089 ± 0.001 | 3.71× |
-| Top 3 per team | 1,000 | 0.338 ± 0.002 | 0.060 ± 0.002 | 5.63× |
-| Filtered aggregate | 1,000 | 0.173 ± 0.002 | 0.048 ± 0.002 | 3.57× |
-| Date bucketing | 1,000 | 0.128 ± 0.002 | 0.029 ± 0.002 | 4.45× |
-| JSON extraction | 1,000 | 0.200 ± 0.003 | 0.032 ± 0.002 | 6.21× |
-| Bulk append | 1,000 | 0.140 ± 0.001 | 0.053 ± 0.001 | 2.63× |
-| Small commits | 1,000 | 0.037 ± 0.000 | 0.028 ± 0.001 | 1.31× |
-| Indexed update commit | 1,000 | 0.071 ± 0.002 | 0.034 ± 0.002 | 2.10× |
-| Range delete commit | 1,000 | 0.042 ± 0.001 | 0.022 ± 0.002 | 1.85× |
-| Update and delete rollback | 1,000 | 0.041 ± 0.000 | 0.030 ± 0.002 | 1.38× |
-| Key hits and misses | 5,000 | 0.338 ± 0.008 | 0.261 ± 0.002 | 1.29× |
-| Secondary index | 5,000 | 0.263 ± 0.006 | 0.081 ± 0.002 | 3.23× |
-| Primary key ranges | 5,000 | 0.225 ± 0.006 | 0.114 ± 0.002 | 1.97× |
-| Aggregate | 5,000 | 1.128 ± 0.017 | 0.092 ± 0.002 | 12.30× |
-| Numeric filter | 5,000 | 1.208 ± 0.015 | 0.173 ± 0.003 | 6.97× |
-| Text filter | 5,000 | 1.788 ± 0.019 | 0.294 ± 0.001 | 6.07× |
-| Group by | 5,000 | 2.912 ± 0.030 | 0.310 ± 0.005 | 9.40× |
-| Inner join | 5,000 | 0.287 ± 0.006 | 0.134 ± 0.002 | 2.15× |
-| Sort with limit | 5,000 | 1.017 ± 0.003 | 0.157 ± 0.002 | 6.47× |
-| Top 3 per team | 5,000 | 1.657 ± 0.011 | 0.117 ± 0.004 | 14.17× |
-| Filtered aggregate | 5,000 | 0.829 ± 0.009 | 0.100 ± 0.001 | 8.31× |
-| Date bucketing | 5,000 | 0.600 ± 0.009 | 0.061 ± 0.003 | 9.85× |
-| JSON extraction | 5,000 | 0.986 ± 0.007 | 0.103 ± 0.003 | 9.58× |
-| Bulk append | 5,000 | 0.173 ± 0.004 | 0.046 ± 0.003 | 3.74× |
-| Small commits | 5,000 | 0.048 ± 0.003 | 0.029 ± 0.002 | 1.64× |
-| Indexed update commit | 5,000 | 0.141 ± 0.003 | 0.048 ± 0.002 | 2.95× |
-| Range delete commit | 5,000 | 0.077 ± 0.003 | 0.027 ± 0.002 | 2.84× |
-| Update and delete rollback | 5,000 | 0.046 ± 0.002 | 0.030 ± 0.003 | 1.55× |
-| Key hits and misses | 20,000 | 0.363 ± 0.007 | 0.267 ± 0.002 | 1.36× |
-| Secondary index | 20,000 | 1.012 ± 0.008 | 0.235 ± 0.003 | 4.31× |
-| Primary key ranges | 20,000 | 0.246 ± 0.005 | 0.117 ± 0.003 | 2.10× |
-| Aggregate | 20,000 | 4.564 ± 0.067 | 0.332 ± 0.006 | 13.75× |
-| Numeric filter | 20,000 | 4.848 ± 0.021 | 0.631 ± 0.012 | 7.69× |
-| Text filter | 20,000 | 7.271 ± 0.071 | 1.178 ± 0.015 | 6.17× |
-| Group by | 20,000 | 14.059 ± 0.120 | 1.246 ± 0.072 | 11.28× |
-| Inner join | 20,000 | 0.313 ± 0.005 | 0.145 ± 0.004 | 2.16× |
-| Sort with limit | 20,000 | 3.372 ± 0.026 | 0.368 ± 0.012 | 9.15× |
-| Top 3 per team | 20,000 | 6.884 ± 0.028 | 0.357 ± 0.004 | 19.26× |
-| Filtered aggregate | 20,000 | 3.868 ± 0.015 | 0.322 ± 0.007 | 12.01× |
-| Date bucketing | 20,000 | 2.454 ± 0.017 | 0.213 ± 0.004 | 11.53× |
-| JSON extraction | 20,000 | 4.003 ± 0.059 | 0.392 ± 0.009 | 10.20× |
-| Bulk append | 20,000 | 0.272 ± 0.004 | 0.051 ± 0.004 | 5.27× |
-| Small commits | 20,000 | 0.059 ± 0.003 | 0.034 ± 0.003 | 1.73× |
-| Indexed update commit | 20,000 | 0.169 ± 0.006 | 0.059 ± 0.004 | 2.85× |
-| Range delete commit | 20,000 | 0.112 ± 0.004 | 0.047 ± 0.005 | 2.37× |
-| Update and delete rollback | 20,000 | 0.058 ± 0.001 | 0.039 ± 0.003 | 1.49× |
-| Key hits and misses | 100,000 | 0.360 ± 0.010 | 0.328 ± 0.005 | 1.10× |
-| Secondary index | 100,000 | 5.210 ± 0.059 | 2.158 ± 0.028 | 2.41× |
-| Primary key ranges | 100,000 | 0.245 ± 0.004 | 0.142 ± 0.004 | 1.73× |
-| Aggregate | 100,000 | 23.503 ± 0.350 | 4.214 ± 0.052 | 5.58× |
-| Numeric filter | 100,000 | 24.745 ± 0.180 | 5.849 ± 0.062 | 4.23× |
-| Text filter | 100,000 | 37.105 ± 0.272 | 11.181 ± 0.069 | 3.32× |
-| Group by | 100,000 | 99.064 ± 3.955 | 10.518 ± 0.281 | 9.42× |
-| Inner join | 100,000 | 0.308 ± 0.005 | 0.156 ± 0.006 | 1.97× |
-| Sort with limit | 100,000 | 16.070 ± 0.301 | 2.862 ± 0.017 | 5.61× |
-| Top 3 per team | 100,000 | 41.971 ± 0.162 | 3.094 ± 0.177 | 13.57× |
-| Filtered aggregate | 100,000 | 26.439 ± 0.224 | 3.426 ± 0.068 | 7.72× |
-| Date bucketing | 100,000 | 16.045 ± 0.396 | 1.892 ± 0.028 | 8.48× |
-| JSON extraction | 100,000 | 20.366 ± 0.281 | 2.754 ± 0.110 | 7.39× |
-| Bulk append | 100,000 | 0.638 ± 0.004 | 0.348 ± 0.002 | 1.84× |
-| Small commits | 100,000 | 0.060 ± 0.004 | 0.046 ± 0.002 | 1.31× |
-| Indexed update commit | 100,000 | 0.214 ± 0.005 | 0.092 ± 0.002 | 2.33× |
-| Range delete commit | 100,000 | 0.157 ± 0.003 | 0.116 ± 0.004 | 1.35× |
-| Update and delete rollback | 100,000 | 0.066 ± 0.002 | 0.048 ± 0.002 | 1.38× |
+| Key hits and misses | 1,000 | 0.322 ± 0.003 | 0.284 ± 0.003 | 1.13× |
+| Secondary index | 1,000 | 0.080 ± 0.001 | 0.052 ± 0.001 | 1.55× |
+| Primary key ranges | 1,000 | 0.235 ± 0.006 | 0.123 ± 0.003 | 1.91× |
+| Aggregate | 1,000 | 0.231 ± 0.004 | 0.038 ± 0.002 | 6.09× |
+| Numeric filter | 1,000 | 0.247 ± 0.003 | 0.063 ± 0.002 | 3.94× |
+| Text filter | 1,000 | 0.378 ± 0.012 | 0.090 ± 0.003 | 4.22× |
+| Group by | 1,000 | 0.590 ± 0.013 | 0.125 ± 0.005 | 4.73× |
+| Inner join | 1,000 | 0.281 ± 0.002 | 0.137 ± 0.001 | 2.05× |
+| Sort with limit | 1,000 | 0.333 ± 0.005 | 0.092 ± 0.003 | 3.62× |
+| Top 3 per team | 1,000 | 0.341 ± 0.003 | 0.063 ± 0.003 | 5.43× |
+| Filtered aggregate | 1,000 | 0.173 ± 0.002 | 0.048 ± 0.002 | 3.59× |
+| Date bucketing | 1,000 | 0.130 ± 0.002 | 0.030 ± 0.003 | 4.30× |
+| JSON extraction | 1,000 | 0.203 ± 0.003 | 0.036 ± 0.003 | 5.69× |
+| Bulk append | 1,000 | 0.140 ± 0.002 | 0.051 ± 0.003 | 2.75× |
+| Small commits | 1,000 | 0.037 ± 0.001 | 0.030 ± 0.002 | 1.23× |
+| Indexed update commit | 1,000 | 0.072 ± 0.001 | 0.034 ± 0.003 | 2.11× |
+| Range delete commit | 1,000 | 0.042 ± 0.001 | 0.023 ± 0.002 | 1.82× |
+| Update and delete rollback | 1,000 | 0.041 ± 0.001 | 0.031 ± 0.002 | 1.34× |
+| Key hits and misses | 5,000 | 0.351 ± 0.006 | 0.285 ± 0.005 | 1.23× |
+| Secondary index | 5,000 | 0.271 ± 0.009 | 0.084 ± 0.003 | 3.22× |
+| Primary key ranges | 5,000 | 0.231 ± 0.007 | 0.114 ± 0.004 | 2.03× |
+| Aggregate | 5,000 | 1.155 ± 0.013 | 0.096 ± 0.002 | 12.08× |
+| Numeric filter | 5,000 | 1.230 ± 0.011 | 0.177 ± 0.002 | 6.95× |
+| Text filter | 5,000 | 1.841 ± 0.011 | 0.302 ± 0.005 | 6.10× |
+| Group by | 5,000 | 2.970 ± 0.031 | 0.322 ± 0.005 | 9.21× |
+| Inner join | 5,000 | 0.300 ± 0.007 | 0.134 ± 0.003 | 2.24× |
+| Sort with limit | 5,000 | 1.036 ± 0.013 | 0.159 ± 0.004 | 6.50× |
+| Top 3 per team | 5,000 | 1.687 ± 0.015 | 0.120 ± 0.006 | 14.10× |
+| Filtered aggregate | 5,000 | 0.854 ± 0.007 | 0.102 ± 0.004 | 8.33× |
+| Date bucketing | 5,000 | 0.614 ± 0.004 | 0.064 ± 0.003 | 9.64× |
+| JSON extraction | 5,000 | 1.011 ± 0.006 | 0.107 ± 0.003 | 9.41× |
+| Bulk append | 5,000 | 0.186 ± 0.004 | 0.044 ± 0.003 | 4.22× |
+| Small commits | 5,000 | 0.051 ± 0.002 | 0.032 ± 0.003 | 1.56× |
+| Indexed update commit | 5,000 | 0.146 ± 0.004 | 0.048 ± 0.003 | 3.05× |
+| Range delete commit | 5,000 | 0.081 ± 0.003 | 0.028 ± 0.002 | 2.87× |
+| Update and delete rollback | 5,000 | 0.048 ± 0.002 | 0.033 ± 0.003 | 1.47× |
+| Key hits and misses | 20,000 | 0.364 ± 0.003 | 0.294 ± 0.006 | 1.24× |
+| Secondary index | 20,000 | 1.036 ± 0.004 | 0.238 ± 0.005 | 4.36× |
+| Primary key ranges | 20,000 | 0.249 ± 0.006 | 0.122 ± 0.004 | 2.04× |
+| Aggregate | 20,000 | 4.690 ± 0.042 | 0.338 ± 0.007 | 13.86× |
+| Numeric filter | 20,000 | 4.965 ± 0.046 | 0.662 ± 0.008 | 7.51× |
+| Text filter | 20,000 | 7.462 ± 0.072 | 1.207 ± 0.013 | 6.18× |
+| Group by | 20,000 | 14.011 ± 0.137 | 1.181 ± 0.018 | 11.86× |
+| Inner join | 20,000 | 0.314 ± 0.004 | 0.141 ± 0.006 | 2.22× |
+| Sort with limit | 20,000 | 3.435 ± 0.025 | 0.371 ± 0.007 | 9.27× |
+| Top 3 per team | 20,000 | 6.992 ± 0.038 | 0.376 ± 0.009 | 18.59× |
+| Filtered aggregate | 20,000 | 3.918 ± 0.043 | 0.339 ± 0.008 | 11.56× |
+| Date bucketing | 20,000 | 2.526 ± 0.024 | 0.229 ± 0.012 | 11.01× |
+| JSON extraction | 20,000 | 4.037 ± 0.028 | 0.408 ± 0.004 | 9.89× |
+| Bulk append | 20,000 | 0.281 ± 0.005 | 0.051 ± 0.002 | 5.49× |
+| Small commits | 20,000 | 0.062 ± 0.002 | 0.036 ± 0.005 | 1.74× |
+| Indexed update commit | 20,000 | 0.173 ± 0.005 | 0.062 ± 0.003 | 2.82× |
+| Range delete commit | 20,000 | 0.112 ± 0.003 | 0.047 ± 0.003 | 2.35× |
+| Update and delete rollback | 20,000 | 0.058 ± 0.003 | 0.040 ± 0.004 | 1.45× |
+| Key hits and misses | 100,000 | 0.384 ± 0.011 | 0.336 ± 0.009 | 1.14× |
+| Secondary index | 100,000 | 5.324 ± 0.045 | 2.510 ± 0.153 | 2.12× |
+| Primary key ranges | 100,000 | 0.249 ± 0.008 | 0.156 ± 0.005 | 1.60× |
+| Aggregate | 100,000 | 23.683 ± 0.319 | 4.877 ± 0.206 | 4.86× |
+| Numeric filter | 100,000 | 25.121 ± 0.295 | 6.414 ± 0.398 | 3.92× |
+| Text filter | 100,000 | 37.754 ± 0.162 | 12.531 ± 0.514 | 3.01× |
+| Group by | 100,000 | 98.535 ± 2.623 | 13.638 ± 0.865 | 7.22× |
+| Inner join | 100,000 | 0.312 ± 0.004 | 0.165 ± 0.004 | 1.90× |
+| Sort with limit | 100,000 | 16.415 ± 0.243 | 3.024 ± 0.076 | 5.43× |
+| Top 3 per team | 100,000 | 42.223 ± 0.314 | 3.390 ± 0.165 | 12.45× |
+| Filtered aggregate | 100,000 | 27.134 ± 0.508 | 4.395 ± 0.173 | 6.17× |
+| Date bucketing | 100,000 | 16.030 ± 0.360 | 2.117 ± 0.078 | 7.57× |
+| JSON extraction | 100,000 | 20.452 ± 0.223 | 2.576 ± 0.043 | 7.94× |
+| Bulk append | 100,000 | 0.642 ± 0.005 | 0.332 ± 0.010 | 1.94× |
+| Small commits | 100,000 | 0.063 ± 0.004 | 0.049 ± 0.003 | 1.29× |
+| Indexed update commit | 100,000 | 0.215 ± 0.006 | 0.095 ± 0.004 | 2.26× |
+| Range delete commit | 100,000 | 0.155 ± 0.009 | 0.118 ± 0.003 | 1.31× |
+| Update and delete rollback | 100,000 | 0.069 ± 0.001 | 0.050 ± 0.002 | 1.39× |

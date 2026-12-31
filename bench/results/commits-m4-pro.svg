@@ -1,0 +1,293 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1343" role="img" aria-labelledby="title desc">
+<title id="title">Default disk commits</title>
+<desc id="desc">CLI medians in milliseconds. Dots show SQLite time divided by Blood time. Horizontal lines are per-workload 95% paired bootstrap intervals. Gray intervals include parity.</desc>
+<rect width="100%" height="100%" fill="#FFFFFF"/>
+<g font-family="system-ui,sans-serif" style="font-variant-numeric:tabular-nums">
+<text x="30" y="48" font-size="31" fill="#18293D" font-weight="700" text-anchor="start">Default disk commits</text>
+<text x="30" y="80" font-size="18" fill="#536679" font-weight="400" text-anchor="start">Blood SQLite 0.4.0 and SQLite 3.55.0   /   30 workloads   /   40 measured pairs per workload</text>
+<text x="453" y="120" font-size="16" fill="#12629B" font-weight="600" text-anchor="end">SQLite faster</text>
+<text x="569" y="120" font-size="16" fill="#B33343" font-weight="600" text-anchor="start">Blood faster</text>
+<path d="M30 167H1050M30 1264H1050" stroke="#BECAD4"/>
+<text x="30" y="150" font-size="16" fill="#536679" font-weight="600" text-anchor="start">Workload</text>
+<text x="825" y="150" font-size="16" fill="#536679" font-weight="600" text-anchor="end">SQLite ms</text>
+<text x="936" y="150" font-size="16" fill="#536679" font-weight="600" text-anchor="end">Blood ms</text>
+<text x="1051" y="150" font-size="16" fill="#536679" font-weight="600" text-anchor="end">Ratio</text>
+<path d="M319 167V1264" stroke="#E3EAF0"/>
+<text x="319.0" y="150" font-size="15" fill="#536679" font-weight="500" text-anchor="middle">0.5×</text>
+<path d="M511 167V1264" stroke="#8495A6"/>
+<text x="511.0" y="150" font-size="15" fill="#536679" font-weight="500" text-anchor="middle">1×</text>
+<path d="M703 167V1264" stroke="#E3EAF0"/>
+<text x="703.0" y="150" font-size="15" fill="#536679" font-weight="500" text-anchor="middle">2×</text>
+<g>
+<title>plain/autocommit-32 · 95% interval [1.294, 1.406]</title>
+<text x="30" y="190" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">plain/autocommit-32</text>
+<path d="M582.32 184H605.42" stroke="#B33343" stroke-width="3"/>
+<circle cx="597.35" cy="184" r="5" fill="#B33343"/>
+<text x="825" y="190" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">11.145</text>
+<text x="936" y="190" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">8.160</text>
+<text x="1051" y="190" font-size="17" fill="#B33343" font-weight="600" text-anchor="end">1.37×</text>
+</g>
+<g>
+<title>new/indexed · 95% interval [1.256, 1.375]</title>
+<text x="30" y="226" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">new/indexed</text>
+<path d="M574.15 220H599.14" stroke="#B33343" stroke-width="3"/>
+<circle cx="588.44" cy="220" r="5" fill="#B33343"/>
+<text x="825" y="226" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">10.134</text>
+<text x="936" y="226" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">7.662</text>
+<text x="1051" y="226" font-size="17" fill="#B33343" font-weight="600" text-anchor="end">1.32×</text>
+</g>
+<g>
+<title>queue/autocommit-32 · 95% interval [1.146, 1.288]</title>
+<text x="30" y="262" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/autocommit-32</text>
+<path d="M548.79 256H581.04" stroke="#B33343" stroke-width="3"/>
+<circle cx="567.91" cy="256" r="5" fill="#B33343"/>
+<text x="825" y="262" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">12.980</text>
+<text x="936" y="262" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">10.569</text>
+<text x="1051" y="262" font-size="17" fill="#B33343" font-weight="600" text-anchor="end">1.23×</text>
+</g>
+<g>
+<title>new/plain · 95% interval [1.143, 1.193]</title>
+<text x="30" y="298" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">new/plain</text>
+<path d="M548.09 292H559.78" stroke="#B33343" stroke-width="3"/>
+<circle cx="552.44" cy="292" r="5" fill="#B33343"/>
+<text x="825" y="298" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">23.781</text>
+<text x="936" y="298" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">20.476</text>
+<text x="1051" y="298" font-size="17" fill="#B33343" font-weight="600" text-anchor="end">1.16×</text>
+</g>
+<g>
+<title>small/index-wide · 95% interval [1.022, 1.190]</title>
+<text x="30" y="334" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">small/index-wide</text>
+<path d="M516.94 328H559.18" stroke="#B33343" stroke-width="3"/>
+<circle cx="540.10" cy="328" r="5" fill="#B33343"/>
+<text x="825" y="334" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.111</text>
+<text x="936" y="334" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.701</text>
+<text x="1051" y="334" font-size="17" fill="#B33343" font-weight="600" text-anchor="end">1.11×</text>
+</g>
+<g>
+<title>small/index-fixed · 95% interval [1.013, 1.207]</title>
+<text x="30" y="370" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">small/index-fixed</text>
+<path d="M514.53 364H563.11" stroke="#B33343" stroke-width="3"/>
+<circle cx="539.36" cy="364" r="5" fill="#B33343"/>
+<text x="825" y="370" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.091</text>
+<text x="936" y="370" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.693</text>
+<text x="1051" y="370" font-size="17" fill="#B33343" font-weight="600" text-anchor="end">1.11×</text>
+</g>
+<g>
+<title>small/mixed · 95% interval [0.995, 1.170]</title>
+<text x="30" y="406" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">small/mixed</text>
+<path d="M509.60 400H554.56" stroke="#536679" stroke-width="3"/>
+<circle cx="536.46" cy="400" r="5" fill="#536679"/>
+<text x="825" y="406" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.238</text>
+<text x="936" y="406" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.866</text>
+<text x="1051" y="406" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.10×</text>
+</g>
+<g>
+<title>plain/by-lane · 95% interval [1.028, 1.191]</title>
+<text x="30" y="442" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">plain/by-lane</text>
+<path d="M518.77 436H559.38" stroke="#B33343" stroke-width="3"/>
+<circle cx="534.11" cy="436" r="5" fill="#B33343"/>
+<text x="825" y="442" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.821</text>
+<text x="936" y="442" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.435</text>
+<text x="1051" y="442" font-size="17" fill="#B33343" font-weight="600" text-anchor="end">1.09×</text>
+</g>
+<g>
+<title>small/grow-text · 95% interval [0.960, 1.137]</title>
+<text x="30" y="478" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">small/grow-text</text>
+<path d="M499.67 472H546.50" stroke="#536679" stroke-width="3"/>
+<circle cx="531.60" cy="472" r="5" fill="#536679"/>
+<text x="825" y="478" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.700</text>
+<text x="936" y="478" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.435</text>
+<text x="1051" y="478" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.08×</text>
+</g>
+<g>
+<title>queue/by-lane · 95% interval [0.971, 1.121]</title>
+<text x="30" y="514" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/by-lane</text>
+<path d="M502.74 508H542.65" stroke="#536679" stroke-width="3"/>
+<circle cx="521.93" cy="508" r="5" fill="#536679"/>
+<text x="825" y="514" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.665</text>
+<text x="936" y="514" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.484</text>
+<text x="1051" y="514" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.04×</text>
+</g>
+<g>
+<title>plain/autocommit · 95% interval [0.983, 1.114]</title>
+<text x="30" y="550" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">plain/autocommit</text>
+<path d="M506.21 544H541.02" stroke="#536679" stroke-width="3"/>
+<circle cx="521.27" cy="544" r="5" fill="#536679"/>
+<text x="825" y="550" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.513</text>
+<text x="936" y="550" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.349</text>
+<text x="1051" y="550" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.04×</text>
+</g>
+<g>
+<title>plain/point · 95% interval [0.948, 1.064]</title>
+<text x="30" y="586" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">plain/point</text>
+<path d="M496.33 580H528.28" stroke="#536679" stroke-width="3"/>
+<circle cx="514.81" cy="580" r="5" fill="#536679"/>
+<text x="825" y="586" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.949</text>
+<text x="936" y="586" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.895</text>
+<text x="1051" y="586" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.01×</text>
+</g>
+<g>
+<title>queue/batch-32 · 95% interval [0.979, 1.101]</title>
+<text x="30" y="622" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/batch-32</text>
+<path d="M505.10 616H537.65" stroke="#536679" stroke-width="3"/>
+<circle cx="513.30" cy="616" r="5" fill="#536679"/>
+<text x="825" y="622" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.524</text>
+<text x="936" y="622" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.486</text>
+<text x="1051" y="622" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.01×</text>
+</g>
+<g>
+<title>plain/mixed · 95% interval [0.965, 1.056]</title>
+<text x="30" y="658" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">plain/mixed</text>
+<path d="M501.05 652H526.02" stroke="#536679" stroke-width="3"/>
+<circle cx="512.53" cy="652" r="5" fill="#536679"/>
+<text x="825" y="658" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.171</text>
+<text x="936" y="658" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.148</text>
+<text x="1051" y="658" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.01×</text>
+</g>
+<g>
+<title>queue/index-wide · 95% interval [0.920, 1.062]</title>
+<text x="30" y="694" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/index-wide</text>
+<path d="M488.03 688H527.56" stroke="#536679" stroke-width="3"/>
+<circle cx="511.25" cy="688" r="5" fill="#536679"/>
+<text x="825" y="694" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.330</text>
+<text x="936" y="694" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.326</text>
+<text x="1051" y="694" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.00×</text>
+</g>
+<g>
+<title>queue/index-fixed · 95% interval [0.935, 1.084]</title>
+<text x="30" y="730" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/index-fixed</text>
+<path d="M492.28 724H533.25" stroke="#536679" stroke-width="3"/>
+<circle cx="510.50" cy="724" r="5" fill="#536679"/>
+<text x="825" y="730" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.531</text>
+<text x="936" y="730" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.539</text>
+<text x="1051" y="730" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.00×</text>
+</g>
+<g>
+<title>wide-page/index-fixed · 95% interval [0.928, 1.095]</title>
+<text x="30" y="766" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">wide-page/index-fixed</text>
+<path d="M490.16 760H536.22" stroke="#536679" stroke-width="3"/>
+<circle cx="509.99" cy="760" r="5" fill="#536679"/>
+<text x="825" y="766" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.382</text>
+<text x="936" y="766" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.398</text>
+<text x="1051" y="766" font-size="17" fill="#536679" font-weight="600" text-anchor="end">1.00×</text>
+</g>
+<g>
+<title>queue/grow-text · 95% interval [0.928, 1.039]</title>
+<text x="30" y="802" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/grow-text</text>
+<path d="M490.25 796H521.71" stroke="#536679" stroke-width="3"/>
+<circle cx="508.07" cy="796" r="5" fill="#536679"/>
+<text x="825" y="802" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.497</text>
+<text x="936" y="802" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.544</text>
+<text x="1051" y="802" font-size="17" fill="#536679" font-weight="600" text-anchor="end">0.99×</text>
+</g>
+<g>
+<title>queue/delete · 95% interval [0.923, 1.042]</title>
+<text x="30" y="838" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/delete</text>
+<path d="M488.93 832H522.47" stroke="#536679" stroke-width="3"/>
+<circle cx="507.18" cy="832" r="5" fill="#536679"/>
+<text x="825" y="838" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.070</text>
+<text x="936" y="838" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.127</text>
+<text x="1051" y="838" font-size="17" fill="#536679" font-weight="600" text-anchor="end">0.99×</text>
+</g>
+<g>
+<title>queue/batch · 95% interval [0.922, 1.062]</title>
+<text x="30" y="874" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/batch</text>
+<path d="M488.43 868H527.75" stroke="#536679" stroke-width="3"/>
+<circle cx="506.70" cy="868" r="5" fill="#536679"/>
+<text x="825" y="874" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.923</text>
+<text x="936" y="874" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.985</text>
+<text x="1051" y="874" font-size="17" fill="#536679" font-weight="600" text-anchor="end">0.98×</text>
+</g>
+<g>
+<title>queue/autocommit · 95% interval [0.929, 1.083]</title>
+<text x="30" y="910" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/autocommit</text>
+<path d="M490.69 904H533.07" stroke="#536679" stroke-width="3"/>
+<circle cx="506.24" cy="904" r="5" fill="#536679"/>
+<text x="825" y="910" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.612</text>
+<text x="936" y="910" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.692</text>
+<text x="1051" y="910" font-size="17" fill="#536679" font-weight="600" text-anchor="end">0.98×</text>
+</g>
+<g>
+<title>wide-page/index-wide · 95% interval [0.907, 1.043]</title>
+<text x="30" y="946" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">wide-page/index-wide</text>
+<path d="M484.02 940H522.69" stroke="#536679" stroke-width="3"/>
+<circle cx="504.16" cy="940" r="5" fill="#536679"/>
+<text x="825" y="946" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.589</text>
+<text x="936" y="946" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.703</text>
+<text x="1051" y="946" font-size="17" fill="#536679" font-weight="600" text-anchor="end">0.98×</text>
+</g>
+<g>
+<title>queue/mixed · 95% interval [0.930, 1.036]</title>
+<text x="30" y="982" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/mixed</text>
+<path d="M490.83 976H520.92" stroke="#536679" stroke-width="3"/>
+<circle cx="500.16" cy="976" r="5" fill="#536679"/>
+<text x="825" y="982" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.501</text>
+<text x="936" y="982" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.681</text>
+<text x="1051" y="982" font-size="17" fill="#536679" font-weight="600" text-anchor="end">0.96×</text>
+</g>
+<g>
+<title>queue/point · 95% interval [0.867, 1.024]</title>
+<text x="30" y="1018" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">queue/point</text>
+<path d="M471.51 1012H517.63" stroke="#536679" stroke-width="3"/>
+<circle cx="497.74" cy="1012" r="5" fill="#536679"/>
+<text x="825" y="1018" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.761</text>
+<text x="936" y="1018" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.945</text>
+<text x="1051" y="1018" font-size="17" fill="#536679" font-weight="600" text-anchor="end">0.95×</text>
+</g>
+<g>
+<title>plain/batch-32 · 95% interval [0.900, 1.012]</title>
+<text x="30" y="1054" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">plain/batch-32</text>
+<path d="M481.83 1048H514.18" stroke="#536679" stroke-width="3"/>
+<circle cx="497.15" cy="1048" r="5" fill="#536679"/>
+<text x="825" y="1054" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.266</text>
+<text x="936" y="1054" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.484</text>
+<text x="1051" y="1054" font-size="17" fill="#536679" font-weight="600" text-anchor="end">0.95×</text>
+</g>
+<g>
+<title>plain/batch · 95% interval [0.859, 1.021]</title>
+<text x="30" y="1090" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">plain/batch</text>
+<path d="M468.87 1084H516.70" stroke="#536679" stroke-width="3"/>
+<circle cx="486.71" cy="1084" r="5" fill="#536679"/>
+<text x="825" y="1090" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">3.694</text>
+<text x="936" y="1090" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.033</text>
+<text x="1051" y="1090" font-size="17" fill="#536679" font-weight="600" text-anchor="end">0.92×</text>
+</g>
+<g>
+<title>large/index-fixed · 95% interval [0.819, 0.870]</title>
+<text x="30" y="1126" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">large/index-fixed</text>
+<path d="M455.58 1120H472.54" stroke="#12629B" stroke-width="3"/>
+<circle cx="467.29" cy="1120" r="5" fill="#12629B"/>
+<text x="825" y="1126" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">6.944</text>
+<text x="936" y="1126" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">8.131</text>
+<text x="1051" y="1126" font-size="17" fill="#12629B" font-weight="600" text-anchor="end">0.85×</text>
+</g>
+<g>
+<title>large/mixed · 95% interval [0.718, 0.874]</title>
+<text x="30" y="1162" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">large/mixed</text>
+<path d="M419.40 1156H473.74" stroke="#12629B" stroke-width="3"/>
+<circle cx="438.88" cy="1156" r="5" fill="#12629B"/>
+<text x="825" y="1162" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">5.747</text>
+<text x="936" y="1162" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">7.457</text>
+<text x="1051" y="1162" font-size="17" fill="#12629B" font-weight="600" text-anchor="end">0.77×</text>
+</g>
+<g>
+<title>archive/point · 95% interval [0.692, 0.769]</title>
+<text x="30" y="1198" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">archive/point</text>
+<path d="M409.15 1192H438.19" stroke="#12629B" stroke-width="3"/>
+<circle cx="427.79" cy="1192" r="5" fill="#12629B"/>
+<text x="825" y="1198" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.463</text>
+<text x="936" y="1198" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">6.027</text>
+<text x="1051" y="1198" font-size="17" fill="#12629B" font-weight="600" text-anchor="end">0.74×</text>
+</g>
+<g>
+<title>archive/delete · 95% interval [0.663, 0.752]</title>
+<text x="30" y="1234" font-size="17" fill="#18293D" font-weight="400" text-anchor="start">archive/delete</text>
+<path d="M396.96 1228H432.04" stroke="#12629B" stroke-width="3"/>
+<circle cx="413.49" cy="1228" r="5" fill="#12629B"/>
+<text x="825" y="1234" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">4.300</text>
+<text x="936" y="1234" font-size="17" fill="#18293D" font-weight="400" text-anchor="end">6.115</text>
+<text x="1051" y="1234" font-size="17" fill="#12629B" font-weight="600" text-anchor="end">0.70×</text>
+</g>
+<text x="30" y="1295" font-size="16" fill="#536679" font-weight="400" text-anchor="start">Dots show SQLite median ÷ Blood median. Lines show 95% paired bootstrap intervals.</text>
+<text x="30" y="1319" font-size="16" fill="#536679" font-weight="400" text-anchor="start">Gray intervals include 1×. Each timing includes startup, SQL and all commits for one script.</text>
+</g></svg>

@@ -1,8 +1,8 @@
 {
   "kind": "macos-cli-peak-rss",
-  "started_at_utc": "2026-12-30T18:22:42+00:00",
+  "started_at_utc": "2026-12-31T02:46:11+00:00",
   "source": {
-    "git_revision": "49330a482b7b37bcd42e75beaf8453ddb56331c5",
+    "git_revision": "fde8ee6fae88caccc16d7bc9b26d3473ab0780c7",
     "working_tree_dirty": false
   },
   "os": "Darwin",
@@ -32,7 +32,7 @@
           ],
           "bytes": {
             "sqlite3": 2834432,
-            "blood-sqlite": 2424832
+            "blood-sqlite": 2654208
           }
         },
         {
@@ -41,7 +41,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2424832,
+            "blood-sqlite": 2654208,
             "sqlite3": 2834432
           }
         },
@@ -52,7 +52,7 @@
           ],
           "bytes": {
             "sqlite3": 2834432,
-            "blood-sqlite": 2424832
+            "blood-sqlite": 2654208
           }
         },
         {
@@ -61,7 +61,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2424832,
+            "blood-sqlite": 2654208,
             "sqlite3": 2834432
           }
         },
@@ -72,7 +72,7 @@
           ],
           "bytes": {
             "sqlite3": 2834432,
-            "blood-sqlite": 2424832
+            "blood-sqlite": 2654208
           }
         },
         {
@@ -81,7 +81,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2424832,
+            "blood-sqlite": 2654208,
             "sqlite3": 2834432
           }
         }
@@ -107,8 +107,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 9601024,
-            "sqlite3": 9895936
+            "blood-sqlite": 9895936,
+            "sqlite3": 9846784
           }
         },
         {
@@ -117,8 +117,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 9945088,
-            "blood-sqlite": 9601024
+            "sqlite3": 9846784,
+            "blood-sqlite": 9895936
           }
         },
         {
@@ -127,27 +127,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 9617408,
-            "sqlite3": 9961472
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 9863168,
-            "blood-sqlite": 9617408
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 9617408,
+            "blood-sqlite": 9895936,
             "sqlite3": 9863168
           }
         },
@@ -157,8 +137,28 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 9961472,
-            "blood-sqlite": 9617408
+            "sqlite3": 9863168,
+            "blood-sqlite": 9895936
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 9895936,
+            "sqlite3": 9846784
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 9846784,
+            "blood-sqlite": 9895936
           }
         }
       ]
@@ -183,8 +183,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7962624,
-            "blood-sqlite": 13631488
+            "sqlite3": 7831552,
+            "blood-sqlite": 13582336
           }
         },
         {
@@ -193,8 +193,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 13352960,
-            "sqlite3": 7946240
+            "blood-sqlite": 13582336,
+            "sqlite3": 7815168
           }
         },
         {
@@ -203,8 +203,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7962624,
-            "blood-sqlite": 13336576
+            "sqlite3": 7831552,
+            "blood-sqlite": 13582336
           }
         },
         {
@@ -213,8 +213,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 13303808,
-            "sqlite3": 7962624
+            "blood-sqlite": 13582336,
+            "sqlite3": 7815168
           }
         },
         {
@@ -223,8 +223,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7946240,
-            "blood-sqlite": 13320192
+            "sqlite3": 7831552,
+            "blood-sqlite": 13582336
           }
         },
         {
@@ -233,8 +233,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 13320192,
-            "sqlite3": 7864320
+            "blood-sqlite": 13582336,
+            "sqlite3": 7831552
           }
         }
       ]
@@ -259,8 +259,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11632640,
-            "sqlite3": 4702208
+            "blood-sqlite": 13385728,
+            "sqlite3": 4669440
           }
         },
         {
@@ -269,8 +269,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 4702208,
-            "blood-sqlite": 11632640
+            "sqlite3": 4669440,
+            "blood-sqlite": 13352960
           }
         },
         {
@@ -279,8 +279,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11665408,
-            "sqlite3": 4702208
+            "blood-sqlite": 13369344,
+            "sqlite3": 4669440
           }
         },
         {
@@ -289,8 +289,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 4800512,
-            "blood-sqlite": 11665408
+            "sqlite3": 4669440,
+            "blood-sqlite": 13287424
           }
         },
         {
@@ -299,8 +299,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11632640,
-            "sqlite3": 4702208
+            "blood-sqlite": 13369344,
+            "sqlite3": 4669440
           }
         },
         {
@@ -309,8 +309,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 4702208,
-            "blood-sqlite": 11632640
+            "sqlite3": 4669440,
+            "blood-sqlite": 13369344
           }
         }
       ]
@@ -336,7 +336,7 @@
           ],
           "bytes": {
             "sqlite3": 3047424,
-            "blood-sqlite": 11583488
+            "blood-sqlite": 9863168
           }
         },
         {
@@ -345,7 +345,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11599872,
+            "blood-sqlite": 9895936,
             "sqlite3": 3047424
           }
         },
@@ -356,7 +356,7 @@
           ],
           "bytes": {
             "sqlite3": 3047424,
-            "blood-sqlite": 11599872
+            "blood-sqlite": 9879552
           }
         },
         {
@@ -365,7 +365,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11616256,
+            "blood-sqlite": 9814016,
             "sqlite3": 3047424
           }
         },
@@ -376,7 +376,7 @@
           ],
           "bytes": {
             "sqlite3": 3047424,
-            "blood-sqlite": 11616256
+            "blood-sqlite": 9961472
           }
         },
         {
@@ -385,7 +385,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11599872,
+            "blood-sqlite": 9863168,
             "sqlite3": 3047424
           }
         }
@@ -411,7 +411,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11763712,
+            "blood-sqlite": 11255808,
             "sqlite3": 3670016
           }
         },
@@ -422,7 +422,7 @@
           ],
           "bytes": {
             "sqlite3": 3670016,
-            "blood-sqlite": 11763712
+            "blood-sqlite": 11272192
           }
         },
         {
@@ -431,7 +431,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11780096,
+            "blood-sqlite": 11255808,
             "sqlite3": 3670016
           }
         },
@@ -442,7 +442,7 @@
           ],
           "bytes": {
             "sqlite3": 3670016,
-            "blood-sqlite": 11763712
+            "blood-sqlite": 11190272
           }
         },
         {
@@ -451,7 +451,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11763712,
+            "blood-sqlite": 11239424,
             "sqlite3": 3670016
           }
         },
@@ -462,7 +462,7 @@
           ],
           "bytes": {
             "sqlite3": 3670016,
-            "blood-sqlite": 11763712
+            "blood-sqlite": 11272192
           }
         }
       ]
@@ -488,7 +488,7 @@
           ],
           "bytes": {
             "sqlite3": 3571712,
-            "blood-sqlite": 11550720
+            "blood-sqlite": 11026432
           }
         },
         {
@@ -497,7 +497,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11550720,
+            "blood-sqlite": 11091968,
             "sqlite3": 3571712
           }
         },
@@ -508,7 +508,7 @@
           ],
           "bytes": {
             "sqlite3": 3571712,
-            "blood-sqlite": 11550720
+            "blood-sqlite": 11091968
           }
         },
         {
@@ -517,7 +517,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11550720,
+            "blood-sqlite": 11075584,
             "sqlite3": 3571712
           }
         },
@@ -528,7 +528,7 @@
           ],
           "bytes": {
             "sqlite3": 3571712,
-            "blood-sqlite": 11550720
+            "blood-sqlite": 11108352
           }
         },
         {
@@ -537,7 +537,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 11534336,
+            "blood-sqlite": 11075584,
             "sqlite3": 3571712
           }
         }
@@ -563,7 +563,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2883584,
+            "blood-sqlite": 3162112,
             "sqlite3": 3145728
           }
         },
@@ -574,7 +574,7 @@
           ],
           "bytes": {
             "sqlite3": 3162112,
-            "blood-sqlite": 2883584
+            "blood-sqlite": 3162112
           }
         },
         {
@@ -583,7 +583,27 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2883584,
+            "blood-sqlite": 3162112,
+            "sqlite3": 3162112
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 3145728,
+            "blood-sqlite": 3162112
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3162112,
             "sqlite3": 3145728
           }
         },
@@ -594,27 +614,7 @@
           ],
           "bytes": {
             "sqlite3": 3145728,
-            "blood-sqlite": 2883584
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 2883584,
-            "sqlite3": 3162112
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 3162112,
-            "blood-sqlite": 2883584
+            "blood-sqlite": 3162112
           }
         }
       ]
@@ -639,8 +639,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 3817472,
-            "blood-sqlite": 3014656
+            "sqlite3": 3801088,
+            "blood-sqlite": 3211264
           }
         },
         {
@@ -649,7 +649,27 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3014656,
+            "blood-sqlite": 3211264,
+            "sqlite3": 3801088
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 3784704,
+            "blood-sqlite": 3211264
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3211264,
             "sqlite3": 3801088
           }
         },
@@ -660,7 +680,7 @@
           ],
           "bytes": {
             "sqlite3": 3801088,
-            "blood-sqlite": 3014656
+            "blood-sqlite": 3211264
           }
         },
         {
@@ -669,27 +689,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3014656,
-            "sqlite3": 3817472
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 3801088,
-            "blood-sqlite": 3014656
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 3014656,
+            "blood-sqlite": 3211264,
             "sqlite3": 3801088
           }
         }
@@ -715,7 +715,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 5128192,
+            "blood-sqlite": 5095424,
             "sqlite3": 5423104
           }
         },
@@ -726,7 +726,7 @@
           ],
           "bytes": {
             "sqlite3": 5423104,
-            "blood-sqlite": 5128192
+            "blood-sqlite": 5095424
           }
         },
         {
@@ -735,7 +735,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 5128192,
+            "blood-sqlite": 5095424,
             "sqlite3": 5423104
           }
         },
@@ -746,7 +746,7 @@
           ],
           "bytes": {
             "sqlite3": 5423104,
-            "blood-sqlite": 5128192
+            "blood-sqlite": 5111808
           }
         },
         {
@@ -755,8 +755,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 5128192,
-            "sqlite3": 5439488
+            "blood-sqlite": 5095424,
+            "sqlite3": 5423104
           }
         },
         {
@@ -766,7 +766,7 @@
           ],
           "bytes": {
             "sqlite3": 5423104,
-            "blood-sqlite": 5128192
+            "blood-sqlite": 5095424
           }
         }
       ]
@@ -792,7 +792,7 @@
           ],
           "bytes": {
             "sqlite3": 3129344,
-            "blood-sqlite": 2998272
+            "blood-sqlite": 3178496
           }
         },
         {
@@ -801,7 +801,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2998272,
+            "blood-sqlite": 3178496,
             "sqlite3": 3129344
           }
         },
@@ -812,7 +812,7 @@
           ],
           "bytes": {
             "sqlite3": 3129344,
-            "blood-sqlite": 2998272
+            "blood-sqlite": 3178496
           }
         },
         {
@@ -821,7 +821,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2998272,
+            "blood-sqlite": 3178496,
             "sqlite3": 3129344
           }
         },
@@ -832,7 +832,7 @@
           ],
           "bytes": {
             "sqlite3": 3129344,
-            "blood-sqlite": 2998272
+            "blood-sqlite": 3178496
           }
         },
         {
@@ -841,7 +841,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2998272,
+            "blood-sqlite": 3178496,
             "sqlite3": 3129344
           }
         }
@@ -867,7 +867,27 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3424256,
+            "blood-sqlite": 3686400,
+            "sqlite3": 5455872
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5439488,
+            "blood-sqlite": 3702784
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3686400,
             "sqlite3": 5439488
           }
         },
@@ -878,7 +898,7 @@
           ],
           "bytes": {
             "sqlite3": 5455872,
-            "blood-sqlite": 3424256
+            "blood-sqlite": 3702784
           }
         },
         {
@@ -887,7 +907,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3424256,
+            "blood-sqlite": 3686400,
             "sqlite3": 5439488
           }
         },
@@ -897,28 +917,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 5439488,
-            "blood-sqlite": 3555328
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 3424256,
-            "sqlite3": 5439488
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 5439488,
-            "blood-sqlite": 3407872
+            "sqlite3": 5455872,
+            "blood-sqlite": 3686400
           }
         }
       ]
@@ -943,8 +943,48 @@
             "blood-sqlite"
           ],
           "bytes": {
+            "sqlite3": 5423104,
+            "blood-sqlite": 4014080
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 4014080,
+            "sqlite3": 5423104
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5423104,
+            "blood-sqlite": 4014080
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 4014080,
+            "sqlite3": 5423104
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
             "sqlite3": 5439488,
-            "blood-sqlite": 3735552
+            "blood-sqlite": 4014080
           }
         },
         {
@@ -953,47 +993,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3735552,
-            "sqlite3": 5423104
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 5423104,
-            "blood-sqlite": 3735552
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 3735552,
-            "sqlite3": 5423104
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 5423104,
-            "blood-sqlite": 3735552
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 3735552,
+            "blood-sqlite": 4014080,
             "sqlite3": 5423104
           }
         }
@@ -1019,7 +1019,27 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 4997120,
+            "blood-sqlite": 5275648,
+            "sqlite3": 5455872
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5455872,
+            "blood-sqlite": 5275648
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 5275648,
             "sqlite3": 5455872
           }
         },
@@ -1030,7 +1050,7 @@
           ],
           "bytes": {
             "sqlite3": 5439488,
-            "blood-sqlite": 4997120
+            "blood-sqlite": 5275648
           }
         },
         {
@@ -1039,7 +1059,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 4997120,
+            "blood-sqlite": 5275648,
             "sqlite3": 5439488
           }
         },
@@ -1049,28 +1069,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 5455872,
-            "blood-sqlite": 4997120
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 4997120,
-            "sqlite3": 5439488
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 5455872,
-            "blood-sqlite": 4997120
+            "sqlite3": 5439488,
+            "blood-sqlite": 5275648
           }
         }
       ]
@@ -1096,7 +1096,7 @@
           ],
           "bytes": {
             "sqlite3": 7602176,
-            "blood-sqlite": 3784704
+            "blood-sqlite": 4046848
           }
         },
         {
@@ -1105,27 +1105,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3784704,
-            "sqlite3": 7634944
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 7585792,
-            "blood-sqlite": 3784704
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 3784704,
+            "blood-sqlite": 4046848,
             "sqlite3": 7602176
           }
         },
@@ -1135,8 +1115,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7585792,
-            "blood-sqlite": 3784704
+            "sqlite3": 7602176,
+            "blood-sqlite": 4046848
           }
         },
         {
@@ -1145,7 +1125,27 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3784704,
+            "blood-sqlite": 4046848,
+            "sqlite3": 7602176
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 7602176,
+            "blood-sqlite": 4046848
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 4046848,
             "sqlite3": 7602176
           }
         }
@@ -1171,7 +1171,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2949120,
+            "blood-sqlite": 3194880,
             "sqlite3": 3080192
           }
         },
@@ -1181,8 +1181,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 3096576,
-            "blood-sqlite": 2949120
+            "sqlite3": 3080192,
+            "blood-sqlite": 3194880
           }
         },
         {
@@ -1191,8 +1191,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2949120,
-            "sqlite3": 3096576
+            "blood-sqlite": 3194880,
+            "sqlite3": 3080192
           }
         },
         {
@@ -1201,8 +1201,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 3096576,
-            "blood-sqlite": 2949120
+            "sqlite3": 3063808,
+            "blood-sqlite": 3194880
           }
         },
         {
@@ -1211,8 +1211,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2949120,
-            "sqlite3": 3096576
+            "blood-sqlite": 3194880,
+            "sqlite3": 3080192
           }
         },
         {
@@ -1222,7 +1222,7 @@
           ],
           "bytes": {
             "sqlite3": 3080192,
-            "blood-sqlite": 2949120
+            "blood-sqlite": 3194880
           }
         }
       ]
@@ -1247,8 +1247,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 5767168,
-            "blood-sqlite": 5210112
+            "sqlite3": 5636096,
+            "blood-sqlite": 5455872
           }
         },
         {
@@ -1257,8 +1257,28 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 5193728,
-            "sqlite3": 5767168
+            "blood-sqlite": 5455872,
+            "sqlite3": 5603328
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 5619712,
+            "blood-sqlite": 5455872
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 5455872,
+            "sqlite3": 5603328
           }
         },
         {
@@ -1268,7 +1288,7 @@
           ],
           "bytes": {
             "sqlite3": 5636096,
-            "blood-sqlite": 5210112
+            "blood-sqlite": 5455872
           }
         },
         {
@@ -1277,28 +1297,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 5210112,
-            "sqlite3": 5783552
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 5783552,
-            "blood-sqlite": 5210112
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 5210112,
-            "sqlite3": 5767168
+            "blood-sqlite": 5455872,
+            "sqlite3": 5619712
           }
         }
       ]
@@ -1323,27 +1323,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3768320,
-            "sqlite3": 7733248
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 7716864,
-            "blood-sqlite": 3751936
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 3735552,
+            "blood-sqlite": 3997696,
             "sqlite3": 7716864
           }
         },
@@ -1354,7 +1334,7 @@
           ],
           "bytes": {
             "sqlite3": 7716864,
-            "blood-sqlite": 3735552
+            "blood-sqlite": 3997696
           }
         },
         {
@@ -1363,8 +1343,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3751936,
-            "sqlite3": 7733248
+            "blood-sqlite": 3997696,
+            "sqlite3": 7716864
           }
         },
         {
@@ -1373,8 +1353,28 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7733248,
-            "blood-sqlite": 3735552
+            "sqlite3": 7716864,
+            "blood-sqlite": 3997696
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 3997696,
+            "sqlite3": 7716864
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 7716864,
+            "blood-sqlite": 3997696
           }
         }
       ]
@@ -1399,8 +1399,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7618560,
-            "blood-sqlite": 3899392
+            "sqlite3": 7602176,
+            "blood-sqlite": 4161536
           }
         },
         {
@@ -1409,27 +1409,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 4014080,
-            "sqlite3": 7618560
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 9699328,
-            "blood-sqlite": 3899392
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 3899392,
+            "blood-sqlite": 4161536,
             "sqlite3": 7602176
           }
         },
@@ -1439,8 +1419,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7716864,
-            "blood-sqlite": 3899392
+            "sqlite3": 7602176,
+            "blood-sqlite": 4161536
           }
         },
         {
@@ -1449,7 +1429,27 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3899392,
+            "blood-sqlite": 4161536,
+            "sqlite3": 7618560
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 7602176,
+            "blood-sqlite": 4161536
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 4161536,
             "sqlite3": 7602176
           }
         }
@@ -1475,8 +1475,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 4947968,
-            "sqlite3": 7618560
+            "blood-sqlite": 5242880,
+            "sqlite3": 7585792
           }
         },
         {
@@ -1485,8 +1485,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7618560,
-            "blood-sqlite": 4947968
+            "sqlite3": 7585792,
+            "blood-sqlite": 5242880
           }
         },
         {
@@ -1495,8 +1495,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 5095424,
-            "sqlite3": 7618560
+            "blood-sqlite": 5242880,
+            "sqlite3": 7585792
           }
         },
         {
@@ -1505,8 +1505,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7602176,
-            "blood-sqlite": 4964352
+            "sqlite3": 7585792,
+            "blood-sqlite": 5242880
           }
         },
         {
@@ -1515,8 +1515,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 4964352,
-            "sqlite3": 7618560
+            "blood-sqlite": 5259264,
+            "sqlite3": 7585792
           }
         },
         {
@@ -1525,8 +1525,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 7634944,
-            "blood-sqlite": 4964352
+            "sqlite3": 7585792,
+            "blood-sqlite": 5242880
           }
         }
       ]
@@ -1552,7 +1552,7 @@
           ],
           "bytes": {
             "sqlite3": 5472256,
-            "blood-sqlite": 3588096
+            "blood-sqlite": 3883008
           }
         },
         {
@@ -1561,7 +1561,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3588096,
+            "blood-sqlite": 3883008,
             "sqlite3": 5472256
           }
         },
@@ -1572,7 +1572,7 @@
           ],
           "bytes": {
             "sqlite3": 5472256,
-            "blood-sqlite": 3588096
+            "blood-sqlite": 3883008
           }
         },
         {
@@ -1581,8 +1581,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3588096,
-            "sqlite3": 5472256
+            "blood-sqlite": 3883008,
+            "sqlite3": 5455872
           }
         },
         {
@@ -1591,8 +1591,8 @@
             "blood-sqlite"
           ],
           "bytes": {
-            "sqlite3": 5505024,
-            "blood-sqlite": 3719168
+            "sqlite3": 5472256,
+            "blood-sqlite": 3883008
           }
         },
         {
@@ -1601,8 +1601,8 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 3588096,
-            "sqlite3": 5472256
+            "blood-sqlite": 3883008,
+            "sqlite3": 5455872
           }
         }
       ]
@@ -1627,7 +1627,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2703360,
+            "blood-sqlite": 2899968,
             "sqlite3": 2998272
           }
         },
@@ -1638,7 +1638,7 @@
           ],
           "bytes": {
             "sqlite3": 2998272,
-            "blood-sqlite": 2703360
+            "blood-sqlite": 2899968
           }
         },
         {
@@ -1647,27 +1647,7 @@
             "sqlite3"
           ],
           "bytes": {
-            "blood-sqlite": 2703360,
-            "sqlite3": 3178496
-          }
-        },
-        {
-          "order": [
-            "sqlite3",
-            "blood-sqlite"
-          ],
-          "bytes": {
-            "sqlite3": 2998272,
-            "blood-sqlite": 2703360
-          }
-        },
-        {
-          "order": [
-            "blood-sqlite",
-            "sqlite3"
-          ],
-          "bytes": {
-            "blood-sqlite": 2703360,
+            "blood-sqlite": 2899968,
             "sqlite3": 2998272
           }
         },
@@ -1678,7 +1658,27 @@
           ],
           "bytes": {
             "sqlite3": 2998272,
-            "blood-sqlite": 2703360
+            "blood-sqlite": 2899968
+          }
+        },
+        {
+          "order": [
+            "blood-sqlite",
+            "sqlite3"
+          ],
+          "bytes": {
+            "blood-sqlite": 2899968,
+            "sqlite3": 2998272
+          }
+        },
+        {
+          "order": [
+            "sqlite3",
+            "blood-sqlite"
+          ],
+          "bytes": {
+            "sqlite3": 2998272,
+            "blood-sqlite": 2899968
           }
         }
       ]
@@ -1694,9 +1694,9 @@
     },
     {
       "label": "blood-sqlite",
-      "executable_sha256": "1abd4f855ec29529658ebbdc194ef5bcb9dcc1ada085fcec10caf715e7edc44a"
+      "executable_sha256": "4cf689bc80df2f0f87cdf3c4c3d9d982f6da80f670c8bb05cd1cd8426da79cd2"
     }
   ],
   "fixture_sha256": "86e9bb887065dcefb9ee8326cb3bce14cb43795ecba14f21a013038ac406975b",
-  "payload_sha256": "b55d062664d59548a7ac4cc8e9a37067ad8b61339d9ac1102125f72edf909d4f"
+  "payload_sha256": "79760feeef5a7ebaa8d65f808873f921b68219a2e91076fe9262acd52a6f6aed"
 }

@@ -33,8 +33,11 @@ class PublishedReportTests(unittest.TestCase):
 
     def test_public_file_commit_intervals_match_the_pairs(self):
         root = Path(__file__).with_name("results")
-        report = read_report(root / "upstream-m4-pro.json")
-        self.assertIn(file_commit_table(report), (root / "README.md").read_text(encoding="utf-8"))
+        summary = (root / "README.md").read_text(encoding="utf-8")
+        for tag in ("upstream", "apple", "homebrew"):
+            with self.subTest(reference=tag):
+                report = read_report(root / f"{tag}-m4-pro.json")
+                self.assertIn(file_commit_table(report), summary)
 
     def test_public_counts_agree_with_medians(self):
         root = Path(__file__).with_name("results")
