@@ -5,12 +5,37 @@ from pathlib import Path
 import unittest
 from xml.etree import ElementTree
 
+from disk_summary import markdown as file_commit_table, summarize_case
 from plot import render
 from run import markdown
-from verify import read_report, verify_report
+from verify import BenchmarkError, read_report, verify_report
 
 
 class PublishedReportTests(unittest.TestCase):
+    def test_disk_table_uses_only_balanced_measurements(self):
+        labels = ["ref", "candidate"]
+        pairs = [
+            {"phase": "measurement", "order": labels[::1 if i % 2 else -1],
+             "ns": {"ref": 10 + i, "candidate": 10}}
+            for i in range(20)
+        ]
+        case = {"rows": 42, "name": "sample", "pairs": pairs}
+        estimate = summarize_case(case, labels)
+        self.assertEqual(estimate[1], (19, 1, 0))
+        pairs.insert(0, {"phase": "warmup", "order": labels, "ns": {"ref": 1, "candidate": 10**6}})
+        self.assertEqual(summarize_case(case, labels), estimate)
+        pairs[-1]["order"] = pairs[-2]["order"]
+        with self.assertRaisesRegex(BenchmarkError, "unbalanced"):
+            summarize_case(case, labels)
+        pairs.pop()
+        with self.assertRaisesRegex(BenchmarkError, "even count"):
+            summarize_case(case, labels)
+
+    def test_public_file_commit_intervals_match_the_pairs(self):
+        root = Path(__file__).with_name("results")
+        report = read_report(root / "upstream-m4-pro.json")
+        self.assertIn(file_commit_table(report), (root / "README.md").read_text(encoding="utf-8"))
+
     def test_public_counts_agree_with_medians(self):
         root = Path(__file__).with_name("results")
         readme = (root.parents[1] / "README.md").read_text(encoding="utf-8")

@@ -110,6 +110,19 @@ class CommitStatistics(unittest.TestCase):
         self.assertEqual(chart, path.with_suffix(".svg").read_text(encoding="utf-8"))
         dots = ElementTree.fromstring(chart).findall(".//{http://www.w3.org/2000/svg}circle")
         self.assertEqual(len(dots), len(report["cases"]))
+        results = {case["name"]: case["summary"] for case in report["cases"]}
+        lower = sum(s["sqlite_over_blood"] > 1 for s in results.values())
+        for readme in [root / "README.md", root.parents[1] / "README.md"]:
+            summary = readme.read_text(encoding="utf-8")
+            self.assertIn(f"{lower} of {len(results)}", summary)
+            for name in ("plain/autocommit-32", "plain/batch-32", "queue/autocommit-32",
+                         "queue/batch-32", "new/indexed", "archive/point"):
+                case = results[name]
+                a, b = [case["timings"][key]["median_ns"] / 1e6 for key in commits.LABELS]
+                low, high = case["ci95"]
+                self.assertIn(
+                    f"| {a:.3f} | {b:.3f} | {a / b:.2f}× | {low:.3f} to {high:.3f} |", summary
+                )
 
 
 @unittest.skipUnless(shutil.which("sqlite3"), "requires a native SQLite CLI")

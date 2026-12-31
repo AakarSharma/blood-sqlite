@@ -108,6 +108,14 @@ The plotter verifies the report and renders all in-memory workloads at the large
 
 ## Default disk commits
 
+The [main disk table](results/README.md#all-20-default-disk-writes-in-the-main-suite) shows the 20 file commits already counted in the main suite. Recreate it from any saved main run with at least 20 measured pairs and an even pair count.
+
+```sh
+python3 bench/disk_summary.py bench/results/upstream-m4-pro.json
+```
+
+The script verifies the report and uses the same [two-pair block bootstrap](commits.md#read-the-numbers) as the dedicated suite. It pairs adjacent launch orders and seeds the draws with the row count and workload name. The main suite has ten measured blocks per workload. It alternates the first engine and runs a workload to completion before starting the next. This gives fewer independent blocks and less protection from drift over time than the shuffled disk suite.
+
 The [dedicated disk suite](commits.md) adds 30 workloads with different data, page sizes, indexes and transaction boundaries. It runs each workload in both launch orders, records p95 and paired intervals, and checks the complete database and change counter after each process. The [default disk results](results/commits-m4-pro.md) are separate from the 157-case suite.
 
 ## Separate macOS measurements
