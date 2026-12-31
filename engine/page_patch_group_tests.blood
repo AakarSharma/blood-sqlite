@@ -1,0 +1,54 @@
+namespace bloodsql
+
+test "page commits merge a large set of old and new index keys in leaf order" {
+    let rows: Vec<storage.Row> = []
+    let lists: Vec<Vec<i64>> = [[], [], [], []]
+    for i in 0..1400 {
+        let rowid = i.to_i64() - 700
+        rows.push(storage.Row { rowid, values: [.Null, .Int((i % 4).to_i64())] })
+        lists[i % 4].push(rowid)
+    }
+    let writer = storage.Writer.new(storage.Format { page_size: 4096, reserved: 12 })?
+    writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY,x INTEGER)", rows })?
+    writer.integer_index("i", "t", "CREATE INDEX i ON t(x)", 0, lists)?
+    let source = writer.finish(0, 0)?
+    assert sparse_sequence(source, "UPDATE t SET x=4 WHERE id BETWEEN -128 AND 127;
+        UPDATE t SET x=x-7 WHERE id BETWEEN -96 AND 95;
+        DELETE FROM t WHERE id BETWEEN -64 AND 63;")? == 3
+}
+
+test "page commits borrow from the settled sibling of an empty table leaf" {
+    let rows: Vec<storage.Row> = []
+    for i in 1000..1600 {
+        rows.push(storage.Row { rowid: i.to_i64(), values: [.Null, .Text("01234567890123456789")] })
+    }
+    let writer = storage.Writer.new(storage.Format { page_size: 512 })?
+    writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY,x TEXT)", rows })?
+    let source = writer.finish(0, 0)?
+    // Each leaf fits 18 rows. Remove three complete children, then revisit the range.
+    assert sparse_sequence(source, "DELETE FROM t WHERE id BETWEEN 1036 AND 1089;
+        INSERT INTO t VALUES (1044,'refilled'); UPDATE t SET x='earlier' WHERE id=1034;")? == 3
+    assert sparse_sequence(source, "DELETE FROM t WHERE id BETWEEN 1000 AND 1017;")? == 0
+}
+
+test "page commits replace index separators only with a surviving predecessor" {
+    let rows: Vec<storage.Row> = []
+    let lists: Vec<Vec<i64>> = [[]]
+    let first: i64 = -9000000000000000000
+    for i in 0..1000 {
+        let rowid = first + i.to_i64()
+        rows.push(storage.Row { rowid, values: [.Null, .Int(first)] })
+        lists[0].push(rowid)
+    }
+    let writer = storage.Writer.new(storage.Format { page_size: 512 })?
+    writer.table(storage.TableView { name: "t", sql: "CREATE TABLE t(id INTEGER PRIMARY KEY,x INTEGER)", rows })?
+    writer.integer_index("i", "t", "CREATE INDEX i ON t(x)", first, lists)?
+    let source = writer.finish(0, 0)?
+    let pivot = first + 22
+    let root = first + 20 * 23 - 1
+    let end = first + 20
+    assert sparse_sequence(source, "DELETE FROM t WHERE id=$pivot; UPDATE t SET x=x+1 WHERE id=$root;
+        INSERT INTO t VALUES($pivot,$first);")? == 3
+    assert sparse_sequence(source, "BEGIN; UPDATE t SET x=x+1 WHERE id BETWEEN $first AND $end;
+        UPDATE t SET x=x+1 WHERE id=$pivot; COMMIT;")? == 0
+}

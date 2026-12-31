@@ -1,0 +1,53 @@
+namespace bloodsql.storage
+
+// Edits arrive in key order, so the entire left subtree is settled. An
+// index can promote its predecessor. An empty table leaf can take the
+// upper half of its left sibling without allocating or freeing a page.
+priv fn repair_separator(
+    mut changes: PageChanges, data: [u8], parent: ParentLink, index: bool, empty: u64,
+) -> bool fails { bloodsql.SqlError } {
+    let page = current_page(changes, data, parent.number)?
+    let node = read_node(page, parent.number, index)?
+    if node.leaf || parent.branch >= node.count { return false }
+    let separator = cell_reader(page, node, parent.branch)?
+    let .Some(child) = separator.u32_be() else { return false }
+    let donor = child.to_u64()
+    for _ in 0..32 {
+        let source = current_page(changes, data, donor)?
+        let leaf = read_node(source, donor, index)?
+        if !leaf.leaf {
+            if !index { return false }
+            donor = leaf.right
+            continue
+        }
+        if leaf.count < 2 { return false }
+        let cells = Vec.with_capacity<CellSpan>(leaf.count)
+        for i in 0..leaf.count { cells.push(stored_span(source, leaf, index, i)?) }
+        let cut = if index { leaf.count - 1 } else { leaf.count / 2 }
+        let .Some(left) = pack_page(changes.stride, source, leaf, cells[..cut], []) else { return false }
+        let pivot = std.bytes.Bytes.new()
+        pivot.push_u32_be(child)
+        if index {
+            pivot.push_bytes(cell_bytes(source, [], cells[cut]))
+        } else {
+            let last = std.bytes.Reader.new(cell_bytes(source, [], cells[cut - 1]))
+            let _ = varint(mut last)?
+            push_varint(mut pivot, varint(mut last)?)
+        }
+        let updated = Vec.with_capacity<CellSpan>(node.count)
+        for i in 0..node.count {
+            if i == parent.branch {
+                updated.push(CellSpan { at: page.len(), width: pivot.len() })
+            } else { updated.push(stored_span(page, node, index, i)?) }
+        }
+        let .Some(out) = pack_page(changes.stride, page, node, updated, pivot.view_of()) else { return false }
+        if !index {
+            let .Some(right) = pack_page(changes.stride, source, leaf, cells[cut..], []) else { return false }
+            stage_page(mut changes, empty, move right)
+        }
+        stage_page(mut changes, donor, move left)
+        stage_page(mut changes, parent.number, move out)
+        return true
+    }
+    false
+}

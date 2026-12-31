@@ -5,13 +5,25 @@ priv struct SparseCommit {
     priv plans: Vec<storage.EditPlan>,
     priv before: Vec<Vec<storage.Row>>,
     priv budget: u64,
+    priv row_limit: u64,
 }
 
-priv fn narrow_batch(tables: [Relation]) -> bool {
+priv fn narrow_batch(tables: [Relation], limit: u64) -> bool {
     let count: u64 = 0
+    let payload: u64 = 0
     for t in tables {
         count += t.rows.len()
-        if count > 128 { return false }
+        if count > limit { return false }
+        for row in t.rows {
+            for v in row.values {
+                payload += match v {
+                    .Text(s) => s.len(),
+                    .Blob(bytes) => bytes.len(),
+                    _ => 0,
+                }
+                if payload > 1048576 { return false }
+            }
+        }
     }
     true
 }
@@ -22,20 +34,28 @@ priv fn row_snapshot(tables: [Relation]) -> Vec<Vec<storage.Row>> from {} {
     rows
 }
 
-priv fn sparse_commit(data: [u8], catalog: Catalog) -> Option<SparseCommit> from {} {
-    if !narrow_batch(catalog.tables) { return .None }
+priv fn sparse_commit(data: [u8], catalog: Catalog, row_limit: u64 = storage.MAX_PATCH_ROWS)
+    -> Option<SparseCommit> from {} {
+    if !narrow_batch(catalog.tables, row_limit) { return .None }
     let .Some(changes) = storage.PageChanges.start(data, catalog.format) else { return .None }
     let .Some(plans) = storage_plans(catalog, false) else { return .None }
     // Bound scattered I/O and the number of shadow pages retained across commits.
     let budget = if catalog.format.page_size < JOURNAL_HEADER {
         std.num.min(32u64, 2 + data.len() / 524288)
-    } else { std.num.min(48u64, 6 + data.len() / 262144) }
-    .Some(SparseCommit { changes, plans, before: row_snapshot(catalog.tables), budget })
+    } else {
+        let pages = data.len() / catalog.format.page_size
+        let limit = std.num.min(256u64, 1048576 / catalog.format.page_size)
+        std.num.min(limit, std.num.max(6u64, pages / 6))
+    }
+    .Some(SparseCommit { changes, plans, before: row_snapshot(catalog.tables), budget, row_limit })
 }
 
 priv fn prepare_pages(mut sparse: SparseCommit, data: [u8], catalog: Catalog)
     -> bool fails { SqlError } {
-    if !narrow_batch(catalog.tables) || sparse.changes.pages().len() > 128 { return false }
+    if !narrow_batch(catalog.tables, sparse.row_limit) ||
+        sparse.changes.pages().len() > std.num.max(128u64, sparse.budget) {
+        return false
+    }
     for i in 0..catalog.tables.len() {
         if !sparse.changes.table(data, sparse.plans[i], sparse.before[i], catalog.tables[i].rows)? {
             return false
@@ -74,7 +94,9 @@ priv fn run_edits(
     let clone = stride < JOURNAL_HEADER && data.len() >= 1048576 && std.os.target() is .MacOs
     let session: Option<SparseCommit> = if flags.fsync && initial.mode & 0o7000 == 0 &&
         initial.mode & 0o200 != 0 && initial.file_id().is_some() && (journal || clone) {
-        sparse_commit(data, db.catalog)
+        // Two index lookups per changed key can cost more than repacking a small file.
+        let rows = std.num.min(storage.MAX_PATCH_ROWS, std.num.max(128u64, data.len() / 8192))
+        sparse_commit(data, db.catalog, rows)
     } else { .None }
     if !next_change(mut db, mut statements, flags, mut output)? { return }
     if move session is .Some(sparse) && prepare_pages(mut sparse, data, db.catalog)? {

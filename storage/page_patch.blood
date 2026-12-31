@@ -6,7 +6,10 @@ pub struct PagePatch {
     pub dirty: bool = true,
 }
 
+pub const MAX_PATCH_ROWS: u64 = 512
+
 pub struct PageChanges {
+    priv positions: Map<u64, u64> = Map.new(),
     priv pages: Vec<PagePatch> = [],
     priv stride: u64,
     priv usable: u64,
@@ -37,8 +40,8 @@ pub fn PageChanges.start(data: [u8], format: Format) -> Option<PageChanges> {
 
 priv fn current_page(changes: PageChanges, data: [u8], number: u64) -> [u8] from { data, changes }
     fails { bloodsql.SqlError } {
-    for i in 0..changes.pages.len() {
-        if changes.pages[i].number == number { return changes.pages[i].bytes.view_range(0, changes.usable) }
+    if changes.positions.lookup(number) is .Some(i) {
+        return changes.pages[i].bytes.view_range(0, changes.usable)
     }
     if number < 2 || number > data.len() / changes.stride { fail bloodsql.error("Missing SQLite edit page") }
     let at = (number - 1) * changes.stride
@@ -46,13 +49,12 @@ priv fn current_page(changes: PageChanges, data: [u8], number: u64) -> [u8] from
 }
 
 priv fn stage_page(mut changes: PageChanges, number: u64, move bytes: std.bytes.Bytes) {
-    for page in mut changes.pages {
-        if page.number == number {
-            page.bytes = move bytes
-            page.dirty = true
-            return
-        }
+    if changes.positions.lookup(number) is .Some(i) {
+        changes.pages[i].bytes = move bytes
+        changes.pages[i].dirty = true
+        return
     }
+    changes.positions.insert(number, changes.pages.len())
     changes.pages.push(PagePatch { number, bytes })
 }
 
@@ -66,6 +68,8 @@ pub fn PageChanges.finish(mut changes: PageChanges, data: [u8], counter: u32) ->
     header.put_u32_be(96, 0)
     stage_page(mut changes, 1, move header)
     changes.pages.sort_unstable_by { a, b => a.number.cmp(b.number) }
+    changes.positions = Map.new()
+    for i in 0..changes.pages.len() { changes.positions.insert(changes.pages[i].number, i) }
     true
 }
 
@@ -77,9 +81,9 @@ priv struct ParentLink {
 
 priv struct PathEnd {
     priv number: u64,
-    priv pos: u64,
+    priv take: u64,
+    priv separator: u64 = std.u64.MAX,
     priv parents: Vec<ParentLink> = [],
-    priv found: bool = false,
 }
 
 priv fn key_order(page: [u8], node: Node, pos: u64, index: bool, key: IntegerPair)
@@ -96,33 +100,48 @@ priv fn key_order(page: [u8], node: Node, pos: u64, index: bool, key: IntegerPai
     varint(mut cell)?.to_i64().cmp(key.rowid)
 }
 
-priv fn edit_leaf(changes: PageChanges, data: [u8], root: u64, index: bool, key: IntegerPair)
+priv fn edit_position(page: [u8], node: Node, index: bool, key: IntegerPair, start: u64)
+    -> u64 fails { bloodsql.SqlError } {
+    let lo = start
+    let hi = node.count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if key_order(page, node, mid, index, key)? == .Less { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// Edits are sorted by SQLite key. Each descent intersects their prefix with
+// this child's upper bound. Only table separators are inclusive.
+priv fn edit_leaf(changes: PageChanges, data: [u8], root: u64, index: bool, edits: [CellEdit])
     -> Option<PathEnd> fails { bloodsql.SqlError } {
-    let path = PathEnd { number: root, pos: 0 }
+    let path = PathEnd { number: root, take: edits.len() }
     for _ in 0..32 {
         let page = current_page(changes, data, path.number)?
         let node = read_node(page, path.number, index)?
-        let lo: u64 = 0
-        let hi = node.count
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if key_order(page, node, mid, index, key)? == .Less { lo = mid + 1 } else { hi = mid }
-        }
-        let found = lo < node.count && key_order(page, node, lo, index, key)? == .Equal
-        if node.leaf {
-            path.pos = lo
-            path.found = found
-            return .Some(move path)
-        }
-        // An index separator owns a row. Deleting it requires rebalancing.
-        if found && index { return .None }
+        if node.leaf { return .Some(move path) }
+        let branch = edit_position(page, node, index, edits[0].key, 0)?
         let child = node.right
-        if lo < node.count {
-            let cell = cell_reader(page, node, lo)?
+        if branch < node.count {
+            if index && key_order(page, node, branch, index, edits[0].key)? == .Equal {
+                if !edits[0].remove || edits[0].value != std.u64.MAX { return .None }
+                path.separator = branch
+                path.take = 1
+                return .Some(move path)
+            }
+            let lo: u64 = 1
+            let hi = path.take
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                let order = key_order(page, node, branch, index, edits[mid].key)?
+                if order == .Less || (index && order == .Equal) { hi = mid } else { lo = mid + 1 }
+            }
+            path.take = lo
+            let cell = cell_reader(page, node, branch)?
             let .Some(left) = cell.u32_be() else { return .None }
             child = left.to_u64()
         }
-        path.parents.push(ParentLink { number: path.number, branch: lo })
+        path.parents.push(ParentLink { number: path.number, branch })
         path.number = child
     }
     .None
@@ -130,32 +149,28 @@ priv fn edit_leaf(changes: PageChanges, data: [u8], root: u64, index: bool, key:
 
 @derive(Copy)
 priv struct CellSpan {
-    priv at: u64 = 0,
+    priv at: u64,
     priv width: u64,
 }
 
-// A zero offset denotes the new cell, which has no source page offset.
-priv fn splice_cells(page: [u8], node: Node, index: bool, pos: u64, remove: bool, width: u64)
-    -> Vec<CellSpan> fails { bloodsql.SqlError } {
-    let cells = Vec.with_capacity<CellSpan>(node.count + 1)
-    for i in 0..node.count + 1 {
-        if i == pos && width > 0 { cells.push(CellSpan { width }) }
-        if i == node.count || (i == pos && remove) { continue }
-        let at = std.bytes.load_u16_be(page, node.pointers + 2 * i).to_u64()
-        let cell = cell_reader(page, node, i)?
-        if !node.leaf { let _ = cell.skip(4) }
-        let size = if node.leaf || index { varint(mut cell)? } else { 0 }
-        if !index { let _ = varint(mut cell)? }
-        if size > cell.remaining() || size > local_size(page.len(), size, index) {
-            fail bloodsql.error("Expected an inline SQLite record")
-        }
-        cells.push(CellSpan { at, width: std.num.max(cell.pos() + size, 4) })
+priv fn stored_span(page: [u8], node: Node, index: bool, i: u64)
+    -> CellSpan fails { bloodsql.SqlError } {
+    let at = std.bytes.load_u16_be(page, node.pointers + 2 * i).to_u64()
+    let cell = cell_reader(page, node, i)?
+    if !node.leaf { let _ = cell.skip(4) }
+    let size = if node.leaf || index { varint(mut cell)? } else { 0 }
+    if !index { let _ = varint(mut cell)? }
+    if size > cell.remaining() || size > local_size(page.len(), size, index) {
+        fail bloodsql.error("Expected an inline SQLite record")
     }
-    cells
+    CellSpan { at, width: std.num.max(cell.pos() + size, 4) }
 }
 
+// The encoded replacements follow the source page in offset space.
 priv fn cell_bytes(page: [u8], added: [u8], span: CellSpan) -> [u8] from { page, added } {
-    if span.at == 0 { added } else { page[span.at..span.at + span.width] }
+    if span.at < page.len() { return page[span.at..span.at + span.width] }
+    let pos = span.at - page.len()
+    added[pos..pos + span.width]
 }
 
 priv fn pack_page(stride: u64, page: [u8], node: Node, cells: [CellSpan], added: [u8]) -> Option<std.bytes.Bytes> {
@@ -206,7 +221,11 @@ priv fn insert_separator(
     let parent = parents[parents.len() - 1]
     let page = current_page(changes, data, parent.number)?
     let node = read_node(page, parent.number, index)?
-    let cells = splice_cells(page, node, index, parent.branch, false, pivot.len())?
+    let cells = Vec.with_capacity<CellSpan>(node.count + 1)
+    for i in 0..node.count + 1 {
+        if i == parent.branch { cells.push(CellSpan { at: page.len(), width: pivot.len() }) }
+        if i < node.count { cells.push(stored_span(page, node, index, i)?) }
+    }
     let branch = parent.branch + 1
     if pack_page(changes.stride, page, node, cells, pivot) is .Some(out) {
         set_child(mut out, node, cells.len(), branch, sibling)
@@ -238,16 +257,28 @@ priv fn insert_separator(
     .Some(source)
 }
 
-priv fn edit_cell(
-    mut changes: PageChanges, data: [u8], root: u64, index: bool, key: IntegerPair,
-    remove: bool, added: [u8],
+priv fn edit_group(
+    mut changes: PageChanges, data: [u8], path: PathEnd, index: bool,
+    edits: [CellEdit], rows: [Row], alias: u64,
 ) -> bool fails { bloodsql.SqlError } {
-    let .Some(path) = edit_leaf(changes, data, root, index, key)? else { return false }
-    if path.found != remove { return false }
+    if path.separator != std.u64.MAX {
+        return repair_separator(mut changes, data, ParentLink { number: path.number, branch: path.separator }, true, 0)?
+    }
     let page = current_page(changes, data, path.number)?
     let node = read_node(page, path.number, index)?
-    let cells = splice_cells(page, node, index, path.pos, remove, added.len())?
-    if cells.is_empty() && !path.parents.is_empty() { return false }
+    if index && delete_run(page, node, changes.stride, edits)? is .Some(packed) {
+        stage_page(mut changes, path.number, move packed)
+        return true
+    }
+    let encoded = std.bytes.Bytes.new()
+    let .Some(cells) = merge_cells(page, node, index, edits, rows, alias, mut encoded)? else { return false }
+    let added = encoded.view_of()
+    if cells.is_empty() && !path.parents.is_empty() {
+        let parent = path.parents[path.parents.len() - 1]
+        if index || parent.branch == 0 { return false }
+        parent.branch -= 1
+        return repair_separator(mut changes, data, parent, false, path.number)?
+    }
     if pack_page(changes.stride, page, node, cells, added) is .Some(packed) {
         stage_page(mut changes, path.number, move packed)
         return true
@@ -277,45 +308,6 @@ priv fn edit_cell(
     true
 }
 
-priv fn index_change(
-    mut changes: PageChanges, data: [u8], plan: EditPlan, row: Row, remove: bool,
-) -> bool fails { bloodsql.SqlError } {
-    let .Int(key) = row.values[plan.column] else { return false }
-    let pair = IntegerPair { key, rowid: row.rowid }
-    let cell = std.bytes.Bytes.new()
-    if !remove {
-        let key_type = integer_type(key)
-        let id_type = integer_type(row.rowid)
-        cell.push_byte((3 + field_size(key_type) + field_size(id_type)).to_u8())
-        cell.push_byte(3)
-        cell.push_byte(key_type.to_u8())
-        cell.push_byte(id_type.to_u8())
-        push_number(mut cell, key, key_type)
-        push_number(mut cell, row.rowid, id_type)
-    }
-    edit_cell(mut changes, data, plan.index, true, pair, remove, cell.view_of())?
-}
-
-priv fn change_row(
-    mut changes: PageChanges, data: [u8], plan: EditPlan, key: i64, before: Option<view Row>, after: Option<view Row>,
-) -> bool fails { bloodsql.SqlError } {
-    let cell = std.bytes.Bytes.new()
-    if after is .Some(row) {
-        let layout = measure(row.values, plan.alias)?
-        if layout.payload > changes.usable - 35 { return false }
-        push_varint(mut cell, layout.payload)
-        push_varint(mut cell, key.to_u64())
-        append_record(mut cell, row.values, layout, plan.alias)
-    }
-    if !edit_cell(mut changes, data, plan.root, false, IntegerPair { key: 0, rowid: key },
-        before.is_some(), cell.view_of())? { return false }
-    if plan.index == 0 { return true }
-    if before is .Some(old) && after is .Some(new) && old.values[plan.column] == new.values[plan.column] { return true }
-    if before is .Some(row) && !index_change(mut changes, data, plan, row, true)? { return false }
-    if after is .Some(row) && !index_change(mut changes, data, plan, row, false)? { return false }
-    true
-}
-
 priv fn same_row(a: Row, b: Row) -> bool {
     if a.values != b.values { return false }
     for i in 0..a.values.len() {
@@ -331,17 +323,6 @@ priv fn patchable_rows(rows: [Row], fields: u64) -> bool {
     true
 }
 
-// The materialized rows cover the entire SQL batch. A long series of
-// individual edits can still be cheap even when the union is much larger.
-priv fn small_delta(before: [Row], after: [Row], limit: u64) -> bool {
-    let active = std.num.max(before.len(), after.len())
-    if active <= limit { return true }
-    for i in 0..std.num.min(before.len(), after.len()) {
-        if before[i].rowid == after[i].rowid && same_row(before[i], after[i]) { active -= 1 }
-    }
-    active <= limit
-}
-
 // Both row lists contain the entire materialized key range. Declining any
 // edit invalidates this candidate. No file has been touched at this point.
 pub fn PageChanges.table(
@@ -350,22 +331,13 @@ pub fn PageChanges.table(
     if !valid_plan(plan) || !patchable_rows(before, plan.fields) || !patchable_rows(after, plan.fields) {
         return false
     }
-    if !small_delta(before, after, if plan.index == 0 { 128 } else { 16 }) { return false }
-    let i: u64 = 0
-    let j: u64 = 0
-    while i < before.len() || j < after.len() {
-        if i < before.len() && (j == after.len() || before[i].rowid < after[j].rowid) {
-            if !change_row(mut changes, data, plan, before[i].rowid, .Some(before[i]), .None)? { return false }
-            i += 1
-        } else if j < after.len() && (i == before.len() || after[j].rowid < before[i].rowid) {
-            if !change_row(mut changes, data, plan, after[j].rowid, .None, .Some(after[j]))? { return false }
-            j += 1
-        } else {
-            if !same_row(before[i], after[j]) &&
-                !change_row(mut changes, data, plan, after[j].rowid, .Some(before[i]), .Some(after[j]))? { return false }
-            i += 1
-            j += 1
-        }
+    if before.len() > MAX_PATCH_ROWS || after.len() > MAX_PATCH_ROWS { return false }
+    let table: Vec<CellEdit> = []
+    let index: Vec<CellEdit> = []
+    if !collect_changes(plan, before, after, mut table, mut index) { return false }
+    if !apply_cells(mut changes, data, plan.root, false, table, after, plan.alias)? { return false }
+    index.sort_unstable_by { a, b =>
+        if a.key.key == b.key.key { a.key.rowid.cmp(b.key.rowid) } else { a.key.key.cmp(b.key.key) }
     }
-    true
+    apply_cells(mut changes, data, plan.index, true, index, after, plan.alias)?
 }

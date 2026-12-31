@@ -1,0 +1,36 @@
+namespace bloodsql.storage
+
+// A run of adjacent deletions can leave a single freeblock. Require a
+// fully packed page so a gap cannot touch an older block or fragment.
+priv fn delete_run(page: [u8], node: Node, stride: u64, edits: [CellEdit])
+    -> Option<std.bytes.Bytes> fails { bloodsql.SqlError } {
+    if !node.leaf || node.freeblock != 0 || node.fragments != 0 ||
+        edits.is_empty() || edits.len() >= node.count || !edits[0].remove { return .None }
+    let first = edit_position(page, node, true, edits[0].key, 0)?
+    if first + edits.len() > node.count { return .None }
+    let start: u64 = 0
+    let end: u64 = 0
+    for i in 0..edits.len() {
+        if !edits[i].remove || edits[i].value != std.u64.MAX ||
+            key_order(page, node, first + i, true, edits[i].key)? != .Equal { return .None }
+        let span = stored_span(page, node, true, first + i)?
+        if i == 0 { end = span.at + span.width }
+        else if start != span.at + span.width { return .None }
+        start = span.at
+    }
+    let out = std.bytes.Bytes.zeroed(stride)
+    let ptr = node.pointers + 2 * first
+    let left = node.count - edits.len()
+    out.copy_from_slice(0, page, 0, ptr)
+    out.copy_from_slice(ptr, page, ptr + 2 * edits.len(), 2 * (left - first))
+    out.copy_from_slice(node.tail, page, node.tail, start - node.tail)
+    out.copy_from_slice(end, page, end, page.len() - end)
+    out.put_u16_be(3, left.to_u16())
+    if start == node.tail {
+        out.put_u16_be(5, end.to_u16())
+    } else {
+        out.put_u16_be(1, start.to_u16())
+        out.put_u16_be(start + 2, (end - start).to_u16())
+    }
+    .Some(move out)
+}

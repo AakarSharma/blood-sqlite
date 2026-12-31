@@ -1,0 +1,94 @@
+namespace bloodsql.storage
+
+@derive(Copy)
+priv struct CellEdit {
+    priv key: IntegerPair,
+    priv remove: bool,
+    priv value: u64 = std.u64.MAX,
+}
+
+priv fn collect_changes(plan: EditPlan, before: [Row], after: [Row],
+    mut table: Vec<CellEdit>, mut keys: Vec<CellEdit>) -> bool {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < before.len() || j < after.len() {
+        let old = i < before.len() && (j == after.len() || before[i].rowid <= after[j].rowid)
+        let new = j < after.len() && (i == before.len() || after[j].rowid <= before[i].rowid)
+        if old && new && same_row(before[i], after[j]) {
+            i += 1
+            j += 1
+            continue
+        }
+        let rowid = if old { before[i].rowid } else { after[j].rowid }
+        let value = if new { j } else { std.u64.MAX }
+        table.push(CellEdit { key: IntegerPair { key: 0, rowid }, remove: old, value })
+        if plan.index != 0 && !(old && new && before[i].values[plan.column] == after[j].values[plan.column]) {
+            if old {
+                let .Int(key) = before[i].values[plan.column] else { return false }
+                keys.push(CellEdit { key: IntegerPair { key, rowid }, remove: true })
+            }
+            if new {
+                let .Int(key) = after[j].values[plan.column] else { return false }
+                keys.push(CellEdit { key: IntegerPair { key, rowid }, remove: false, value })
+            }
+        }
+        if old { i += 1 }
+        if new { j += 1 }
+    }
+    true
+}
+
+priv fn append_pair_cell(mut encoded: std.bytes.Bytes, pair: IntegerPair) {
+    let key_type = integer_type(pair.key)
+    let id_type = integer_type(pair.rowid)
+    encoded.push_byte((3 + field_size(key_type) + field_size(id_type)).to_u8())
+    encoded.push_byte(3)
+    encoded.push_byte(key_type.to_u8())
+    encoded.push_byte(id_type.to_u8())
+    push_number(mut encoded, pair.key, key_type)
+    push_number(mut encoded, pair.rowid, id_type)
+}
+
+// Keep unchanged records in place until packing. An edit always targets
+// the original page, including when several insertions share a slot.
+priv fn merge_cells(page: [u8], node: Node, index: bool, edits: [CellEdit], rows: [Row], alias: u64,
+    mut encoded: std.bytes.Bytes) -> Option<Vec<CellSpan>> fails { bloodsql.SqlError } {
+    let cells = Vec.with_capacity<CellSpan>(node.count + edits.len())
+    let cursor: u64 = 0
+    for edit in edits {
+        let pos = edit_position(page, node, index, edit.key, cursor)?
+        let found = pos < node.count && key_order(page, node, pos, index, edit.key)? == .Equal
+        if found != edit.remove { return .None }
+        for i in cursor..pos { cells.push(stored_span(page, node, index, i)?) }
+        cursor = if found { pos + 1 } else { pos }
+        if edit.value == std.u64.MAX { continue }
+        let at = encoded.len()
+        if index {
+            append_pair_cell(mut encoded, edit.key)
+        } else {
+            let values = rows[edit.value].values
+            let layout = measure(values, alias)?
+            if layout.payload > page.len() - 35 { return .None }
+            push_varint(mut encoded, layout.payload)
+            push_varint(mut encoded, edit.key.rowid.to_u64())
+            append_record(mut encoded, values, layout, alias)
+        }
+        if encoded.len() > page.len() * 2 { return .None }
+        cells.push(CellSpan { at: page.len() + at, width: encoded.len() - at })
+    }
+    for i in cursor..node.count { cells.push(stored_span(page, node, index, i)?) }
+    .Some(move cells)
+}
+
+priv fn apply_cells(mut changes: PageChanges, data: [u8], root: u64, index: bool,
+    edits: [CellEdit], rows: [Row], alias: u64) -> bool fails { bloodsql.SqlError } {
+    let start: u64 = 0
+    while start < edits.len() {
+        let .Some(path) = edit_leaf(changes, data, root, index, edits[start..])? else { return false }
+        let stop = start + path.take
+        if !edit_group(mut changes, data, path, index, edits[start..stop], rows, alias)? { return false }
+        if changes.pages.len() > 512 || changes.pages.len() * changes.stride > 2097152 { return false }
+        start = stop
+    }
+    true
+}
