@@ -38,3 +38,42 @@ test "overlay index extraction only accepts integer keys from a complete record"
         else { assert stored_key(plan, record).is_none() }
     }
 }
+
+test "wide serial types validate aliases, UTF-8 and indexed keys past the first eight bytes" {
+    let plan = EditPlan { root: 2, fields: 6, alias: 0, index: 3, column: 5 }
+    let gather = Gather {}
+    // NULL, 58 bytes of text, 58 bytes of blob, empty text, 0, -127.
+    let row: Vec<u8> = [9, 0, 129, 1, 129, 0, 13, 8, 1]
+    for _ in 0..58 { row.push(65) }
+    for _ in 0..58 { row.push(255) }
+    row.push(129)
+    assert read_record(row)?[5] == .Int(-127)
+    assert checked_key(plan, row, mut gather.layouts) == .Some(-127)
+    for field in [0u64, 1, 3, 5, 6, 7, 8, 66] {
+        let broken = row.clone()
+        broken[field] = 255
+        assert checked_key(plan, broken, mut gather.layouts).is_none()
+        assert checked_key(plan, row, mut gather.layouts) == .Some(-127)
+    }
+    let wrong_alias = row.clone()
+    wrong_alias[1] = 8
+    assert stored_key(plan, wrong_alias).is_none()
+    assert stored_key(plan, row[..row.len() - 1]).is_none()
+    row.push(0)
+    assert stored_key(plan, row).is_none()
+}
+
+test "multi-byte record headers check every field and reject trailing bytes" {
+    let plan = EditPlan { root: 2, fields: 126, alias: 0, index: 3, column: 125 }
+    let row: Vec<u8> = [129, 1, 0, 129, 1]
+    for _ in 0..123 { row.push(0) }
+    row.push(9)
+    for _ in 0..58 { row.push(88) }
+    assert read_record(row)?[125] == .Int(1)
+    assert stored_key(plan, row) == .Some(1)
+    row[128] = 10
+    assert stored_key(plan, row).is_none()
+    row[128] = 9
+    row[129] = 255
+    assert stored_key(plan, row).is_none()
+}

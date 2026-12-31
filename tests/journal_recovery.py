@@ -22,7 +22,7 @@ PRAGMA journal_mode=DELETE;
 BEGIN;
 CREATE TABLE jobs(id INTEGER PRIMARY KEY, lane INTEGER, units INTEGER, note TEXT);
 WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x<32768)
-INSERT INTO jobs SELECT x,(x*17)%53, (x%9000)+100, printf('entry-%028d',x) FROM seq;
+INSERT INTO jobs SELECT x,(x*17)%53, (x%9000)+100, printf('entry-%052d',x) FROM seq;
 CREATE INDEX lane_ix ON jobs(lane);
 COMMIT;
 """
@@ -31,6 +31,7 @@ BEGIN;
 UPDATE jobs SET lane=17, units=5051, note='first-{'a' * 1100}' WHERE id=1200;
 UPDATE jobs SET units=6222, note='first-bbbbbbbbbbbbbbbbbbbbbbbbbbbb' WHERE id=11770;
 UPDATE jobs SET units=7333, note='first-cccccccccccccccccccccccccccc' WHERE id=29870;
+UPDATE jobs SET lane=1000 WHERE id BETWEEN 20480 AND 20735;
 COMMIT;
 """
 SECOND = """
@@ -163,6 +164,8 @@ class JournalRecovery(unittest.TestCase):
                         self.assertEqual(self.counter(recovered), counter + committed)
                         if journal.exists():
                             self.assertNotEqual(journal.read_bytes()[:8], MAGIC)
+            self.assertGreater(sizes.get(1, 0), 16)
+            self.assertIn(2, sizes)
             self.assertLess(sizes[2], sizes[1])
 
 

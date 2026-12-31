@@ -183,21 +183,31 @@ priv fn read_field(tag: u64, bytes: [u8]) -> bloodsql.Value fails { bloodsql.Sql
     }
 }
 
-priv fn read_record(payload: [u8]) -> Vec<bloodsql.Value> fails { bloodsql.SqlError } {
+priv fn record_parts(payload: [u8]) -> (std.bytes.Reader, std.bytes.Reader) from { payload }
+    fails { bloodsql.SqlError } {
     let r = std.bytes.Reader.new(payload)
     let header = varint(mut r)?
     if header <= r.pos() || header > payload.len() {
         fail bloodsql.error("Invalid SQLite record header length")
     }
-    let tags = std.bytes.Reader.new(payload[r.pos()..header])
-    let body = std.bytes.Reader.new(payload[header..])
+    (std.bytes.Reader.new(payload[r.pos()..header]), std.bytes.Reader.new(payload[header..]))
+}
+
+priv fn next_field(mut tags: std.bytes.Reader, mut body: std.bytes.Reader) -> (u64, [u8]) from { body }
+    fails { bloodsql.SqlError } {
+    let tag = varint(mut tags)?
+    if tag == 10 || tag == 11 { fail bloodsql.error("Reserved SQLite serial type") }
+    let .Some(bytes) = body.take(field_size(tag)) else {
+        fail bloodsql.error("Truncated SQLite field")
+    }
+    (tag, bytes)
+}
+
+priv fn read_record(payload: [u8]) -> Vec<bloodsql.Value> fails { bloodsql.SqlError } {
+    let (tags, body) = record_parts(payload)?
     let values = Vec.with_capacity<bloodsql.Value>(std.num.min(tags.remaining(), 32))
     while !tags.is_empty() {
-        let tag = varint(mut tags)?
-        if tag == 10 || tag == 11 { fail bloodsql.error("Reserved SQLite serial type") }
-        let .Some(bytes) = body.take(field_size(tag)) else {
-            fail bloodsql.error("Truncated SQLite field")
-        }
+        let (tag, bytes) = next_field(mut tags, mut body)?
         values.push(read_field(tag, bytes)?)
     }
     if !body.is_empty() { fail bloodsql.error("Trailing bytes in SQLite record") }

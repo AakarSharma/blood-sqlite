@@ -180,6 +180,48 @@ class PageCommits(unittest.TestCase):
                 self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
                 self.assertEqual(db.execute("SELECT units FROM jobs WHERE id=0").fetchone(), (1,))
 
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "requires the rollback journal writer")
+    def test_wide_rows_preserve_raw_bytes_and_validate_unselected_text(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "notes.db"
+            text = "雪" * 30 + "\0verified after NUL"
+            binary = bytes(range(256))
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    PRAGMA page_size=4096;
+                    PRAGMA auto_vacuum=NONE;
+                    CREATE TABLE docs(id INTEGER PRIMARY KEY, note TEXT, raw BLOB, lane INTEGER);
+                """)
+                db.executemany(
+                    "INSERT INTO docs VALUES(?,?,?,?)",
+                    ((i, f"{i:05d} {text}", binary, i % 11) for i in range(8192)),
+                )
+                db.execute("CREATE INDEX by_lane ON docs(lane)")
+                db.commit()
+            command = [CLI, str(path), "UPDATE docs SET lane=17 WHERE id BETWEEN 3000 AND 3255;"]
+            initial = path.stat()
+            before = self.counter(path)
+            subprocess.run(command, capture_output=True, check=True, timeout=10)
+            self.assertEqual(path.stat().st_ino, initial.st_ino)
+            self.assertEqual(self.counter(path), before + 1)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                self.assertEqual(db.execute("SELECT count(*) FROM docs WHERE lane=17").fetchone(), (256,))
+                expected = ((i, f"{i:05d} {text}", binary, 17 if 3000 <= i <= 3255 else i % 11)
+                            for i in range(8192))
+                for a, b in zip_longest(expected, db.execute("SELECT * FROM docs ORDER BY id")):
+                    self.assertEqual(a, b)
+
+            damaged = bytearray(path.read_bytes())
+            end = damaged.index(f"08190 {text}".encode()) + len(f"08190 {text}".encode())
+            damaged[end - 1] = 255
+            path.write_bytes(damaged)
+            result = subprocess.run(command, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"UTF-8", result.stderr)
+            self.assertEqual(path.read_bytes(), damaged)
+            self.assertFalse(Path(f"{path}-journal").exists())
+
     def test_savepoint_then_late_failure_keeps_previous_commits(self):
         self.compare("""
             BEGIN;

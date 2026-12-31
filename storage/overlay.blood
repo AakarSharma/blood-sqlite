@@ -92,12 +92,33 @@ priv fn valid_text(bytes: [u8]) -> bool {
     true
 }
 
+// Long inline text and blobs have variable-width serial types. Walk the
+// complete header without constructing the values of an unselected row.
+priv fn extended_key(plan: EditPlan, payload: [u8]) -> Option<i64> fails { bloodsql.SqlError } {
+    let (tags, body) = record_parts(payload)?
+    let key: i64 = 0
+    for i in 0..plan.fields {
+        if tags.is_empty() { return .None }
+        let (tag, bytes) = next_field(mut tags, mut body)?
+        if i == plan.alias && tag != 0 { return .None }
+        if i == plan.column {
+            if !integer_tag(tag) { return .None }
+            key = read_integer(tag, bytes)
+        }
+        if tag >= 13 && tag % 2 == 1 && !valid_text(bytes) { return .None }
+    }
+    if !tags.is_empty() || !body.is_empty() { return .None }
+    .Some(key)
+}
+
 // Return None for any shape the fast validator cannot prove safe. The complete
 // record reader is then responsible for rejecting malformed rows.
 @inline(always)
 priv fn inspect_key(plan: EditPlan, payload: [u8], mut layout: StoredLayout) -> Option<i64> {
-    if plan.fields >= payload.len() || payload[0].to_u64() != plan.fields + 1 {
-        return .None
+    if plan.fields >= payload.len() { return .None }
+    if payload[0].to_u64() != plan.fields + 1 {
+        layout.length = 0
+        return extended_key(plan, payload) ?? .None
     }
     if plan.alias < plan.fields && payload[plan.alias + 1] != 0 { return .None }
     let pos = plan.fields + 1
